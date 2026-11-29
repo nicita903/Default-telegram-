@@ -80,25 +80,68 @@ fun AdaptiveMessageInput(
     val showSend = editing || value.text.isNotEmpty() || attachmentName != null
     val showMic = !showSend || recording
     var emojiOpen by rememberSaveable(chatId, session) { mutableStateOf(false) }
+    var libraryOpen by rememberSaveable(chatId, session) { mutableStateOf(false) }
+    var returnToEmoji by rememberSaveable(chatId, session) { mutableStateOf(false) }
+    var returnToKeyboard by remember(chatId, session) { mutableStateOf(false) }
+    var emojiFromIme by remember(chatId, session) { mutableStateOf(false) }
+    var keyboardHandoff by remember(chatId, session) { mutableStateOf(false) }
+    var compactBounds by remember(chatId, session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var libraryOrigin by remember(chatId, session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var returningFromLibrary by remember(chatId, session) { mutableStateOf(false) }
     val pickerPreferences = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("telegram_media_library", android.content.Context.MODE_PRIVATE)
     var emojiTab by rememberSaveable(session) { mutableIntStateOf(pickerPreferences.getInt("tab", 1).coerceIn(0, 2)) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
+    val density = LocalDensity.current
+    val imeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val latestValue by rememberUpdatedState(value)
     val updateValue by rememberUpdatedState(onValueChange)
     val emojiMedia = rememberCustomEmoji(value.customEmoji())
     var editorLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val mediaVm = com.vector.messenger.feature.media.LocalMediaViewModel.current
-    LaunchedEffect(dismissPicker) { emojiOpen = false }
-    LaunchedEffect(recording) { if (recording) emojiOpen = false }
+    fun dismissAll() { emojiOpen = false; libraryOpen = false; keyboardHandoff = false }
+    fun openEmoji() {
+        returningFromLibrary = libraryOpen
+        emojiFromIme = imeVisible
+        keyboardHandoff = false; libraryOpen = false; emojiOpen = true
+        keyboard?.hide()
+    }
+    fun openKeyboard() {
+        keyboardHandoff = emojiOpen || returnToEmoji || libraryOpen
+        emojiOpen = false; libraryOpen = false
+        focus.requestFocus(); keyboard?.show()
+    }
+    fun openLibrary(tab: Int) {
+        libraryOrigin = if (emojiOpen) compactBounds else null
+        returningFromLibrary = false
+        returnToEmoji = emojiOpen
+        returnToKeyboard = imeVisible && !emojiOpen
+        keyboardHandoff = false; emojiOpen = false
+        emojiTab = tab; pickerPreferences.edit().putInt("tab", tab).apply()
+        keyboard?.hide(); libraryOpen = true
+    }
+    fun closeLibrary() {
+        if (returnToEmoji) openEmoji() else if (returnToKeyboard) openKeyboard()
+        libraryOpen = false
+    }
+    LaunchedEffect(dismissPicker) { dismissAll() }
+    LaunchedEffect(recording) { if (recording) dismissAll() }
+    LaunchedEffect(returningFromLibrary) { if (returningFromLibrary) { delay(260); returningFromLibrary = false } }
+    LaunchedEffect(keyboardHandoff) {
+        if (keyboardHandoff) {
+            delay(260) // A returning floating window must relinquish focus first.
+            if (!emojiOpen && !libraryOpen) { focus.requestFocus(); keyboard?.show() }
+        }
+    }
+    BackHandler(emojiOpen && !libraryOpen) { emojiOpen = false; keyboardHandoff = false; keyboard?.hide() }
     val actionAlpha = animateFloatAsState(if (showMic) 0f else 1f,
         VectorMotionSpec.transition(settings), label = "Composer action")
-    ConversationMediaLibrary(emojiOpen, chatId, emojiTab, {
+    ConversationMediaLibrary(libraryOpen, chatId, emojiTab, {
         emojiTab = it; pickerPreferences.edit().putInt("tab", it).apply()
-    }, { emojiOpen = false }, onInsert = { emoji, id ->
+    }, ::closeLibrary, onInsert = { emoji, id ->
         if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id))
-    }, onSend = onSendExpression, canSend = live && enabled && !busy && !recording && !editing)
+    }, onSend = onSendExpression, canSend = live && enabled && !busy && !recording && !editing, onEmoji = ::openEmoji, originBounds = libraryOrigin)
     Column(Modifier.fillMaxWidth().excludeModuleGestures().padding(horizontal = 8.dp, vertical = 6.dp)) {
         // Never put recording UI in an animated/disposable branch of the text editor.
         VoiceRecordingPanel(chatId)
@@ -143,7 +186,10 @@ fun AdaptiveMessageInput(
                 // The editor and actions retain their composition identities throughout the morph.
                 BasicTextField(value, { onValueChange(reconcileEmojiEdit(value, it)) },
                     modifier = Modifier.testTag("message_composer").focusRequester(focus).pointerInput(chatId) {
-                        awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); emojiOpen = false }
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            if (emojiOpen) { keyboardHandoff = true; emojiOpen = false; keyboard?.show() }
+                        }
                     }.semantics { contentDescription = if (editing) "Edit message" else "Message" },
                     textStyle = textStyle, cursorBrush = SolidColor(colors.accent), singleLine = false, minLines = 1, maxLines = 6,
                     onTextLayout = { editorLayout = it },
@@ -157,15 +203,14 @@ fun AdaptiveMessageInput(
                             CustomEmojiEditorOverlays(value, editorLayout, emojiMedia)
                         }
                     })
-                ComposerControl(VectorIcons.Plus, "Attach file", { emojiOpen = false; onAttach() },
+                ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
                     enabled = attachmentsEnabled && !editing && !busy && !recording, inset = { 3.dp * (1f - morph.value) })
                 ComposerControl(VectorIcons.Emoji,
-                    if (emojiOpen) "Close media picker" else "Choose emoji, stickers or GIFs", {
-                        if (emojiOpen) { emojiOpen = false }
-                        else { keyboard?.hide(); emojiOpen = true }
+                    if (emojiOpen) "Show keyboard" else "Choose emoji, stickers or GIFs", {
+                        if (emojiOpen) openKeyboard() else openEmoji()
                     }, enabled = enabled && !busy && !recording, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
                         if (settings.haptics) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                        keyboard?.hide(); emojiTab = 1; emojiOpen = true
+                        openLibrary(1)
                     })
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     // Do not dispose recording jobs when the send action takes over.
@@ -214,6 +259,11 @@ fun AdaptiveMessageInput(
             }
         }
     }
+    // Remains a sibling AFTER the one persistent editor, never above or around it.
+    ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, { keyboardHandoff = false }, libraryOpen,
+        onTab = { if (it == 0) openEmoji() else openLibrary(it) }, chatId = chatId,
+        onInsert = { emoji, id -> if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id)) },
+        returningFromLibrary = returningFromLibrary, onBounds = { compactBounds = it })
 }
 
 @Composable

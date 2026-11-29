@@ -5,11 +5,25 @@ import android.icu.text.BreakIterator
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.pager.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.input.TextFieldValue
@@ -17,6 +31,9 @@ import androidx.compose.ui.unit.*
 import com.vector.core.media.CustomEmoji
 import com.vector.messenger.design.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlin.math.abs
 
 internal const val CustomEmojiTag = "telegram_custom_emoji"
 internal fun TextFieldValue.customEmoji() = annotatedString.getStringAnnotations(CustomEmojiTag, 0, text.length).mapNotNull {
@@ -95,58 +112,152 @@ internal fun reconcileEmojiEdit(old: TextFieldValue, next: TextFieldValue): Text
 
 private data class UnicodeEmoji(val text: String, val name: String, val category: String)
 private fun withoutTone(text: String): String = text.codePoints().filter { it !in 0x1F3FB..0x1F3FF }.toArray().let { String(it, 0, it.size) }
+private data class EmojiFamily(val primary: UnicodeEmoji, val variants: List<UnicodeEmoji>)
+private data class EmojiCategory(val id: String, val name: String, val families: List<EmojiFamily>)
+private data class EmojiCatalog(val categories: List<EmojiCategory>, val byText: Map<String, UnicodeEmoji>)
 
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-internal fun ConversationEmojiPicker(onInsert: (String) -> Unit) {
-    val context = LocalContext.current
-    val preferences = remember(context) { context.getSharedPreferences("emoji_recents", Context.MODE_PRIVATE) }
-    var catalogError by remember { mutableStateOf(false) }
-    var catalogRetry by remember { mutableIntStateOf(0) }
-    val catalog by produceState<List<UnicodeEmoji>>(emptyList(), catalogRetry) {
-        catalogError = false
-        try { value = withContext(Dispatchers.IO) {
+/** Parse/group the bundled Unicode data once, off the main thread; no hardcoded emoji subset. */
+private object UnicodeEmojiCatalog {
+    @Volatile var cached: EmojiCatalog? = null
+        private set
+    private val mutex = Mutex()
+    suspend fun load(context: Context): EmojiCatalog = withContext(Dispatchers.IO) { mutex.withLock {
+        cached ?: run {
             var group = "Emoji"
-            context.assets.open("emoji-test.txt").bufferedReader().useLines { lines -> lines.mapNotNull { line ->
-                if (line.startsWith("# group:")) group = line.substringAfter(":").trim()
+            val all = context.assets.open("emoji-test.txt").bufferedReader().useLines { lines -> lines.mapNotNull { line ->
+                if (line.startsWith("# group:")) group = line.substringAfter(':').trim()
                 if (!line.substringBefore('#').contains("; fully-qualified")) null else {
                     val points = line.substringBefore(';').trim().split(Regex("\\s+")).map { it.toInt(16) }.toIntArray()
                     UnicodeEmoji(String(points, 0, points.size), line.substringAfter('#').trim().substringAfter(' ').substringAfter(' '), group)
                 }
-            }.toList() }
-        } } catch (cancelled: CancellationException) { throw cancelled }
+            }.toList().distinctBy { it.text } }
+            val groups = linkedMapOf(
+                "smileys" to ("Smileys & People" to listOf("Smileys & Emotion", "People & Body")),
+                "nature" to ("Animals & Nature" to listOf("Animals & Nature")),
+                "food" to ("Food & Drink" to listOf("Food & Drink")),
+                "activities" to ("Activities" to listOf("Activities")),
+                "travel" to ("Travel & Places" to listOf("Travel & Places")),
+                "objects" to ("Objects" to listOf("Objects")),
+                "symbols" to ("Symbols" to listOf("Symbols")),
+                "flags" to ("Flags" to listOf("Flags")))
+            val known = groups.values.flatMap { it.second }.toSet()
+            all.map { it.category }.distinct().filterNot { it in known }.forEach { groups["extra:$it"] = it to listOf(it) }
+            val categories = groups.mapNotNull { (id, category) ->
+                val entries = all.filter { it.category in category.second }
+                val families = entries.groupBy { withoutTone(it.text) }.values.map { variants ->
+                    // Some multi-tone sequences have no unmodified fully-qualified base.
+                    EmojiFamily(variants.firstOrNull { withoutTone(it.text) == it.text } ?: variants.first(), variants)
+                }
+                if (families.isEmpty()) null else EmojiCategory(id, category.first, families)
+            }
+            EmojiCatalog(categories, all.associateBy { it.text }).also { cached = it }
+        }
+    } }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun ConversationEmojiPicker(compact: Boolean = false, onInsert: (String) -> Unit) {
+    val context = LocalContext.current
+    val preferences = remember(context) { context.getSharedPreferences("emoji_recents", Context.MODE_PRIVATE) }
+    var catalogError by remember { mutableStateOf(false) }
+    var catalogRetry by remember { mutableIntStateOf(0) }
+    val catalog by produceState(UnicodeEmojiCatalog.cached, catalogRetry) {
+        catalogError = false
+        try { value = UnicodeEmojiCatalog.load(context.applicationContext) }
+        catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { catalogError = true }
     }
     var recent by remember { mutableStateOf(preferences.getString("items", "").orEmpty().split('|').filter(String::isNotBlank).take(40)) }
-    var category by rememberSaveable { mutableStateOf("Smileys & Emotion") }
-    var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf(preferences.getString("category", "smileys") ?: "smileys") }
     var variants by remember { mutableStateOf<List<UnicodeEmoji>>(emptyList()) }
     fun choose(emoji: String) {
         onInsert(emoji); variants = emptyList()
         recent = (listOf(emoji) + recent.filterNot { it == emoji }).take(40)
         preferences.edit().putString("items", recent.joinToString("|")).apply()
     }
-    Column(Modifier.fillMaxSize().semantics { paneTitle = "Unicode emoji" }) {
-        DefaultInput(query, { query = it }, "Search emoji", Modifier.fillMaxWidth())
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            (listOf("Recent") + catalog.map { it.category }.distinct()).forEach { name ->
-                DefaultAction(name, { category = name; variants = emptyList() }, Modifier.semantics { selected = category == name }, emphasized = category == name, compact = true)
-            }
+    val pages = remember(catalog, recent) {
+        val data = catalog
+        if (data == null) emptyList() else {
+            val recents = recent.distinct().mapNotNull { data.byText[it] }.map { EmojiFamily(it, listOf(it)) }
+            (if (recents.isEmpty()) emptyList() else listOf(EmojiCategory("recent", "Recent", recents))) + data.categories
         }
-        val entries = remember(catalog, category, query, recent, variants) {
-            if (variants.isNotEmpty()) variants else if (query.isNotBlank()) catalog.filter { it.name.contains(query.trim(), true) || it.text == query.trim() }
-            else if (category == "Recent") recent.mapNotNull { text -> catalog.find { it.text == text } }
-            else catalog.filter { it.category == category && withoutTone(it.text) == it.text }
-        }
-        if (variants.isNotEmpty()) DefaultAction("Back to emoji", { variants = emptyList() }, compact = true)
-        if (catalogError) DefaultAction("Reload emoji", { catalogRetry++ }, compact = true)
-        else if (entries.isEmpty()) Text(if (catalog.isEmpty()) "Loading emoji…" else "No emoji here yet.", color = DefaultDesign.colors.secondary)
-        LazyVerticalGrid(GridCells.Adaptive(46.dp), Modifier.weight(1f)) {
-            items(entries, key = { it.text }) { emoji ->
-                Box(Modifier.height(46.dp).combinedClickable(onClick = { choose(emoji.text) }, onLongClick = {
-                    variants = catalog.filter { withoutTone(it.text) == withoutTone(emoji.text) }
-                }).semantics { contentDescription = emoji.name }, contentAlignment = Alignment.Center) { Text(emoji.text, fontSize = 25.sp) }
+    }
+    Column(Modifier.fillMaxSize().semantics { paneTitle = "Unicode emoji" }.testTag("unicode_emoji_pages")) {
+        if (pages.isEmpty()) {
+            if (catalogError) DefaultAction("Reload emoji", { catalogRetry++ })
+            else Text("Loading emoji…", color = DefaultDesign.colors.secondary)
+        } else {
+            val pager = rememberPagerState(initialPage = pages.indexOfFirst { it.id == category }.coerceAtLeast(0), pageCount = { pages.size })
+            val scrollPositions = rememberSaveableStateHolder()
+            val scope = rememberCoroutineScope()
+            val ids = remember(pages) { pages.map { it.id } }
+            LaunchedEffect(ids) {
+                val index = pages.indexOfFirst { it.id == category }.coerceAtLeast(0)
+                if (pager.currentPage != index) pager.scrollToPage(index)
             }
+            LaunchedEffect(pager, ids) {
+                snapshotFlow { pager.settledPage }.collect { index ->
+                    pages.getOrNull(index)?.id?.let { id -> category = id; preferences.edit().putString("category", id).apply() }
+                }
+            }
+            HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), key = { pages[it].id }, beyondViewportPageCount = 1) { index ->
+                val page = pages[index]
+                scrollPositions.SaveableStateProvider(page.id) {
+                    BoxWithConstraints(Modifier.fillMaxSize()) {
+                        val density = LocalDensity.current
+                        val cell = maxOf(42.dp, with(density) { 26.sp.toDp() + 12.dp })
+                        val columns = (maxWidth / cell).toInt().coerceIn(4, 14)
+                        val grid = rememberLazyGridState()
+                        LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().testTag("emoji_category_${page.id}"), state = grid,
+                            contentPadding = PaddingValues(vertical = 4.dp)) {
+                            items(page.families, key = { it.primary.text }) { family ->
+                                EmojiCell(family.primary, { choose(family.primary.text) }, {
+                                    if (family.variants.size > 1) variants = family.variants
+                                })
+                            }
+                        }
+                    }
+                }
+            }
+            EmojiPageIndicator(pager, pages.size, pages[pager.currentPage].name,
+                onPrevious = { scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) } },
+                onNext = { scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(pages.lastIndex)) } })
+        }
+    }
+    if (variants.isNotEmpty()) Popup(alignment = Alignment.Center, onDismissRequest = { variants = emptyList() }, properties = PopupProperties(focusable = true)) {
+        LazyVerticalGrid(GridCells.Adaptive(48.dp), Modifier.widthIn(max = 320.dp).fillMaxWidth().height(((variants.size + 5) / 6 * 48 + 16).coerceIn(64, 260).dp)
+            .clip(RoundedCornerShape(18.dp)).background(DefaultDesign.colors.raised).padding(8.dp)) {
+            items(variants, key = { it.text }) { emoji -> EmojiCell(emoji, { choose(emoji.text) }, {}) }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable private fun EmojiCell(emoji: UnicodeEmoji, choose: () -> Unit, variants: () -> Unit) {
+    val height = maxOf(48.dp, with(LocalDensity.current) { 28.sp.toDp() + 12.dp })
+    Box(Modifier.fillMaxWidth().height(height).combinedClickable(onClick = choose, onLongClick = variants)
+        .semantics { contentDescription = emoji.name }, contentAlignment = Alignment.Center) {
+        Text(emoji.text, fontSize = 25.sp)
+    }
+}
+
+@Composable private fun EmojiPageIndicator(pager: PagerState, count: Int, name: String, onPrevious: () -> Unit, onNext: () -> Unit) {
+    val colors = DefaultDesign.colors
+    val page = pager.currentPage + pager.currentPageOffsetFraction
+    val position by animateFloatAsState(page, tween(VectorMotionSpec.duration(170, LocalAppearance.current)), label = "Emoji category indicator")
+    Canvas(Modifier.fillMaxWidth().height(20.dp).semantics {
+        contentDescription = "Emoji categories"; stateDescription = "$name, ${(page + .5f).toInt() + 1} of $count"
+        customActions = listOf(CustomAccessibilityAction("Previous category") { onPrevious(); true }, CustomAccessibilityAction("Next category") { onNext(); true })
+    }) {
+        val slot = minOf(14.dp.toPx(), size.width / (count + 2))
+        val start = (size.width - slot * count) / 2
+        repeat(count) { index ->
+            val selection = (1f - abs(position - index)).coerceIn(0f, 1f)
+            val width = slot * (.22f + .55f * selection)
+            val height = 3.dp.toPx()
+            drawRoundRect(lerp(colors.secondary.copy(alpha = .32f), colors.accent, selection),
+                Offset(start + slot * index + (slot - width) / 2, (size.height - height) / 2), Size(width, height), CornerRadius(height / 2))
         }
     }
 }

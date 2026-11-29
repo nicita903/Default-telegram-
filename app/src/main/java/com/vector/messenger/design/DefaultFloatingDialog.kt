@@ -20,6 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.heading
@@ -130,7 +133,7 @@ private fun ConfigureFloatingWindow(progress: Float? = null) {
 
 /** Retains the modal through its exit transition; the shared backdrop follows the same clock. */
 @Composable
-fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> Unit, originBounds: Rect? = null, content: @Composable ColumnScope.() -> Unit) {
     val settings = LocalAppearance.current
     val state = remember { MutableTransitionState(false) }
     state.targetState = visible
@@ -142,16 +145,25 @@ fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> U
             val colors = DefaultDesign.colors
             val dismiss by rememberUpdatedState(onDismiss)
             val interaction = remember { MutableInteractionSource() }
-            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.Center) {
+            var containerBounds by remember { mutableStateOf<Rect?>(null) }
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
+                .onGloballyPositioned { containerBounds = it.boundsInWindow() }, contentAlignment = Alignment.Center) {
                 Box(Modifier.matchParentSize().clickable(interactionSource = interaction, indication = null) { dismiss() })
-                val height = maxHeight * .92f
+                val expandedHeight = maxHeight * .92f
+                val expandedWidth = (maxWidth - 24.dp).coerceAtLeast(1.dp)
+                val origin = originBounds?.takeIf { it.height > 0f && it.width > 0f }
+                val startHeight = origin?.let { with(density) { it.height.toDp() } }?.coerceAtMost(expandedHeight) ?: expandedHeight
+                val startWidth = origin?.let { with(density) { it.width.toDp() } }?.coerceAtMost(maxWidth) ?: expandedWidth
+                val height = startHeight + (expandedHeight - startHeight) * progress
+                val width = startWidth + (expandedWidth - startWidth) * progress
+                val offset = if (origin != null && containerBounds != null) origin.center.y - containerBounds!!.center.y else 0f
                 // Preview dialogs register with this scoped host, blurring the workspace once.
-                Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(height)) { FloatingBackdropHost {
+                Box(Modifier.width(width).height(height).graphicsLayer { translationY = offset * (1f - progress) }) { FloatingBackdropHost {
                     Box(Modifier.fillMaxSize()
                         .graphicsLayer {
                             alpha = progress
-                            scaleX = .97f + .03f * progress; scaleY = scaleX
-                            translationY = with(density) { 12.dp.toPx() } * (1f - progress)
+                            scaleX = (if (origin == null) .97f else .99f) + (if (origin == null) .03f else .01f) * progress; scaleY = scaleX
+                            translationY = if (origin == null) with(density) { 12.dp.toPx() } * (1f - progress) else 0f
                         }.clip(RoundedCornerShape(24.dp))
                         .background(if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = if (LocalFlatSurfaces.current) 1f else .94f))) {
                         Box(Modifier.matchParentSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { })

@@ -210,7 +210,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         } else submitSelectedPhotos()
     }
     LaunchedEffect(recording, editId) { if (recording || editId != null) viewModel.stopTyping(chatId, notify = !recording) }
-    Column(Modifier.fillMaxSize().designCanvas(colors.canvas).imePadding()) {
+    Column(Modifier.fillMaxSize().designCanvas(colors.canvas)) {
         Box(Modifier.weight(1f).fillMaxWidth().pointerInput(chatId) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)

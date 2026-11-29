@@ -1,0 +1,125 @@
+package com.vector.messenger.feature
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import com.vector.messenger.design.*
+import com.vector.messenger.navigation.gesture.excludeModuleGestures
+import kotlinx.coroutines.delay
+import kotlin.math.max
+import kotlin.math.roundToInt
+
+/** One inset owner below the editor; subtracts any IME/navigation space consumed by the parent. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ComposerEmojiDock(open: Boolean, fromIme: Boolean, keyboardHandoff: Boolean,
+    onKeyboardReady: () -> Unit, libraryOpen: Boolean, onTab: (Int) -> Unit,
+    chatId: Long, onInsert: (String, Long) -> Unit, returningFromLibrary: Boolean = false, onBounds: (Rect) -> Unit = {}) {
+    val density = LocalDensity.current
+    val configuration = LocalConfiguration.current
+    val settings = LocalAppearance.current
+    val savedPicker = rememberSaveableStateHolder()
+    val ime = WindowInsets.ime.getBottom(density)
+    val destination = WindowInsets.imeAnimationTarget.getBottom(density)
+    val navigation = WindowInsets.navigationBars.getBottom(density)
+    var lastIme by rememberSaveable(configuration.screenWidthDp, configuration.screenHeightDp) { mutableIntStateOf(0) }
+    LaunchedEffect(ime, destination) {
+        // Never learn the intermediate heights produced while a keyboard is opening/closing.
+        if (destination > navigation && ime >= destination) lastIme = ime
+    }
+    val fallback = with(density) { (configuration.screenHeightDp * .4f).coerceIn(220f, 320f).dp.toPx() } + navigation
+    val target = if (lastIme > navigation) lastIme.toFloat() else if (ime > navigation) ime.toFloat() else fallback
+    val height by animateFloatAsState(if (open) target else 0f,
+        tween(VectorMotionSpec.duration(if (libraryOpen || returningFromLibrary) 240 else 200, settings)), label = "Emoji dock height")
+    val alpha by animateFloatAsState(if (open && ime <= navigation) 1f else 0f,
+        tween(VectorMotionSpec.duration(if (libraryOpen || returningFromLibrary) 240 else 200, settings)), label = "Emoji dock visibility")
+    val ready by rememberUpdatedState(onKeyboardReady)
+    LaunchedEffect(keyboardHandoff, ime, destination) {
+        if (keyboardHandoff && destination > navigation && ime >= destination) ready()
+    }
+    LaunchedEffect(keyboardHandoff) {
+        // A dismissed/failed keyboard request must not leave an empty permanent dock.
+        if (keyboardHandoff) { delay(1200); ready() }
+    }
+    val reserved = if ((open && fromIme) || keyboardHandoff) target else height
+    val inset = max(ime.toFloat(), reserved).roundToInt()
+    Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets(bottom = inset)).clipToBounds().excludeModuleGestures()
+        .onGloballyPositioned { if (open && ime <= navigation && it.size.height > 0) onBounds(it.boundsInWindow()) }
+        .testTag("composer_emoji_dock")) {
+        if (open || height > 1f) {
+            Column(Modifier.fillMaxWidth().requiredHeight(with(density) { (target - navigation).coerceAtLeast(0f).toDp() })
+                .background(if (settings.amoledBlack) DefaultDesign.colors.base else DefaultDesign.colors.panel.copy(alpha = if (settings.interfaceStyle == InterfaceStyle.AuroraGlass) .86f else 1f))
+                .graphicsLayer { this.alpha = alpha }
+                .then(if (!open || ime > navigation) Modifier.clearAndSetSemantics {} else Modifier)
+                .testTag("compact_emoji_panel")) {
+                Box(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    savedPicker.SaveableStateProvider("emoji:$chatId") {
+                        ConversationEmojiPicker(compact = true) { emoji -> if (open && ime <= navigation) onInsert(emoji, 0) }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    EmojiLibraryButton("Stickers", Modifier.weight(1f)) { if (open && ime <= navigation) onTab(1) }
+                    EmojiLibraryButton("GIFs", Modifier.weight(1f)) { if (open && ime <= navigation) onTab(2) }
+                }
+            }
+        }
+    }
+}
+
+@Composable private fun EmojiLibraryButton(label: String, modifier: Modifier, onClick: () -> Unit) {
+    val colors = DefaultDesign.colors
+    val settings = LocalAppearance.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+    val scale by animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.98f, settings) else 1f, VectorMotionSpec.transition(settings), label = "Media button press")
+    val fill by animateColorAsState(if (pressed) colors.raised else colors.raised.copy(alpha = .62f), VectorMotionSpec.transition(settings), label = "Media button tone")
+    Box(modifier.heightIn(min = 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(14.dp)).background(fill)
+        .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
+            if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        }.padding(horizontal = 12.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
+        Text(label, style = MaterialTheme.typography.labelLarge, color = colors.text)
+    }
+}
+
+/** Compact search uses a focused dialog so an IME never covers a second visible emoji panel. */
+@Composable
+internal fun ConversationPickerSearch(query: String, onQuery: (String) -> Unit, label: String, compact: Boolean) {
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    if (!compact) DefaultInput(query, onQuery, label, Modifier.fillMaxWidth())
+    else DefaultAction(if (query.isBlank()) label else "Search: $query", { searching = true }, compact = true)
+    if (searching) DefaultDialog(label, { searching = false; keyboard?.hide() }) {
+        DefaultInput(query, onQuery, label, Modifier.fillMaxWidth())
+        DefaultAction("Done", { searching = false; keyboard?.hide() })
+    }
+}

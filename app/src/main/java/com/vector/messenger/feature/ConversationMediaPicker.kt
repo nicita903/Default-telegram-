@@ -13,6 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -24,23 +25,31 @@ import com.vector.messenger.design.*
 import com.vector.messenger.feature.media.*
 import com.vector.messenger.telegram.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.drop
 
 internal val LocalExpressions = staticCompositionLocalOf<TdlibExpressionClient?> { null }
 
 @Composable
 internal fun ConversationMediaLibrary(visible: Boolean, chatId: Long, tab: Int, onTab: (Int) -> Unit, onDismiss: () -> Unit,
-    onInsert: (String, Long) -> Unit, onSend: (ExpressionMessage) -> Unit, canSend: Boolean) {
+    onInsert: (String, Long) -> Unit, onSend: (ExpressionMessage) -> Unit, canSend: Boolean, onEmoji: (() -> Unit)? = null, originBounds: Rect? = null) {
     val savedContent = rememberSaveableStateHolder()
     val pager = rememberPagerState(initialPage = tab, pageCount = { 3 })
     val client = LocalExpressions.current
     LaunchedEffect(visible, client) { if (visible) client?.refreshStickers() }
     LaunchedEffect(visible, tab) { if (visible && pager.currentPage != tab) pager.scrollToPage(tab) }
-    LaunchedEffect(pager.currentPage) { onTab(pager.currentPage) }
-    DefaultFloatingWorkspace(visible, "Telegram media library", onDismiss) {
+    val shown by rememberUpdatedState(visible)
+    val chooseTab by rememberUpdatedState(onTab)
+    val compactEmoji by rememberUpdatedState(onEmoji)
+    LaunchedEffect(pager) {
+        snapshotFlow { pager.settledPage }.drop(1).collect { page ->
+            if (shown) { if (page == 0 && compactEmoji != null) compactEmoji?.invoke() else chooseTab(page) }
+        }
+    }
+    DefaultFloatingWorkspace(visible, "Telegram media library", onDismiss, originBounds = originBounds) {
         savedContent.SaveableStateProvider("media-library") {
             ConversationMediaPicker(chatId, pager, onDismiss,
                 onInsert = { emoji, id -> if (visible) onInsert(emoji, id) },
-                onSend = { if (visible) { onSend(it); onDismiss() } }, canSend = canSend && visible)
+                onSend = { if (visible) { onSend(it); onDismiss() } }, canSend = canSend && visible, onEmoji = onEmoji)
         }
     }
 }
@@ -113,7 +122,7 @@ internal fun ConversationExpressionActions(chatId: Long, messageId: Long, media:
 
 @Composable
 internal fun ConversationMediaPicker(chatId: Long, pager: PagerState, onDismiss: () -> Unit,
-    onInsert: (String, Long) -> Unit, onSend: (ExpressionMessage) -> Unit, canSend: Boolean) {
+    onInsert: (String, Long) -> Unit, onSend: (ExpressionMessage) -> Unit, canSend: Boolean, onEmoji: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize()
         .semantics { paneTitle = "Emoji, stickers and GIFs" }) {
@@ -123,26 +132,16 @@ internal fun ConversationMediaPicker(chatId: Long, pager: PagerState, onDismiss:
                 distance += amount; change.consume()
             }
         }, verticalAlignment = Alignment.CenterVertically) {
-            listOf("Emoji", "Stickers", "GIFs").forEachIndexed { index, label ->
-                val selectedTab = pager.currentPage == index
-                Box(Modifier.weight(1f).height(44.dp).clickable(role = Role.Tab) { scope.launch { pager.animateScrollToPage(index, animationSpec = androidx.compose.animation.core.tween(180)) } }
-                    .semantics { selected = selectedTab }, contentAlignment = Alignment.Center) {
-                    Text(label, color = if (selectedTab) DefaultDesign.colors.accent else DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelLarge)
-                    if (selectedTab) Box(Modifier.align(Alignment.BottomCenter).width(20.dp).height(2.dp).background(DefaultDesign.colors.accent))
-                }
+            Box(Modifier.weight(1f)) { ConversationMediaTabs(pager.currentPage, { index ->
+                if (index == 0 && onEmoji != null) onEmoji()
+                else scope.launch { pager.animateScrollToPage(index, animationSpec = androidx.compose.animation.core.tween(180)) }
+            })
             }
             DefaultAction("Close", onDismiss, compact = true)
         }
         HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 2) { page ->
             when (page) {
-                0 -> {
-                    var custom by rememberSaveable { mutableStateOf(false) }
-                    Column(Modifier.fillMaxSize()) {
-                        Row { DefaultAction("Unicode", { custom = false }, compact = true); DefaultAction("Telegram emoji", { custom = true }, compact = true) }
-                        if (custom) StickerPicker(chatId, true, onInsert, onSend, true, pager.currentPage == page)
-                        else ConversationEmojiPicker { onInsert(it, 0) }
-                    }
-                }
+                0 -> if (onEmoji == null) ConversationEmojiContent(chatId, onInsert, active = pager.currentPage == page)
                 1 -> StickerPicker(chatId, false, onInsert, onSend, canSend, pager.currentPage == page)
                 2 -> GifPicker(chatId, onSend, canSend, pager.currentPage == page)
             }
@@ -150,10 +149,33 @@ internal fun ConversationMediaPicker(chatId: Long, pager: PagerState, onDismiss:
     }
 }
 
+@Composable
+internal fun ConversationMediaTabs(selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth()) {
+        listOf("Emoji", "Stickers", "GIFs").forEachIndexed { index, label ->
+            Box(Modifier.weight(1f).height(48.dp).clickable(role = Role.Tab) { onSelect(index) }
+                .semantics { this.selected = selected == index }, contentAlignment = Alignment.Center) {
+                Text(label, color = if (selected == index) DefaultDesign.colors.accent else DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelLarge)
+                if (selected == index) Box(Modifier.align(Alignment.BottomCenter).width(20.dp).height(2.dp).background(DefaultDesign.colors.accent))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ConversationEmojiContent(chatId: Long, onInsert: (String, Long) -> Unit, compact: Boolean = false, active: Boolean = true) {
+    var custom by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxSize()) {
+        Row { DefaultAction("Unicode", { custom = false }, compact = true); DefaultAction("Telegram emoji", { custom = true }, compact = true) }
+        if (custom) StickerPicker(chatId, true, onInsert, {}, true, active, compact)
+        else ConversationEmojiPicker(compact) { onInsert(it, 0) }
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StickerPicker(chatId: Long, custom: Boolean, onInsert: (String, Long) -> Unit,
-    onSend: (ExpressionMessage) -> Unit, canSend: Boolean, active: Boolean) {
+    onSend: (ExpressionMessage) -> Unit, canSend: Boolean, active: Boolean, compact: Boolean = false) {
     val client = LocalExpressions.current
     val mediaVm = LocalMediaViewModel.current
     val scope = rememberCoroutineScope()
@@ -237,7 +259,7 @@ private fun StickerPicker(chatId: Long, custom: Boolean, onInsert: (String, Long
         } } else onSend(ExpressionMessage.Sticker(media.file.id, media.width, media.height, media.fallbackEmoji))
     }
     Column(Modifier.fillMaxSize()) {
-        DefaultInput(query, { query = it; packId = null }, if (custom) "Search Telegram emoji" else "Search stickers and packs", Modifier.fillMaxWidth())
+        ConversationPickerSearch(query, { query = it; packId = null }, if (custom) "Search Telegram emoji" else "Search stickers and packs", compact)
         Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             (if (custom) listOf("Suggested", "Discover") else listOf("Recent", "Favorites", "Discover")).forEach { name ->
                 DefaultAction(name, { source = name; packId = null; query = "" },
