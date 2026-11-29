@@ -16,7 +16,8 @@ import com.vector.messenger.feature.media.PhotoUploadStore
 @HiltViewModel
 class ChatsViewModel @Inject constructor(private val repository: ChatRepository, private val photoStore: PhotoUploadStore? = null,
     val photoGallery: com.vector.messenger.feature.media.LocalPhotoGallery? = null,
-    private val activity: com.vector.messenger.telegram.TelegramConversationActivity? = null, private val ghost: GhostRepository? = null) : ViewModel() {
+    private val activity: com.vector.messenger.telegram.TelegramConversationActivity? = null, private val ghost: GhostRepository? = null,
+    val expressions: com.vector.messenger.telegram.TdlibExpressionClient? = null) : ViewModel() {
     internal val messageStatusTransitions = MessageStatusTransitions()
     val arrivals = repository.arrivals
     private val submittedEvents = MutableSharedFlow<Long>(extraBufferCapacity = 32)
@@ -83,7 +84,8 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     fun releasePhotoSelection(uris: List<String>) { viewModelScope.launch { photoStore?.release(uris) } }
     fun cancelPhotoSend(chatId: Long, messageId: Long) = repository.cancelPhotoSend(chatId, messageId)
     suspend fun photoPreview(uri: String, edge: Int = 512) = photoStore?.preview(uri, status.value.session, edge)
-    fun sendPhotos(chatId: Long, uris: List<String>, caption: String, album: Boolean, replyTo: Long?, quality: PhotoQuality = PhotoQuality.STANDARD, onResult: (PhotoSendResult) -> Unit) {
+    fun sendPhotos(chatId: Long, uris: List<String>, caption: String, album: Boolean, replyTo: Long?, quality: PhotoQuality = PhotoQuality.STANDARD,
+        customEmoji: List<CustomEmoji> = emptyList(), onResult: (PhotoSendResult) -> Unit) {
         if (chatId in pending.value) return
         val store = photoStore ?: return
         if (caption.length > 1024) { photoErrorState.value = "Use a caption of 1,024 characters or fewer."; return }
@@ -97,7 +99,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
             try {
                 for (uri in uris) {
                     if (status.value.session != session || !status.value.live) return@launch
-                    prepared += store.prepare(uri, quality)
+                    prepared += store.prepare(uri, quality).copy(customEmoji = customEmoji)
                 }
                 if (status.value.session != session || !status.value.live) return@launch
                 handedOff = true
@@ -109,7 +111,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
                 photoErrorState.value = when (result.result) {
                     SendResult.Sent -> null
                     SendResult.Uncertain -> "Send status is unknown. Check the conversation before sending these photos again."
-                    SendResult.Forbidden -> "Telegram does not allow photo posting in this conversation."
+                    SendResult.Forbidden -> "Telegram does not allow these photos or caption entities. Custom emoji may require Premium."
                     SendResult.TooLong -> "Use a caption of 1,024 characters or fewer."
                     else -> "Some photos could not be submitted. Unsent photos are retained here for retry."
                 }
@@ -141,6 +143,10 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     fun edit(id: Long, messageId: Long, text: String, onSaved: () -> Unit) {
         submit(id, editing = true, operation = { repository.editText(id, messageId, text) }, onSuccess = onSaved)
     }
+    fun sendExpression(id: Long, content: ExpressionMessage, replyTo: Long?, onSent: () -> Unit) {
+        submit(id, editing = content is ExpressionMessage.Text && content.editId != null,
+            operation = { repository.sendExpression(id, content, replyTo) }, onSuccess = onSent)
+    }
     private fun submit(id: Long, editing: Boolean, operation: suspend () -> SendResult, onSuccess: () -> Unit) {
         // Set before launching: two taps in the same frame cannot submit twice.
         if (id in pending.value) return
@@ -154,8 +160,8 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
                     SendResult.TooLong -> errorState.value = "Use 4,096 characters or fewer."
                     SendResult.MissingChat -> errorState.value = "This conversation is unavailable."
                     SendResult.Failed -> errorState.value = if (editing) "Telegram could not save this edit. Your changes are retained." else "Telegram could not send this message. Try again."
-                    SendResult.Unsupported -> errorState.value = "Only text messages are supported for Telegram in this phase."
-                    SendResult.Forbidden -> errorState.value = if (editing) "This message cannot be edited." else "You cannot send messages in this conversation."
+                    SendResult.Unsupported -> errorState.value = "This action requires a signed-in Telegram account."
+                    SendResult.Forbidden -> errorState.value = "Telegram does not allow this action. Custom emoji may require Premium; check the chat's posting permissions."
                     SendResult.Uncertain -> errorState.value = "Send status is unknown. Check the conversation before sending again."
                 }
             } finally { pending.value -= id }

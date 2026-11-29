@@ -1,0 +1,10 @@
+// Compile only the focused repair checks; leave unrelated, older UI test sources untouched.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.plugins.withId('com.android.application') {
+            project.extensions.getByName('android').sourceSets.getByName('androidTest').java.setSrcDirs([
+                new File(project.projectDir, 'src/stickerRepairTest/java')
+            ])
+        }
+    }
+}

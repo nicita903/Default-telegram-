@@ -27,6 +27,8 @@ android {
     sourceSets["main"].res.srcDir(layout.buildDirectory.dir("generated/firebaseRes"))
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/callingAssets"))
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/callingJni"))
+    sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/stickerJni"))
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/stickerAssets"))
     val rtcRoot = rootProject.file(".native/telegram-x-calls/app/jni/tgvoip/third_party/webrtc")
     sourceSets["main"].java.srcDirs(listOf("sdk/android/api", "sdk/android/src/java", "rtc_base/java/src").map { rtcRoot.resolve(it) })
     sourceSets["main"].java.srcDir(rootProject.file(".native/telegram-x-calls/thirdparty/WebRTC/src/java"))
@@ -171,3 +173,16 @@ val verifyCallingNative by tasks.registering {
     }
 }
 tasks.named("preBuild").configure { dependsOn(verifyCallingNative) }
+
+val verifyStickerNative by tasks.registering {
+    doNotTrackState("Verify source-built sticker renderer before packaging")
+    doLast {
+        val library = layout.buildDirectory.file("generated/stickerJni/arm64-v8a/libdefault_stickers.so").get().asFile
+        val manifestFile = rootProject.file("native/stickers-manifest.json")
+        if (!library.isFile || !manifestFile.isFile) throw GradleException("Build the isolated sticker renderer with scripts/Build-StickerAndroid.ps1 first.")
+        val manifest = groovy.json.JsonSlurper().parse(manifestFile) as Map<*, *>
+        val hash = MessageDigest.getInstance("SHA-256").digest(library.readBytes()).joinToString("") { "%02x".format(it) }
+        if (manifest["sha256"] != hash || manifest["abi"] != "arm64-v8a") throw GradleException("Sticker renderer checksum/ABI mismatch.")
+    }
+}
+tasks.named("preBuild").configure { dependsOn(verifyStickerNative) }

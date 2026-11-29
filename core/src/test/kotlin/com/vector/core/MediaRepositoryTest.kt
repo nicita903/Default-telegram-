@@ -24,6 +24,8 @@ class MediaRepositoryTest {
         var pageGate: CompletableDeferred<Unit>? = null
         var fail = false
         var missing = false
+        var resolved: MediaFile? = null
+        override suspend fun resolve(file: MediaFile): MediaFile = validate(resolved ?: file)
         override suspend fun downloads(offset: String): DownloadPage { calls += "list:$offset"; val snapshot = page; pageGate?.await(); return snapshot }
         override suspend fun start(item: MediaItem, managed: Boolean, priority: Int): MediaFile {
             calls += "start:${item.media.file.id}:$managed"; startGate?.await()
@@ -133,6 +135,37 @@ class MediaRepositoryTest {
         auth.ready(true); runCurrent()
         for (id in 1..400) { client.updates.emit(MediaEvent.File(MediaFile(id))); runCurrent() }
         assertTrue(repo.state.value.files.size <= 256)
+    }
+    @Test fun staleActiveStickerSnapshotIsResolvedWithoutWaitingForAnotherUpdate() = runTest {
+        val auth = Auth(); val client = Client(); val repo = MediaRepository(auth, client, backgroundScope)
+        auth.ready(true); runCurrent()
+        val sticker = item().copy(media = item().media.copy(kind = MediaKind.Sticker, file = item().media.file.copy(active = true)))
+        client.resolved = completed(sticker)
+        repo.request(sticker, managed = false); runCurrent()
+        assertTrue(repo.state.value.files.getValue(1).complete)
+        assertEquals("/fixture/private/file", repo.state.value.files.getValue(1).path)
+        assertTrue(client.calls.none { it.startsWith("start:") })
+    }
+    @Test fun staleActiveStickerThatStoppedDownloadingCanStartAgain() = runTest {
+        val auth = Auth(); val client = Client(); val repo = MediaRepository(auth, client, backgroundScope)
+        auth.ready(true); runCurrent()
+        val sticker = item().copy(media = item().media.copy(kind = MediaKind.Sticker, file = item().media.file.copy(active = true)))
+        client.resolved = sticker.media.file.copy(active = false)
+        repo.request(sticker, managed = false); runCurrent()
+        assertEquals(1, client.calls.count { it == "start:1:false" })
+        assertTrue(repo.state.value.files.getValue(1).active)
+    }
+    @Test fun visibleStickerMetadataSurvivesUnrelatedFileUpdatesUntilReleased() = runTest {
+        val auth = Auth(); val client = Client(); val repo = MediaRepository(auth, client, backgroundScope)
+        auth.ready(true); runCurrent()
+        val release = repo.retainFiles(listOf(1))
+        client.updates.emit(MediaEvent.File(completed(item()))); runCurrent()
+        for (id in 2..400) { client.updates.emit(MediaEvent.File(MediaFile(id))); runCurrent() }
+        assertTrue(repo.state.value.files.getValue(1).complete)
+        release()
+        client.updates.emit(MediaEvent.File(MediaFile(401))); runCurrent()
+        assertTrue(repo.state.value.files.size <= 256)
+        assertFalse(repo.state.value.files.containsKey(1))
     }
     @Test fun viewerNavigationIsBoundedAndPinchPanCancelNeverDismiss() {
         val items = listOf(item(1, 10), item(2, 20))

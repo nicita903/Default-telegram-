@@ -1,0 +1,110 @@
+DEFAULT — FLOATING TELEGRAM MEDIA LIBRARY REFINEMENT
+
+1. FLOATING PICKER
+Replaced the inline panel with a modal workspace occupying 92% of the safe available height, with 12dp side margins and 24dp corners.
+The composer remains in the conversation at the same composition position. Its draft, selection and reply/edit state are retained.
+Opening and closing use a 240ms opacity, 0.97-to-1 scale and 12dp vertical transition, adjusted by existing motion preferences.
+Back, outside taps, the upper drag region and sticker/GIF selection dismiss the library. The modal stays mounted during closing and blocks interaction with the conversation.
+Normal emoji-button taps restore the last-used tab. Long-press opens Stickers. Tabs have subtle selection indicators, retained page compositions and saved lazy-grid state.
+Search is the only library action that asks for the system keyboard. The system emoji keyboard is not used as the library.
+Console, Aurora Glass and AMOLED use existing theme colors/materials, without an added border or heavy shadow.
+
+2. SHARED BACKDROP
+Extended FloatingBackdropHost to accept explicitly animated strengths in addition to existing modal registrations.
+The main library's blur/dimming follow its own transition progress, including exit, without recreating the conversation.
+Nested previews register with a scoped instance of the same backdrop host, blurring the library once rather than adding another blur implementation over the same scene.
+Native modal windows consume outside taps; the underlying conversation cannot receive the dismissing tap.
+
+3. TELEGRAM DATA
+The existing TdlibExpressionClient and TdlibClientManager remain the data source, using the existing account connection and TDLib file cache.
+Recent stickers, favorites, installed packs, remote search, install/remove and inline GIF APIs are retained.
+Added real getTrendingStickerSets discovery and compact pack icons sourced from cover stickers or actual pack thumbnail files.
+Added a bounded, account-epoch-scoped cache of 16 expanded sticker sets. Account changes and sticker-set updates invalidate metadata.
+Changing packs no longer refetches installed-pack and favorite lists unnecessarily.
+The normal sticker grid contains actual Telegram sticker files. Loading/error states do not substitute Unicode emoji as sticker content.
+
+4. TGS RENDERER
+Removed Airbnb Lottie from the app and replaced the TGS path with the TelegramMessenger/rlottie fork, pinned to 53c9679069eb6b6513ccc3c892ef4f4a760658da.
+TGS is bounded gzip-decoded and rendered by rlottie::Animation::renderSync at integer source frames selected from the original frame rate and a monotonic playback clock.
+No artificial frame interpolation or decorative animation of the artwork container is used.
+The renderer has a bounded 24-model cache. The existing MediaImages cache stores first-frame rasters.
+
+5. WEBM RENDERER
+Sticker WEBM uses libvpx, pinned to the existing source/archive provenance recorded in native/stickers/sources.json and native/stickers-manifest.json.
+The bounded WebM reader extracts the color Block and the alpha BlockAdditional with BlockAddID 1. Two independent VPx decoder contexts decode color and alpha.
+Color and alpha are combined into premultiplied RGBA bitmap pixels. The sticker path does not use ExoPlayer, SurfaceView or an opaque video TextureView.
+VP9 and VP8 video are recognized. File size, dimensions, duration, packet count and element boundaries are checked. Unsupported block layouts fail to a genuine thumbnail or an unavailable-preview state.
+The standalone libdefault_stickers.so reuses the existing libvpx archive; tgcalls/WebRTC are not rebuilt or relinked.
+
+6. TRANSPARENCY
+WEBP uses Android decoding with alpha. TGS uses native transparent raster output. Video-sticker alpha is explicitly decoded rather than inferred from TextureView.isOpaque.
+The native video output preserves zero, partial and full alpha and premultiplies color channels for Android ARGB_8888 drawing.
+The file thumbnail is hidden once the full sticker raster is ready, preventing a thumbnail from showing through transparent artwork.
+needs_repainting custom emoji are tinted from the current theme while preserving their decoded alpha.
+
+7. MESSAGE PRESENTATION
+Existing standalone sticker/animated-emoji message layout is retained: no ordinary message bubble, frame or border.
+Incoming/outgoing alignment, grouping, adjacent timestamps/delivery indicators, reply gestures, reactions and message actions remain on the existing conversation path.
+GIFs retain natural media presentation and the existing media viewer. GIF library previews now use the larger floating workspace.
+Sticker/GIF sends continue through the existing repository and TDLib message APIs, preserving reply and delivery/failure handling.
+
+8. ANIMATION LIFECYCLE AND PERFORMANCE
+Visibility, focused window, lifecycle state, active tab and animation preferences gate playback.
+At most four TGS animations and two native video stickers play simultaneously, with two concurrent raster/decode jobs. Waiting stickers show real cached first frames or thumbnails without holding a queued decoder.
+Existing GIF previews retain their separate bounded Media3 playback path.
+Native contexts are closed on cancellation/disposal, including error paths. Saved playheads resume instead of restarting on ordinary recomposition.
+Rendering and file decoding occur off the main thread. First frames use the existing shared bounded image cache, and model data is reused.
+Opening a preview pauses the window underneath. Native artwork remains aspect-fitted on transparent bitmaps.
+
+9. FILES AND DEPENDENCIES
+Specific refinement files are listed below.
+Removed: com.airbnb.android:lottie:6.6.0.
+Added: isolated arm64 libdefault_stickers.so built from pinned Telegram rlottie and existing libvpx, with source manifest, checksum verification and licenses packaged in sticker-licenses assets.
+Build prerequisite after a clean build directory: scripts/Build-StickerAndroid.ps1.
+The source-built renderer currently targets arm64-v8a, matching the available native project dependencies.
+
+10. BUILD AND VERIFICATION
+Requested Android target: .\gradlew.bat :app:assembleDebug.
+Final result: BUILD SUCCESSFUL in 11 seconds (49 actionable tasks: 11 executed, 38 up-to-date), including the closing-interaction safeguard. See sticker-library-build.log.
+Initial sandbox Kotlin-cache access failure was corrected by rerunning the same build target with required access.
+No unrelated test suites were run.
+The isolated native renderer was built successfully; no tgcalls or WebRTC rebuild was performed.
+JNI method names were checked in the compiled Kotlin class and match the native exports.
+A decoder-only executable was run on the connected physical arm64 Android device. It used locally encoded lossless VP9 fixtures and an existing rlottie example compressed as TGS. No chats were accessed and no messages were sent.
+Observed checks:
+  VP9 frame 0: 256 transparent, 512 semitransparent, 256 opaque pixels — PASS.
+  VP9 frame 1: same counts with the expected shifted alpha pattern — PASS.
+  VP9 frame 2: same counts with the expected shifted alpha pattern — PASS.
+  Exact alpha values 0, 64, 128 and 255, plus premultiplied color bounds — PASS.
+  VP9 wrap/loop matches the first decoded frame — PASS.
+  Opaque VP9 output and truncated-file rejection — PASS.
+  TGS: 30fps, 2-second source duration, 10,972 transparent and 5,412 painted pixels in the tested 128px frame, changing frames — PASS.
+These checks verify the isolated decoder path, not the full application UI or every Telegram pack.
+
+11. REMAINING VERIFICATION / SUPPORTED LIMITS
+Still verify the installed app's library dimensions, transitions, blur, outside/Back/drag dismissal, keyboard behavior, retained scroll positions and all three themes.
+Still verify authenticated pack loading, favorites/recents synchronization, install/remove, sticker/GIF sending with reply context, failed sends and account switching.
+Still compare real Telegram TGS/WEBM packs visually against the official client, including Premium/custom emoji variants, long composer scrolling and high-refresh-rate performance.
+Native WEBM currently accepts non-laced 8-bit VP8/VP9 sticker tracks up to 512x512, up to 10 seconds, 600 packets and 8MiB. Other layouts use the genuine thumbnail/unavailable fallback instead of an opaque player. TGS JSON is capped at 2MiB and its viewport/frame count are bounded.
+Decoder-only physical-device verification was performed. Full application/device compatibility and exhaustive Telegram-accurate rendering are not claimed.
+
+REFINEMENT FILE INVENTORY
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\build.gradle.kts
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\design\DefaultFloatingDialog.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\AdaptiveMessageInput.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\ConversationMediaPicker.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\ExpressionMedia.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\NativeSticker.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\MediaImages.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\telegram\TdlibExpressionClient.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\res\anim\floating_enter.xml
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\res\anim\floating_exit.xml
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\media\TelegramMedia.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\native\stickers\CMakeLists.txt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\native\stickers\bridge.cpp
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\native\stickers\decoder_check.cpp
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\native\stickers\sources.json
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\native\stickers-manifest.json
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\scripts\Build-StickerAndroid.ps1
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\docs\TELEGRAM_EXPRESSIONS_REPORT.txt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\docs\STICKER_LIBRARY_REFINEMENT_REPORT.txt

@@ -18,6 +18,10 @@ internal object MediaImages {
     private val decoders = Semaphore(2)
     private var generation = 0L
     @Synchronized fun clear() { generation++; cache.evictAll() }
+    internal fun generated(key: String): DecodedMediaImage? = cache.get("sticker:$key")
+    internal fun cacheGenerated(key: String, bitmap: Bitmap) {
+        cache.put("sticker:$key", DecodedMediaImage(bitmap, bitmap.width, bitmap.height))
+    }
     suspend fun loadUri(context: android.content.Context, uri: String, session: Long, edge: Int = 512): DecodedMediaImage? = withContext(Dispatchers.IO) {
         decoders.withPermit {
             val key = "picker:$session:$uri:$edge"

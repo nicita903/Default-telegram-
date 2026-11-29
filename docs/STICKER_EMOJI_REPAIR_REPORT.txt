@@ -1,0 +1,106 @@
+DEFAULT — STICKER AND EMOJI FUNCTIONAL REPAIR
+
+1. ACTUAL LOADING FAILURE
+TDLib 1.8.70 (source pin c8828d50f5eac2fc7089ce1089d7ce9095c61b5e) classifies Sticker and Thumbnail files as FileDirType::Secure.
+Those files are stored in database_directory/stickers and database_directory/thumbnails, even when files_directory is separately configured.
+TdlibFileClient.validate previously allowed only files_directory. It turned legitimate completed sticker files into incomplete files with null paths.
+The reproduced live-grid failure had file metadata present, complete=false, active=false, and no download error. Re-requesting a file already present in TDLib could never satisfy that validator, causing the indefinite loading/downloading display.
+The repair explicitly allows only the two media subdirectories in addition to the existing files directory. It does not allow the database root or database files, change directory settings, delete cached files, change credentials, or create another TDLib client.
+
+Other defects found:
+- A stale is_downloading_active snapshot could cause MediaRepository to return without resolving a file whose completion update had already happened.
+- The bounded metadata cache could evict an observed file and its thumbnail while a visible cell continued waiting on unchanged effect keys.
+- An empty Recent source could leave the main sticker grid empty despite installed packs being available.
+- Snapshot refreshes cleared an already-populated grid, needlessly disrupting rendering and scroll anchoring.
+- A clickable modal ancestor merged nested paneTitle semantics, causing a reproducible Compose IllegalStateException when querying the picker semantics tree.
+- Emoji edits rebuilt AnnotatedString from plain text and custom IDs, dropping existing styles and other annotations.
+- The composer explicitly cleared focus on opening the library, and failed media/custom-emoji requests did not retry when the existing connection returned to Ready.
+
+The Unicode whitespace regex was inspected and is valid. An early diagnosis based on escaped tool output was corrected; it is not reported as the root cause.
+
+2. REPAIRS
+- Correct private sticker/thumbnail directory validation with canonical paths.
+- getFile snapshot resolution before relying on stale active/completed download metadata.
+- Reference-counted metadata retention for observed files in the existing MediaRepository; byte/image caches remain unchanged.
+- Recovery requests if a displayed file's metadata disappears.
+- Initial fallback from empty Recent to Favorites or an installed pack.
+- Refresh pack metadata on reopen and sticker-set synchronization events.
+- Preserve a populated grid during same-source refresh instead of clearing it.
+- Separate backdrop/background hit targets from content semantics; preserve the floating library's visual design.
+- Preserve rich annotations/styles, UTF-16 custom-emoji offsets and grapheme boundaries through insertion and editing.
+- Retain composer focus/selection state and retry media/custom emoji on connection readiness.
+- Protect emoji catalog loading with an explicit error/retry state.
+
+3. STICKER PACK LOADING
+The focused on-device account check uses the actual existing Hilt/TDLib graph, account-installed sets, getStickerSet, recents and favorites.
+It resolves files through the existing MediaRepository, decodes available formats, opens the unchanged floating picker and selects a real account sticker in the grid.
+Final real-device check PASSED: 28 installed packs, 1 recent sticker, 1 favorite; real TGS and WEBP files decoded; real custom emoji metadata resolved. The actual floating grid displayed and animated a real account sticker and dispatched its correct file ID on tap. See sticker-repair-final-device.log.
+
+4. TGS
+The Telegram rlottie renderer is retained. No replacement renderer or native rebuild was introduced for this repair.
+Focused device checks observed multiple presented TGS frames through ExpressionMedia and verified that ordinary recomposition did not restart the frame sequence and inactive content stopped advancing.
+
+5. WEBM
+The existing separate VPx color/alpha decoder path is retained. It renders premultiplied transparent bitmaps rather than an opaque Android video surface.
+The focused device checks observed multiple WEBM frames through the actual Compose media pipeline and checked pause behavior.
+The previous native decoder alpha fixture verification remains applicable because the native decoder/binary were not changed.
+
+6. CUSTOM EMOJI
+Custom emoji remain formatted-text entities, with fallback Unicode text and UTF-16 ranges.
+Focused device tests cover repeated identical fallback text with different custom IDs, insertion before existing entities, selection changes and rich-style retention.
+The read-only account check loads real installed custom emoji metadata when available and verifies insertion with its real custom emoji ID.
+Actual custom-emoji server sending and reception from another user are not claimed as verified by these checks.
+
+7. UNICODE EMOJI
+Focused device tests cover empty insertion, insertion in the middle, replacing a selection, compound family/ZWJ sequences, skin tone, variation selector, flag and surrogate-pair deletion, cursor placement, and preservation of rich annotations.
+The actual bundled Unicode picker was opened, tapped, closed, reopened and tapped again on-device.
+
+8. STICKER SENDING
+The live-grid check intercepts the existing onSend boundary and verifies that a real cell dispatches ExpressionMessage.Sticker with the real TDLib file ID and closes the library.
+The existing repository and inputMessageSticker/inputFileId sending path remains in place; stickers are not converted into photographs or preview images.
+These tests do not send messages to the account or other people. Actual Telegram delivery, reply round trips, server rejection and favorite-list mutations remain integration checks to perform separately.
+
+9. FILES
+The repair-specific file inventory follows this report. Earlier uncommitted implementation files remain in the workspace and were not reverted.
+
+10. VERIFICATION AND BUILD
+Focused core regression tests: stale-active file already complete; stale-active file needing restart; observed sticker metadata surviving unrelated cache pressure. All three passed.
+Focused Android checks cover rich Unicode edits, custom offsets, actual catalog/picker interaction, TGS/WEBM presentation and read-only live account loading.
+Only the focused repair class was compiled/run. An init script isolates it because an unrelated existing UI test has outdated constructor parameters; that unrelated test was left unchanged.
+Build target includes :app:assembleDebug and the focused device-test APK. Corrections were rebuilt as needed.
+No unrelated test suites and no tgcalls/WebRTC rebuilds were run.
+Final build: BUILD SUCCESSFUL. All six focused Android tests passed, zero failures or skips (7.852 seconds), including the real account/grid test. All three focused core tests passed. The production debug APK containing the storage fix was installed successfully on the connected arm64 Android device; account data was preserved.
+The first grid test selector used merged semantics for a pack icon whose child also supplied a content description. Using the unmerged tree corrected that test selector; it required no further production UI change.
+Authoritative final results: sticker-repair-build.log and sticker-repair-final-device.log. Earlier device/live/grid logs include diagnostic failures encountered and corrected during investigation.
+
+11. REMAINING LIMITS
+No claim of complete Telegram compatibility or verified message delivery is made.
+Full Premium/non-Premium sending rules, custom-emoji reception/sending, favorite add/remove synchronization, every theme/device form factor and performance under a large real history still need integration coverage.
+Existing native renderer bounds remain: non-laced 8-bit VP8/VP9 sticker tracks up to 512x512, 10 seconds, 600 packets and 8MiB; bounded TGS data/viewport/frame count. Unsupported inputs use a real thumbnail/unavailable state.
+The current built native sticker renderer is arm64-v8a. No database paths or Telegram credentials were changed.
+
+BEHAVIORAL REFERENCES
+Official Telegram Android EmojiView: https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/ui/Components/EmojiView.java
+Official Telegram sticker semantics: https://core.telegram.org/api/stickers
+Pinned TDLib storage classification: .native/td/td/telegram/files/FileType.cpp and FileLoaderUtils.cpp
+
+REPAIR FILE INVENTORY
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\telegram\TdlibFileClient.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\telegram\TdlibExpressionClient.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\MediaViewModel.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\ExpressionMedia.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\NativeSticker.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\AdaptiveMessageInput.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\ConversationEmojiPicker.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\CustomEmojiText.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\ConversationMediaPicker.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\design\DefaultFloatingDialog.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\debug\java\com\vector\messenger\telegram\StickerRepairGraph.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\media\MediaRepository.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\media\TelegramMedia.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\test\kotlin\com\vector\core\MediaRepositoryTest.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\stickerRepairTest\java\com\vector\messenger\feature\StickerEmojiRepairTest.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\androidTest\assets\stickers\renderer.tgs
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\androidTest\assets\stickers\alpha.webm
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\scripts\sticker-repair-tests.init.gradle
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\docs\STICKER_EMOJI_REPAIR_REPORT.txt

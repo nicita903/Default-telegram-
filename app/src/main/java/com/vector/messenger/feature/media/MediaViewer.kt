@@ -53,6 +53,9 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
         Box(Modifier.fillMaxSize().designCanvas(DefaultDesign.colors.mediaCanvas).testTag("media_viewer")) {
             key(state.session, item.media.file.id) {
                 when (item.media.kind) {
+                    MediaKind.Sticker, MediaKind.AnimatedEmoji -> Box(Modifier.fillMaxSize().padding(48.dp), contentAlignment = Alignment.Center) {
+                        ExpressionMedia(item, viewModel, Modifier.fillMaxWidth().aspectRatio(1f), explicit = true)
+                    }
                     MediaKind.Photo -> ZoomPhoto(item, file, item.media.thumbnail?.let { state.files[it.id] }, state.session,
                         onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate)
                     MediaKind.VideoNote -> Box(Modifier.align(Alignment.Center).padding(24.dp)) {

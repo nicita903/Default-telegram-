@@ -25,6 +25,7 @@ data class Message(
     val media: com.vector.core.media.TelegramMedia? = null,
     val reactions: List<MessageReaction> = emptyList(), val isService: Boolean = false, val senderIsChat: Boolean = false,
     val mediaAlbumId: Long = 0,
+    val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(),
 ) { override fun toString() = "Message([redacted])" }
 data class GhostPreferences(
     val suppressTyping: Boolean = false, val suppressRecording: Boolean = false,

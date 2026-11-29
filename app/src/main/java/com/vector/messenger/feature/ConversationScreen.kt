@@ -13,6 +13,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -56,6 +58,14 @@ import kotlin.math.max
 
 @Composable
 fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
+    val session by viewModel.status.collectAsStateWithLifecycle()
+    key(session.session) {
+        CompositionLocalProvider(LocalExpressions provides if (session.live) viewModel.expressions else null) { ConversationContent(chatId, viewModel) }
+    }
+}
+
+@Composable
+private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     val allMessages by viewModel.messages.collectAsStateWithLifecycle()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -81,6 +91,8 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
     val photoError by viewModel.photoError.collectAsStateWithLifecycle()
     var selectedPhotos by rememberSaveable(chatId, status.session) { mutableStateOf(arrayListOf<String>()) }
     var photoCaption by rememberSaveable(chatId, status.session) { mutableStateOf("") }
+    var photoRichCaption by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    var pickerDismiss by remember(chatId, status.session) { mutableIntStateOf(0) }
     var photoDraftSource by rememberSaveable(chatId, status.session) { mutableStateOf("") }
     var photoAlbum by rememberSaveable(chatId, status.session) { mutableStateOf(true) }
     var photoUncertain by rememberSaveable(chatId, status.session) { mutableStateOf(false) }
@@ -173,12 +185,13 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
         val caption = photoCaption
         val reply = replyTo
         val session = status.session
-        viewModel.sendPhotos(chatId, selection, caption, photoAlbum, reply, photoQuality) { result ->
+        viewModel.sendPhotos(chatId, selection, caption, photoAlbum, reply, photoQuality, photoRichCaption.customEmoji()) { result ->
             if (viewModel.status.value.session == session) {
                 selectedPhotos = ArrayList(selection.drop(result.accepted))
                 photoUncertain = result.result == SendResult.Uncertain
                 if (result.accepted > 0) {
                     photoCaption = ""
+                    photoRichCaption = TextFieldValue()
                     if (draft.text == photoDraftSource) draft = TextFieldValue()
                     if (replyTo == reply) replyTo = null
                 }
@@ -198,7 +211,12 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
     }
     LaunchedEffect(recording, editId) { if (recording || editId != null) viewModel.stopTyping(chatId, notify = !recording) }
     Column(Modifier.fillMaxSize().designCanvas(colors.canvas).imePadding()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(Modifier.weight(1f).fillMaxWidth().pointerInput(chatId) {
+            awaitEachGesture {
+                awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                pickerDismiss++
+            }
+        }) {
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (status.live && autoScroll.restoring && history.error == null) 0f else 1f }.conversationMessageDissolve().testTag("message_list"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerInset + 20.dp, bottom = 20.dp)) {
             itemsIndexed(newestFirst, key = { _, it -> it.id }, contentType = { _, _ -> "message" }) { index, message ->
@@ -267,6 +285,14 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
             },
             live = status.live, enabled = !status.live || chat?.canSend == true,
             busy = busy, recording = recording, editing = editId != null,
+            session = status.session,
+            dismissPicker = pickerDismiss,
+            onSendExpression = { content ->
+                if (!busy && !recording && editId == null && status.live) {
+                    val reply = replyTo
+                    viewModel.sendExpression(chatId, content, reply) { if (replyTo == reply) replyTo = null }
+                }
+            },
             contextTitle = if (editId != null) "EDITING MESSAGE" else reply?.let {
                 "Replying to ${if (it.outgoing) "you" else it.senderName ?: chat?.title.orEmpty()}"
             },
@@ -279,6 +305,7 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
                 attachmentKeyboard?.hide()
                 selectedPhotos = arrayListOf(); galleryOpen = true; previewOpen = false
                 photoCaption = draft.text; photoDraftSource = draft.text
+                photoRichCaption = draft
                 photoAlbum = true; photoUncertain = false; qualityName = PhotoQuality.STANDARD.name
                 photoAccessError = null; viewModel.clearPhotoError()
             },
@@ -290,20 +317,26 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
                 val editing = editingMessage
                 if (editing != null) {
                     val submittedEdit = editDraft.text
-                    viewModel.edit(chatId, editing, submittedEdit) {
+                    val saved = {
                         if (editId == editing && editDraft.text == submittedEdit) { editId = null; editDraft = TextFieldValue() }
                     }
+                    if (editDraft.customEmoji().isNotEmpty() || byId[editing]?.customEmoji?.isNotEmpty() == true)
+                        viewModel.sendExpression(chatId, ExpressionMessage.Text(submittedEdit, editDraft.customEmoji(), editing), null, saved)
+                    else viewModel.edit(chatId, editing, submittedEdit, saved)
                 } else {
                     val submittedDraft = draft.text
                     val submittedReply = replyTo
                     val submittedUri = attachmentUri
                     val attachment = attachmentUri?.let { Attachment(attachmentName ?: "Document", it, attachmentMime ?: "application/octet-stream") }
-                    viewModel.send(chatId, submittedDraft, submittedReply, attachment) {
+                    val sent = {
                         // Preserve any draft/context entered while TDLib accepts the submission.
                         if (draft.text == submittedDraft) draft = TextFieldValue()
                         if (replyTo == submittedReply) replyTo = null
                         if (attachmentUri == submittedUri) { attachmentUri = null; attachmentName = null; attachmentMime = null }
                     }
+                    if (draft.customEmoji().isNotEmpty() && attachment == null) viewModel.sendExpression(chatId,
+                        ExpressionMessage.Text(submittedDraft, draft.customEmoji()), submittedReply, sent)
+                    else viewModel.send(chatId, submittedDraft, submittedReply, attachment, sent)
                 }
             },
         )
@@ -314,9 +347,9 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
         onSelection = { selectedPhotos = ArrayList(it); if (it.isEmpty()) previewOpen = false },
         onPreview = { previewInitial = it; previewOpen = true }, onSend = ::sendSelectedPhotos,
         onDismiss = { galleryOpen = false; previewOpen = false; selectedPhotos = arrayListOf(); viewModel.clearPhotoError() })
-    if (galleryOpen && previewOpen && selectedPhotos.isNotEmpty()) PhotoSendPreview(selectedPhotos, photoCaption, photoAlbum, busy, photoUncertain,
+    if (galleryOpen && previewOpen && selectedPhotos.isNotEmpty()) PhotoSendPreview(selectedPhotos, photoRichCaption, photoAlbum, busy, photoUncertain,
         photoAccessError ?: photoError, viewModel,
-        onCaption = { photoCaption = it; viewModel.clearPhotoError() }, onAlbum = { photoAlbum = it },
+        onCaption = { photoRichCaption = it; photoCaption = it.text; viewModel.clearPhotoError() }, onAlbum = { photoAlbum = it },
         onRemove = { uri -> selectedPhotos = ArrayList(selectedPhotos.filterNot { it == uri }); if (selectedPhotos.isEmpty()) previewOpen = false },
         onDismiss = { previewOpen = false }, onSend = ::sendSelectedPhotos, initialUri = previewInitial,
         quality = photoQuality, onQuality = { qualityName = it.name; photoAccessError = null; viewModel.clearPhotoError() })
@@ -358,6 +391,13 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
     } }
     byId[actionsFor]?.let { selected ->
         DefaultDialog("Message", { actionsFor = null }) {
+            if (status.live && !selected.restricted) selected.media?.takeIf { it.kind in listOf(MediaKind.Sticker, MediaKind.Animation) }?.let { media ->
+                ConversationExpressionActions(chatId, selected.id, media, !busy && !recording && editId == null) { content ->
+                    val reply = replyTo
+                    viewModel.sendExpression(chatId, content, reply) { if (replyTo == reply) replyTo = null }
+                    actionsFor = null
+                }
+            }
             if (!status.live) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("👍", "❤", "✨").forEach { reaction -> DefaultAction(reaction, { viewModel.react(chatId, selected.id, reaction); actionsFor = null }, Modifier.weight(1f)) }
             }
@@ -370,7 +410,7 @@ fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
                 !selected.restricted && selected.delivery in listOf(Delivery.LocalDemo, Delivery.Sent, Delivery.Read)) {
                 DefaultAction("Edit message", {
                     editId = selected.id
-                    editDraft = TextFieldValue(selected.text, TextRange(selected.text.length))
+                    editDraft = TextFieldValue(annotatedEmoji(selected.text, selected.customEmoji), TextRange(selected.text.length))
                     actionsFor = null
                 }, Modifier.fillMaxWidth(), enabled = !busy && !recording)
             }
@@ -397,6 +437,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
 ) {
     val outgoing = message.outgoing
     val videoCircle = message.media?.kind == MediaKind.VideoNote
+    val standalone = videoCircle || message.media?.kind in listOf(MediaKind.Sticker, MediaKind.AnimatedEmoji, MediaKind.Animation)
     val colors = DefaultDesign.colors
     var drag by remember { mutableFloatStateOf(0f) }
     val translation = animateFloatAsState(drag, VectorMotionSpec.replyFollow(LocalAppearance.current), label = "Swipe to reply")
@@ -411,13 +452,13 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     val currentReaction by rememberUpdatedState(onReaction)
     val canDoubleReact = !message.restricted && !message.isService && message.media == null && message.attachment == null &&
         message.delivery !in listOf(Delivery.Sending, Delivery.Failed)
-    Column(Modifier.widthIn(max = 310.dp).graphicsLayer { translationX = translation.value; scaleX = pulse.value; scaleY = pulse.value }.clip(if (videoCircle) androidx.compose.ui.graphics.RectangleShape else shape)
+    Column(Modifier.widthIn(max = 310.dp).graphicsLayer { translationX = translation.value; scaleX = pulse.value; scaleY = pulse.value }.clip(if (standalone) androidx.compose.ui.graphics.RectangleShape else shape)
         .pointerInput(message.id, replyDistance) {
             detectHorizontalDragGestures(onDragEnd = { if (drag >= replyDistance) currentReply(); drag = 0f }, onDragCancel = { drag = 0f }) { change, amount ->
                 change.consume(); drag = max(0f, drag + amount).coerceAtMost(replyDistance * 1.2f)
             }
         }
-            .then(if (videoCircle) Modifier else Modifier.background(if (outgoing) colors.outgoing else colors.panel.copy(alpha = .78f), shape))
+            .then(if (standalone) Modifier else Modifier.background(if (outgoing) colors.outgoing else colors.panel.copy(alpha = .78f), shape))
                 .combinedClickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, onClick = {}, onLongClick = onActions,
             onDoubleClick = if (canDoubleReact) ({
                 if (feedbackJob?.isActive != true) {
@@ -431,7 +472,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
                     }
                 }
             }) else null)
-        .padding(horizontal = if (videoCircle) 0.dp else 12.dp, vertical = if (videoCircle) 0.dp else 8.dp)) {
+        .padding(horizontal = if (standalone) 0.dp else 12.dp, vertical = if (standalone) 0.dp else 8.dp)) {
         val reactions = message.reactions.ifEmpty { message.reaction?.let { listOf(MessageReaction(it, 1, true)) }.orEmpty() }
         CompactMessageContent(outgoing, reactions, onReaction) {
             if (message.replyTo != null) {
@@ -454,6 +495,18 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
                         MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession)
                     }
                 }
+                else if (mediaItem.media.kind in listOf(MediaKind.Sticker, MediaKind.AnimatedEmoji, MediaKind.Animation)) {
+                    val animation = mediaItem.media.kind == MediaKind.Animation
+                    val size = if (mediaItem.media.kind == MediaKind.AnimatedEmoji) 96.dp else if (animation) 250.dp else 176.dp
+                    val ratio = (mediaItem.media.width.toFloat() / mediaItem.media.height.coerceAtLeast(1)).coerceIn(.6f, 1.8f)
+                    ExpressionMedia(mediaItem, mediaViewModel, Modifier.width(size).aspectRatio(ratio).clip(RoundedCornerShape(if (animation) 14.dp else 0.dp))
+                        .combinedClickable(onClick = onMedia, onLongClick = onActions), statusVisible, delivery = message.delivery)
+                    if (message.delivery == Delivery.Failed) {
+                        Text("Send failed", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                        if (message.canRetry) DefaultAction("Retry", onRetryUpload, enabled = message.retryAt <= System.currentTimeMillis(), compact = true)
+                        DefaultAction("Remove failed message", onCancelUpload, compact = true)
+                    } else if (message.delivery == Delivery.Sending) DefaultAction("Cancel send", onCancelUpload, compact = true)
+                }
                 else if (mediaItem.media.kind in listOf(MediaKind.Voice, MediaKind.Audio)) com.vector.messenger.feature.audio.VoiceAttachment(mediaItem, mediaViewModel)
                 else MediaAttachmentView(mediaItem, mediaViewModel, onMedia, message.delivery,
                     onCancelUpload, onRetryUpload, message.canRetry, message.retryAt)
@@ -462,8 +515,8 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
             // Both directions share a bottom-aligned, measured text/time line. Media and
             // reply previews above retain their width and existing interactive controls.
             if (!videoCircle) Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                if (message.text.isNotEmpty()) Text(message.text, Modifier.weight(1f, fill = false),
-                    color = colors.text, style = MaterialTheme.typography.bodyLarge)
+                if (message.text.isNotEmpty()) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = false),
+                    active = statusVisible, color = colors.text, style = MaterialTheme.typography.bodyLarge)
                 MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession)
             }
         }

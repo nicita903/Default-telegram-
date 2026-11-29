@@ -1,0 +1,102 @@
+SUPERSEDED: Rendering and picker refinements are documented in docs/STICKER_LIBRARY_REFINEMENT_REPORT.txt.
+
+DEFAULT — TELEGRAM STICKERS, EMOJI AND GIF IMPLEMENTATION
+
+1. STICKER FORMATS
+WEBP: native Android image decoding with the existing bounded MediaImages cache.
+TGS: bounded gzip decoding, cached Lottie compositions and lifecycle-aware playback.
+WEBM: muted, looping Media3 playback on TextureView. At most three simultaneous video previews; original aspect ratio is preserved within each viewport.
+Sticker and animated-emoji messages render without an ordinary text bubble and retain timestamps, reactions, reply gestures and message actions.
+
+2. STICKER PACK FEATURES
+Real TDLib installed packs, pack covers, pack browsing, title/name/count information, install/remove, recent stickers, synchronized favorites, remote sticker and pack search, paginated sticker search, loading/error/empty states, and long-press previews.
+Favorites and pack actions are also available from received sticker message actions.
+Metadata requests use the existing TDLib manager. No additional TDLib client, media repository, disk cache or download manager was introduced.
+Request names and constructor layouts were inspected against the bundled schema at .native/td/td/generate/scheme/td_api.tl. This project uses JsonClient, not generated TdApi Java classes.
+
+3. STANDARD EMOJI
+Bundled official Unicode 17.0 emoji-test data: 3,944 fully-qualified sequences.
+Categories, local recents, English-name search, long-press skin-tone variants, device emoji font, selection-aware insertion and ICU grapheme-aware deletion.
+The dataset and Unicode redistribution license are included in assets. New glyph availability depends on the Android device font and ICU version.
+
+4. CUSTOM AND ANIMATED EMOJI
+Custom emoji use actual TDLib textEntityTypeCustomEmoji entities with UTF-16 offsets and original Unicode fallback text.
+Draft insertion, edits, sent/received message text and photo/document captions preserve custom emoji IDs.
+Inline message rendering uses text placeholders with baseline alignment and wrapping. Composer and photo-caption editing retain the existing BasicTextField and use identity offset mapping plus animation overlays.
+Repeated identical fallback emoji are disambiguated using the actual selection/caret when tracking entity edits.
+Received messageAnimatedEmoji content uses Telegram's sticker media, without fake effects. Optional animated-emoji sound/interaction effects were not added.
+Premium preflight reads getMe and actual chat/supergroup information. Premium accounts, Saved Messages and groups with a configured custom emoji set are recognized. Other non-Premium custom emoji allowances are conservatively blocked rather than silently sending plain fallback text.
+Server-side restrictions still apply. No success is fabricated after a rejection.
+
+5. GIF SEARCH PROVIDER
+The provider is resolved from TDLib getOption(animation_search_bot_username).
+Bot resolution, getInlineQueryResults and next_offset paging use the existing Telegram connection. No unofficial GIF service, provider credentials or fixed bot username was added.
+Missing providers, failed requests and stale pagination are handled without fabricated results.
+
+6. GIF SENDING AND PLAYBACK
+Inline results use sendInlineQueryResultMessage with the original query/result identifiers.
+Saved animations use inputMessageAnimation with the original file, dimensions and duration.
+Saved GIF listing, save/unsave, two-column previews, long-press previews and received GIF message actions use TDLib.
+Conversation playback is visible/lifecycle-aware, muted, aspect-preserving and bounded in concurrency. GIF spoilers require an explicit reveal. The existing larger media viewer remains available.
+All sending goes through SessionChatRepository and the current messaging client. Reply context, temporary IDs, delivery updates, upload progress, cancellation, permitted retries and ambiguous-send reporting remain in that infrastructure.
+A local GIF import flow was not added; GIF sending here covers saved Telegram animations and inline search results.
+
+7. MODIFIED FILES
+The complete workspace file inventory follows this report. Generated build outputs are excluded.
+
+8. DEPENDENCIES
+Added com.airbnb.android:lottie:6.6.0 for TGS rendering.
+Reused Media3, Android ImageDecoder, Compose, ICU, TDLib and the existing MediaRepository/MediaImages cache.
+Included Unicode 17.0 data and UNICODE LICENSE V3.
+Lottie upstream: https://github.com/airbnb/lottie-android
+Emoji source: https://unicode.org/Public/17.0.0/emoji/emoji-test.txt
+
+9. VALIDATION
+Final command: .\gradlew.bat :app:assembleDebug
+Result: BUILD SUCCESSFUL.
+Compilation issues found during implementation were corrected and the same debug target was rerun. The initial sandbox invocation could not access Kotlin's user cache and was restarted with the required access.
+All literal TDLib request/constructor names in the expression and messaging adapters were checked against the bundled schema.
+git diff --check passed.
+No unrelated test suites were run. Native tgcalls/WebRTC were not rebuilt.
+APK: app/build/outputs/apk/debug/app-debug.apk
+Build log: expressions-build.log
+No device or authenticated Telegram integration tests were performed.
+
+10. DEVICE VERIFICATION AND LIMITATIONS
+Verify authenticated sending/receiving for all three sticker formats and GIFs, reply context, upload failure/retry/cancel and expired inline results.
+Verify installation/removal/favorite/save synchronization across Telegram clients, offline cached access and account/chat switching.
+Verify IME transitions, Back/outside/drag dismissal, both adaptive composer states, cursor/selection, repeated/compound emoji, rich captions and overlays after scrolling long editors.
+Verify Console, Aurora Glass and AMOLED appearance and motion on supported Android versions.
+Verify Premium and non-Premium behavior, group permissions and available custom emoji exceptions.
+Verify TGS fidelity against actual Telegram packs. Lottie is not Telegram's native rlottie renderer; identical rendering for every Telegram extension is not certified.
+Transparent WEBM output is not verified or guaranteed by this implementation's Android video decoding path.
+Automatic needs_repainting custom emoji recoloring is not implemented.
+Full Telegram compatibility is not claimed.
+
+WORKSPACE FILE INVENTORY
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\build.gradle.kts
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\assets\emoji-test.txt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\assets\UNICODE-LICENSE.txt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\AdaptiveMessageInput.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\ChatsViewModel.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\ConversationEmojiPicker.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\ConversationMediaPicker.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\ConversationScreen.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\CustomEmojiText.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\ExpressionMedia.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\MediaViewer.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\feature\media\PhotoSendPreview.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\telegram\TdlibClientManager.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\telegram\TdlibExpressionClient.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\telegram\TdlibMediaMapping.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\telegram\TdlibMessagingClient.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\app\src\main\java\com\vector\messenger\telegram\TdlibMessagingMapping.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\media\PhotoUpload.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\media\TelegramExpressions.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\media\TelegramMedia.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\messaging\SessionChatRepository.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\messaging\TelegramMessaging.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\Models.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\core\src\main\kotlin\com\vector\core\Repositories.kt
+D:\projects\custom_telegram\VectorMessenger_Starter\VectorMessenger_Starter\docs\TELEGRAM_EXPRESSIONS_REPORT.txt
+

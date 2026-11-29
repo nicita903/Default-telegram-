@@ -26,9 +26,12 @@ class MediaViewModel internal constructor(private val repository: MediaRepositor
         } }
     }
     fun loadMore() = repository.loadMore()
-    fun observe(item: MediaItem): Flow<MediaPresentation> = state.map {
-        MediaPresentation(it.session, it.files[item.media.file.id], item.media.thumbnail?.let { thumbnail -> it.files[thumbnail.id] })
-    }.distinctUntilChanged()
+    fun observe(item: MediaItem): Flow<MediaPresentation> = flow {
+        val release = repository.retainFiles(listOfNotNull(item.media.file.id, item.media.thumbnail?.id))
+        try { emitAll(state.map {
+            MediaPresentation(it.session, it.files[item.media.file.id], item.media.thumbnail?.let { thumbnail -> it.files[thumbnail.id] })
+        }.distinctUntilChanged()) } finally { release() }
+    }
     fun download(item: MediaItem) { errorState.value = null; repository.request(item) }
     fun preview(item: MediaItem) = repository.request(item, managed = false, priority = 1)
     suspend fun automatic(item: MediaItem) {

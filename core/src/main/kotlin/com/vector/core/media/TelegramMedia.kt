@@ -2,7 +2,7 @@ package com.vector.core.media
 
 import kotlinx.coroutines.flow.Flow
 
-enum class MediaKind { Photo, Video, Animation, Document, Voice, Audio, VideoNote }
+enum class MediaKind { Photo, Video, Animation, Document, Voice, Audio, VideoNote, Sticker, AnimatedEmoji }
 enum class DownloadPhase { Available, Queued, Downloading, Complete, Paused, Failed }
 
 data class MediaFile(
@@ -20,6 +20,9 @@ data class TelegramMedia(
     val thumbnail: MediaFile? = null, val width: Int = 0, val height: Int = 0, val duration: Int = 0,
     val waveform: List<Int> = emptyList(),
     val artist: String = "", val album: String = "",
+    val stickerSetId: Long = 0, val customEmojiId: Long = 0, val fallbackEmoji: String = "",
+    val spoiler: Boolean = false,
+    val needsRepainting: Boolean = false,
 ) { override fun toString() = "TelegramMedia([redacted])" }
 
 data class MediaItem(val chatId: Long, val messageId: Long, val media: TelegramMedia, val exportAllowed: Boolean) {
@@ -43,6 +46,7 @@ interface TelegramFileClient {
     suspend fun pause(id: Int, managed: Boolean)
     suspend fun remove(id: Int)
     suspend fun validate(file: MediaFile): MediaFile
+    suspend fun resolve(file: MediaFile): MediaFile = validate(file)
     suspend fun exportFile(item: MediaItem): MediaFile?
 }
 

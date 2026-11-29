@@ -16,6 +16,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.text.input.TextFieldValue
+import com.vector.messenger.feature.customEmoji
+import com.vector.messenger.feature.rememberCustomEmoji
+import com.vector.messenger.feature.reconcileEmojiEdit
+import com.vector.messenger.feature.customEmojiTransformation
+import com.vector.messenger.feature.CustomEmojiEditorOverlays
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -30,14 +37,16 @@ import com.vector.messenger.feature.LocalAppearance
 
 @Composable
 fun PhotoSendPreview(
-    uris: List<String>, caption: String, album: Boolean, busy: Boolean, uncertain: Boolean, error: String?,
-    viewModel: ChatsViewModel, onCaption: (String) -> Unit, onAlbum: (Boolean) -> Unit,
+    uris: List<String>, caption: TextFieldValue, album: Boolean, busy: Boolean, uncertain: Boolean, error: String?,
+    viewModel: ChatsViewModel, onCaption: (TextFieldValue) -> Unit, onAlbum: (Boolean) -> Unit,
     onRemove: (String) -> Unit, onSend: () -> Unit, onDismiss: () -> Unit,
     initialUri: String? = null, quality: PhotoQuality = PhotoQuality.STANDARD, onQuality: (PhotoQuality) -> Unit = {},
 ) {
     if (uris.isEmpty()) return
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
+    val emojiMedia = rememberCustomEmoji(caption.customEmoji())
+    var captionLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     var current by rememberSaveable(initialUri) { mutableStateOf(initialUri ?: uris.first()) }
     val index = uris.indexOf(current).coerceAtLeast(0)
     val uri = uris[index]
@@ -73,11 +82,15 @@ fun PhotoSendPreview(
                 }
             }
             DefaultAction("Remove photo", { onRemove(uri) }, enabled = !busy, compact = true)
-            BasicTextField(caption, onCaption, readOnly = busy, maxLines = 3,
+            BasicTextField(caption, { onCaption(reconcileEmojiEdit(caption, it)) }, readOnly = busy, maxLines = 3,
+                onTextLayout = { captionLayout = it }, visualTransformation = customEmojiTransformation(caption, emojiMedia.keys),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text), cursorBrush = SolidColor(colors.accent),
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 12.dp).semantics { contentDescription = "Media caption" },
-                decorationBox = { editor -> Box { if (caption.isEmpty()) Text("Add a caption…", color = colors.secondary); editor() } })
-            if (caption.length > 1024) Text("Caption limit: 1,024 characters.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+                decorationBox = { editor -> Box(Modifier.clipToBounds()) {
+                    if (caption.text.isEmpty()) Text("Add a caption…", color = colors.secondary)
+                    editor(); CustomEmojiEditorOverlays(caption, captionLayout, emojiMedia)
+                } })
+            if (caption.text.length > 1024) Text("Caption limit: 1,024 characters.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
             if (uris.size > 1 && quality != PhotoQuality.FILE) DefaultAction(if (album) "Albums of up to 10" else "Send separately", { onAlbum(!album) }, enabled = !busy && !uncertain, compact = true)
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp)) }
             Row(Modifier.fillMaxWidth().height(40.dp).clip(DefaultDesign.selectionShape).background(colors.panel)) {
@@ -98,7 +111,7 @@ fun PhotoSendPreview(
                 PhotoQuality.FILE -> "Original bytes and metadata · sent as separate files"
             }, color = colors.secondary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 4.dp))
             DefaultAction(if (busy) "Preparing / submitting media…" else "Send ${uris.size}", onSend,
-                Modifier.fillMaxWidth(), emphasized = true, enabled = !busy && !uncertain && caption.length <= 1024)
+                Modifier.fillMaxWidth(), emphasized = true, enabled = !busy && !uncertain && caption.text.length <= 1024)
         }
     }
 }

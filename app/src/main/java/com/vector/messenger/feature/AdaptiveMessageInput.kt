@@ -9,10 +9,13 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.Role
@@ -66,6 +69,9 @@ fun AdaptiveMessageInput(
     attachmentName: String?, onRemoveAttachment: () -> Unit, error: String?,
     onAttach: () -> Unit, onSubmit: () -> Unit,
     attachmentsEnabled: Boolean = enabled,
+    session: Long = 0,
+    dismissPicker: Int = 0,
+    onSendExpression: (com.vector.core.media.ExpressionMessage) -> Unit = {},
 ) {
     val video = com.vector.messenger.feature.video.LocalVideoNotes.current
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
@@ -73,16 +79,26 @@ fun AdaptiveMessageInput(
     val colors = DefaultDesign.colors
     val showSend = editing || value.text.isNotEmpty() || attachmentName != null
     val showMic = !showSend || recording
-    var emojiOpen by rememberSaveable(chatId) { mutableStateOf(false) }
+    var emojiOpen by rememberSaveable(chatId, session) { mutableStateOf(false) }
+    val pickerPreferences = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("telegram_media_library", android.content.Context.MODE_PRIVATE)
+    var emojiTab by rememberSaveable(session) { mutableIntStateOf(pickerPreferences.getInt("tab", 1).coerceIn(0, 2)) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focus = remember { FocusRequester() }
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val latestValue by rememberUpdatedState(value)
     val updateValue by rememberUpdatedState(onValueChange)
-    BackHandler(emojiOpen) { emojiOpen = false }
+    val emojiMedia = rememberCustomEmoji(value.customEmoji())
+    var editorLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val mediaVm = com.vector.messenger.feature.media.LocalMediaViewModel.current
+    LaunchedEffect(dismissPicker) { emojiOpen = false }
     LaunchedEffect(recording) { if (recording) emojiOpen = false }
     val actionAlpha = animateFloatAsState(if (showMic) 0f else 1f,
         VectorMotionSpec.transition(settings), label = "Composer action")
+    ConversationMediaLibrary(emojiOpen, chatId, emojiTab, {
+        emojiTab = it; pickerPreferences.edit().putInt("tab", it).apply()
+    }, { emojiOpen = false }, onInsert = { emoji, id ->
+        if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id))
+    }, onSend = onSendExpression, canSend = live && enabled && !busy && !recording && !editing)
     Column(Modifier.fillMaxWidth().excludeModuleGestures().padding(horizontal = 8.dp, vertical = 6.dp)) {
         // Never put recording UI in an animated/disposable branch of the text editor.
         VoiceRecordingPanel(chatId)
@@ -125,26 +141,32 @@ fun AdaptiveMessageInput(
             val surface = if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = .88f)
             Layout(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface), content = {
                 // The editor and actions retain their composition identities throughout the morph.
-                BasicTextField(value, onValueChange,
+                BasicTextField(value, { onValueChange(reconcileEmojiEdit(value, it)) },
                     modifier = Modifier.testTag("message_composer").focusRequester(focus).pointerInput(chatId) {
                         awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); emojiOpen = false }
                     }.semantics { contentDescription = if (editing) "Edit message" else "Message" },
                     textStyle = textStyle, cursorBrush = SolidColor(colors.accent), singleLine = false, minLines = 1, maxLines = 6,
+                    onTextLayout = { editorLayout = it },
+                    visualTransformation = customEmojiTransformation(value, if (mediaVm != null) emojiMedia.keys else emptySet()),
                     readOnly = !enabled || recording || (editing && busy),
                     decorationBox = { editor ->
-                        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp).clipToBounds(), contentAlignment = Alignment.CenterStart) {
                             if (value.text.isEmpty()) Text(if (contextTitle != null && !editing) "Write a reply…" else "Write a message…",
                                 color = colors.secondary, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Clip)
                             editor()
+                            CustomEmojiEditorOverlays(value, editorLayout, emojiMedia)
                         }
                     })
-                ComposerControl(VectorIcons.Plus, "Attach file", onAttach,
+                ComposerControl(VectorIcons.Plus, "Attach file", { emojiOpen = false; onAttach() },
                     enabled = attachmentsEnabled && !editing && !busy && !recording, inset = { 3.dp * (1f - morph.value) })
-                ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
-                    if (emojiOpen) "Show keyboard" else "Choose emoji", {
-                        if (emojiOpen) { emojiOpen = false; focus.requestFocus(); keyboard?.show() }
-                        else { emojiOpen = true; keyboard?.hide() }
-                    }, enabled = enabled && !busy && !recording, inset = { 3.dp * (1f - morph.value) })
+                ComposerControl(VectorIcons.Emoji,
+                    if (emojiOpen) "Close media picker" else "Choose emoji, stickers or GIFs", {
+                        if (emojiOpen) { emojiOpen = false }
+                        else { keyboard?.hide(); emojiOpen = true }
+                    }, enabled = enabled && !busy && !recording, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
+                        if (settings.haptics) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                        keyboard?.hide(); emojiTab = 1; emojiOpen = true
+                    })
                 Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                     // Do not dispose recording jobs when the send action takes over.
                     Box(Modifier.size(if (showMic) 48.dp else 0.dp).graphicsLayer { alpha = 1f - actionAlpha.value }
@@ -191,11 +213,6 @@ fun AdaptiveMessageInput(
                 }
             }
         }
-        AnimatedVisibility(emojiOpen && !imeVisible, enter = VectorMotionSpec.lockEnter(settings), exit = VectorMotionSpec.lockExit(settings)) {
-            ConversationEmojiPicker { emoji ->
-                if (enabled && !recording && (!editing || !busy)) updateValue(insertEmoji(latestValue, emoji))
-            }
-        }
     }
 }
 
@@ -214,9 +231,11 @@ private fun InputContext(title: String, preview: String, onCancel: () -> Unit, e
 
 /** A 36dp material surface inside a taller hit area; the layout supplies the pill width. */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 private fun ComposerControl(
     icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean,
     emphasized: Boolean = false, inset: () -> androidx.compose.ui.unit.Dp = { 6.dp },
+    onLongClick: (() -> Unit)? = null,
 ) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
@@ -229,8 +248,8 @@ private fun ComposerControl(
         pressed -> colors.text.copy(alpha = .14f)
         else -> colors.text.copy(alpha = if (settings.amoledBlack) .09f else .065f)
     }, VectorMotionSpec.feedback(settings), label = "Composer surface")
-    Box(Modifier.fillMaxSize().clickable(interactionSource = interaction, indication = null,
-        enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxSize().combinedClickable(interactionSource = interaction, indication = null,
+        enabled = enabled, role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = 6.dp)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .clip(RoundedCornerShape(50)).background(fill.value), contentAlignment = Alignment.Center) {

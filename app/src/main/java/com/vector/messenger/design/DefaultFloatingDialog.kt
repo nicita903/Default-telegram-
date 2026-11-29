@@ -4,6 +4,14 @@ import android.graphics.drawable.ColorDrawable
 import android.view.WindowManager
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -25,12 +33,15 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.vector.messenger.R
 import com.vector.messenger.feature.LocalAppearance
 
-private class FloatingBackdrop { var windows by mutableIntStateOf(0) }
+private class FloatingBackdrop {
+    var windows by mutableIntStateOf(0)
+    val strengths = mutableStateMapOf<Any, Float>()
+}
 private val LocalFloatingBackdrop = staticCompositionLocalOf<FloatingBackdrop?> { null }
 internal val LocalFloatingContent = staticCompositionLocalOf { false }
 
 @Composable
-fun floatingInterfaceOpen(): Boolean = (LocalFloatingBackdrop.current?.windows ?: 0) > 0
+fun floatingInterfaceOpen(): Boolean = LocalFloatingBackdrop.current?.let { it.windows > 0 || it.strengths.isNotEmpty() } == true
 
 /** One render effect on the actual scene, never on the separate, sharp dialog window. */
 @Composable
@@ -43,19 +54,22 @@ fun FloatingBackdropHost(content: @Composable () -> Unit) {
         VectorMotionSpec.transition(settings), label = "Floating backdrop")
     CompositionLocalProvider(LocalFloatingBackdrop provides backdrop) {
         Box(Modifier.fillMaxSize().graphicsLayer {
-            val value = animated.value
+            val value = maxOf(animated.value, (backdrop.strengths.values.maxOrNull() ?: 0f) * radius)
             renderEffect = if (available && value > .01f) BlurEffect(value, value, TileMode.Clamp) else null
         }) { content() }
     }
 }
 
 @Composable
-internal fun RegisterFloatingBackdrop() {
+internal fun RegisterFloatingBackdrop(strength: Float? = null) {
     val backdrop = LocalFloatingBackdrop.current
-    DisposableEffect(backdrop) {
-        if (backdrop != null) backdrop.windows++
-        onDispose { if (backdrop != null) backdrop.windows-- }
+    val token = remember { Any() }
+    val explicit = strength != null
+    DisposableEffect(backdrop, explicit) {
+        if (backdrop != null) { if (explicit) backdrop.strengths[token] = strength ?: 0f else backdrop.windows++ }
+        onDispose { if (backdrop != null) { if (explicit) backdrop.strengths.remove(token) else backdrop.windows-- } }
     }
+    SideEffect { if (explicit && backdrop != null) backdrop.strengths[token] = strength!!.coerceIn(0f, 1f) }
 }
 
 /** Native window owns focus, outside taps, Back and exit animation even if the caller removes it. */
@@ -85,29 +99,76 @@ fun DefaultFloatingDialog(title: String, onDismiss: () -> Unit, content: @Compos
 
 /** Borderless modal using the same scene blur, dimming, focus and window motion as dialogs. */
 @Composable
-fun DefaultFloatingOverlay(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    RegisterFloatingBackdrop()
+fun DefaultFloatingOverlay(onDismiss: () -> Unit, transitionProgress: Float? = null, content: @Composable () -> Unit) {
+    RegisterFloatingBackdrop(transitionProgress)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
-        ConfigureFloatingWindow()
+        ConfigureFloatingWindow(transitionProgress)
         CompositionLocalProvider(LocalFloatingContent provides true) { content() }
     }
 }
 
 @Composable
-private fun ConfigureFloatingWindow() {
+private fun ConfigureFloatingWindow(progress: Float? = null) {
     val settings = LocalAppearance.current
     val available = backdropBlurAvailable()
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
-        DisposableEffect(window, settings.reducedMotion, settings.intensity, available) {
+        DisposableEffect(window, settings.reducedMotion, settings.intensity, available, progress != null) {
             window?.apply {
                 setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 attributes = attributes.apply {
                     dimAmount = if (available) .48f else .78f
-                    windowAnimations = if (VectorMotionSpec.strength(settings) == 0f) 0 else R.style.DefaultFloatingWindowAnimation
+                    windowAnimations = if (progress != null || VectorMotionSpec.strength(settings) == 0f) 0 else R.style.DefaultFloatingWindowAnimation
                 }
+                if (progress != null) setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
             onDispose { /* The window is dismissed by Compose; no retained overlay or job. */ }
         }
+        SideEffect { if (progress != null && window != null) window.attributes = window.attributes.apply { dimAmount = (if (available) .40f else .68f) * progress } }
  }
+
+/** Retains the modal through its exit transition; the shared backdrop follows the same clock. */
+@Composable
+fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> Unit, content: @Composable ColumnScope.() -> Unit) {
+    val settings = LocalAppearance.current
+    val state = remember { MutableTransitionState(false) }
+    state.targetState = visible
+    val transition = updateTransition(state, label = "Floating workspace")
+    val progress by transition.animateFloat(transitionSpec = { tween(VectorMotionSpec.duration(240, settings), easing = FastOutSlowInEasing) }, label = "Workspace visibility") { if (it) 1f else 0f }
+    if (state.currentState || state.targetState) {
+        DefaultFloatingOverlay(onDismiss = { if (visible) onDismiss() }, transitionProgress = progress) {
+            val density = LocalDensity.current
+            val colors = DefaultDesign.colors
+            val dismiss by rememberUpdatedState(onDismiss)
+            val interaction = remember { MutableInteractionSource() }
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(), contentAlignment = Alignment.Center) {
+                Box(Modifier.matchParentSize().clickable(interactionSource = interaction, indication = null) { dismiss() })
+                val height = maxHeight * .92f
+                // Preview dialogs register with this scoped host, blurring the workspace once.
+                Box(Modifier.padding(horizontal = 12.dp).fillMaxWidth().height(height)) { FloatingBackdropHost {
+                    Box(Modifier.fillMaxSize()
+                        .graphicsLayer {
+                            alpha = progress
+                            scaleX = .97f + .03f * progress; scaleY = scaleX
+                            translationY = with(density) { 12.dp.toPx() } * (1f - progress)
+                        }.clip(RoundedCornerShape(24.dp))
+                        .background(if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = if (LocalFlatSurfaces.current) 1f else .94f))) {
+                        Box(Modifier.matchParentSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { })
+                        Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
+                        Box(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
+                            var distance = 0f
+                            detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = { if (distance > 48.dp.toPx()) dismiss() }, onDragCancel = { distance = 0f }) { change, amount ->
+                                distance += amount; change.consume()
+                            }
+                        }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.width(32.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(colors.secondary.copy(alpha = .35f)))
+                        }
+                        content()
+                        }
+                    }
+                } }
+            }
+        }
+    }
+}

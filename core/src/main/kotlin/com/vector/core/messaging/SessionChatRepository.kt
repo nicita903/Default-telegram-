@@ -221,7 +221,7 @@ class SessionChatRepository(
                     })) }
                 if (retainedChat == update.chatId) {
                     revision++; versions[update.messageId] = revision
-                    window[update.messageId]?.takeUnless { it.restricted }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media) }; publishMessages()
+                    window[update.messageId]?.takeUnless { it.restricted }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji) }; publishMessages()
                 }
             }
             is ChatUpdate.Reactions -> if (retainedChat == update.chatId) {
@@ -414,6 +414,25 @@ class SessionChatRepository(
             catch (_: Exception) { if (generation == historyGeneration) historyState.update { it.copy(chatId = chatId, loading = false, error = "Unable to load messages. Tap to retry.", atLatest = atLatest) } }
         }
     }
+    override suspend fun sendExpression(chatId: Long, content: com.vector.core.media.ExpressionMessage, replyTo: Long?): SendResult {
+        if (!live) return SendResult.Unsupported
+        if (records[chatId] == null) return SendResult.MissingChat
+        if (content is com.vector.core.media.ExpressionMessage.Text && content.text.length > 4096) return SendResult.TooLong
+        if (!sends.add(chatId)) return SendResult.Failed
+        val session = epoch
+        return try {
+            val message = client.sendExpression(chatId, content, replyTo)
+            currentCoroutineContext().ensureActive()
+            if (!live || session != epoch) SendResult.MissingChat
+            else { put(message); publishMessages(); accepted(message); SendResult.Sent }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { when ((failure as? MessagingException)?.failure) {
+            MessagingFailure.Network -> SendResult.Uncertain
+            MessagingFailure.Forbidden -> SendResult.Forbidden
+            else -> SendResult.Failed
+        } } finally { if (session == epoch) sends.remove(chatId) }
+    }
+
     override suspend fun send(chatId: Long, text: String, replyTo: Long?, attachment: Attachment?): SendResult {
         if (!live) return demo.send(chatId, text, replyTo, attachment)
         if (attachment != null) return SendResult.Unsupported
@@ -448,7 +467,8 @@ class SessionChatRepository(
             for (batch in batches) {
                 currentCoroutineContext().ensureActive()
                 if (!live || session != epoch) return result(SendResult.MissingChat, accepted)
-                val sent = client.sendPhotos(chatId, batch, if (accepted == 0) caption else "", if (accepted == 0) replyTo else null)
+                val sent = client.sendPhotos(chatId, if (accepted == 0) batch else batch.map { it.copy(customEmoji = emptyList()) },
+                    if (accepted == 0) caption else "", if (accepted == 0) replyTo else null)
                 currentCoroutineContext().ensureActive()
                 if (!live || session != epoch) return result(SendResult.MissingChat, accepted)
                 sent.forEach { put(it) }; publishMessages()
@@ -466,7 +486,8 @@ class SessionChatRepository(
     }
     override fun cancelPhotoSend(chatId: Long, messageId: Long) {
         val message = window[messageId]?.takeIf { it.chatId == chatId } ?: return
-        if (message.media?.kind !in listOf(com.vector.core.media.MediaKind.Photo, com.vector.core.media.MediaKind.Document, com.vector.core.media.MediaKind.VideoNote) || message.delivery !in listOf(Delivery.Sending, Delivery.Failed)) return
+        if (message.media?.kind !in listOf(com.vector.core.media.MediaKind.Photo, com.vector.core.media.MediaKind.Document, com.vector.core.media.MediaKind.VideoNote,
+                com.vector.core.media.MediaKind.Sticker, com.vector.core.media.MediaKind.Animation) || message.delivery !in listOf(Delivery.Sending, Delivery.Failed)) return
         val key = chatId to messageId
         if (!photoCancellations.add(key)) return
         val session = epoch

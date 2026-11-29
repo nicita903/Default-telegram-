@@ -20,6 +20,20 @@ class MediaRepository(auth: AuthenticationRepository, private val client: Telegr
     private val promotions = mutableMapOf<Int, MediaItem>()
     private val touched = mutableSetOf<Int>()
     private val fileRevisions = mutableMapOf<Int, Long>()
+    private val retained = mutableMapOf<Int, Int>()
+    /** Pins observed file metadata, not media bytes; the existing bounded image/disk caches remain in charge. */
+    fun retainFiles(ids: Collection<Int>): () -> Unit {
+        val files = ids.filter { it > 0 }.distinct()
+        files.forEach { retained[it] = (retained[it] ?: 0) + 1 }
+        var released = false
+        return {
+            if (!released) {
+                released = true
+                files.forEach { id -> val count = retained[id] ?: 0; if (count <= 1) retained.remove(id) else retained[id] = count - 1 }
+                publish()
+            }
+        }
+    }
     private var revision = 0L
     private var sessionScope: CoroutineScope? = null
     private var offset = ""
@@ -50,7 +64,7 @@ class MediaRepository(auth: AuthenticationRepository, private val client: Telegr
     private fun publish() {
         // Native index is paged; temporary previews have a separate bounded metadata cache.
         while (files.size > entries.size + 256) {
-            val id = files.keys.firstOrNull { it !in entries } ?: break
+            val id = files.keys.firstOrNull { it !in entries && it !in retained } ?: break
             files.remove(id)
             fileRevisions.remove(id)
         }
@@ -124,7 +138,6 @@ class MediaRepository(auth: AuthenticationRepository, private val client: Telegr
         val listed = managed && item.exportAllowed
         mutable.update { it.copy(error = null) }
         val known = files[id] ?: item.media.file
-        if (!listed && known.active) return
         if (listed && id in entries && entries[id]?.phase in listOf(DownloadPhase.Downloading, DownloadPhase.Queued)) return
         files.putIfAbsent(id, known)
         if (listed) entries[id] = DownloadEntry(item, known, DownloadPhase.Queued)
@@ -132,8 +145,11 @@ class MediaRepository(auth: AuthenticationRepository, private val client: Telegr
         jobs[id] = currentScope.launch(start = CoroutineStart.LAZY) {
             val before = fileRevisions[id] ?: 0L
             try {
-                val available = client.validate(known); ensureActive()
+                val available = if (known.complete) client.validate(known) else client.resolve(known); ensureActive()
                 if (available.complete && available.path != null && (!listed || id in touched)) {
+                    if ((fileRevisions[id] ?: 0L) == before) apply(available)
+                }
+                else if (!listed && available.active) {
                     if ((fileRevisions[id] ?: 0L) == before) apply(available)
                 }
                 else {

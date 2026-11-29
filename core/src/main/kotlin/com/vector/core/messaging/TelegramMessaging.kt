@@ -20,7 +20,8 @@ sealed interface ChatUpdate {
     data class Permissions(val id: Long, val canSend: Boolean, val canSendPhotos: Boolean = canSend, val canSendDocuments: Boolean = canSend) : ChatUpdate
     data class Protection(val id: Long, val protected: Boolean) : ChatUpdate
     data class Upsert(val message: Message, val oldId: Long? = null, val isNew: Boolean = false) : ChatUpdate
-    data class Content(val chatId: Long, val messageId: Long, val text: String, val media: com.vector.core.media.TelegramMedia? = null) : ChatUpdate
+    data class Content(val chatId: Long, val messageId: Long, val text: String, val media: com.vector.core.media.TelegramMedia? = null,
+        val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList()) : ChatUpdate
     data class Deleted(val chatId: Long, val ids: List<Long>) : ChatUpdate
     data class Reactions(val chatId: Long, val messageId: Long, val reactions: List<MessageReaction>) : ChatUpdate
     data class File(val photo: ProfilePhoto) : ChatUpdate
@@ -31,6 +32,7 @@ enum class MessagingFailure { Network, Unavailable, Forbidden }
 class MessagingException(val failure: MessagingFailure) : Exception("Telegram request failed")
 
 interface TelegramMessagingClient {
+    suspend fun sendExpression(chatId: Long, content: com.vector.core.media.ExpressionMessage, replyTo: Long?): Message = throw MessagingException(MessagingFailure.Unavailable)
     val updates: Flow<ChatUpdate>
     val connection: StateFlow<ProfileConnection>
     suspend fun loadChats(archived: Boolean, limit: Int): Boolean

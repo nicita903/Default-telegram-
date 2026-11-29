@@ -30,6 +30,7 @@ internal fun restricted(json: JSONObject): Boolean {
 internal fun contentText(content: JSONObject): String {
     if (restricted(content)) return "Content unavailable"
     val type = content.optString("@type")
+    if (type in setOf("messageSticker", "messageAnimatedEmoji")) return ""
     if (type == "messageText") {
         val text = content.optJSONObject("text") ?: return ""
         if (text.optJSONArray("entities")?.objects()?.any { it.optJSONObject("type")?.optString("@type") == "textEntityTypeSpoiler" } == true) return "Spoiler message"
@@ -38,6 +39,7 @@ internal fun contentText(content: JSONObject): String {
     val formattedCaption = content.optJSONObject("caption")
     val caption = if (formattedCaption?.optJSONArray("entities")?.objects()?.any { it.optJSONObject("type")?.optString("@type") == "textEntityTypeSpoiler" } == true)
         "Hidden caption" else formattedCaption?.safeText("text").orEmpty()
+    if (formattedCaption != null) return caption
     val label = when (type) {
         "messagePhoto" -> "Photo"
         "messageVideo" -> "Video"
@@ -53,7 +55,7 @@ internal fun contentText(content: JSONObject): String {
         "messageLocation", "messageVenue" -> "Location"
         else -> "Unsupported message"
     }
-    if (type == "messagePhoto" || type == "messageDocument" || type == "messageVideoNote") return caption
+    if (type in setOf("messagePhoto", "messageDocument", "messageVideoNote", "messageAnimation")) return caption
     return if (caption.isBlank()) label else "$label · $caption"
 }
 internal fun mapMessageReactions(info: JSONObject?): List<MessageReaction> {
@@ -94,10 +96,11 @@ internal fun mapTelegramMessage(json: JSONObject): Message {
         senderName = json.safeText("author_signature").takeIf { it.isNotBlank() },
         media = if (blocked) null else mapTelegramMedia(content),
         mediaAlbumId = json.exactLong("media_album_id"),
+        customEmoji = if (blocked) emptyList() else mapCustomEmoji(content),
         reactions = if (blocked) emptyList() else mapMessageReactions(json.optJSONObject("interaction_info")),
         senderIsChat = json.optJSONObject("sender_id")?.optString("@type") == "messageSenderChat",
         isService = content.optString("@type") !in setOf("messageText", "messagePhoto", "messageVideo", "messageAudio", "messageVoiceNote",
-            "messageVideoNote", "messageDocument", "messageAnimation", "messageSticker", "messagePoll", "messageContact", "messageLocation", "messageVenue", "messageDice"),
+            "messageVideoNote", "messageDocument", "messageAnimation", "messageSticker", "messageAnimatedEmoji", "messagePoll", "messageContact", "messageLocation", "messageVenue", "messageDice"),
     )
 }
 private fun restrictedMessage(message: JSONObject) = restricted(message) || message.optJSONObject("self_destruct_type") != null || message.optJSONObject("ephemeral_content") != null
@@ -158,7 +161,7 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
         "updateChatHasProtectedContent" -> ChatUpdate.Protection(id, json.optBoolean("has_protected_content"))
         "updateNewMessage" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), isNew = true)
         "updateMessageSendSucceeded", "updateMessageSendFailed" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), json.optLong("old_message_id"))
-        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it)) }
+        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it)) }
         "updateMessageInteractionInfo" -> ChatUpdate.Reactions(id, json.optLong("message_id"), mapMessageReactions(json.optJSONObject("interaction_info")))
         "updateDeleteMessages" -> if (json.optBoolean("is_permanent")) ChatUpdate.Deleted(id,
             json.optJSONArray("message_ids")?.let { ids -> (0 until ids.length()).map { ids.optLong(it) } }.orEmpty()) else null

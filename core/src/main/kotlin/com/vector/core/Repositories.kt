@@ -3,6 +3,7 @@ package com.vector.core
 import kotlinx.coroutines.flow.StateFlow
 
 interface ChatRepository {
+    suspend fun sendExpression(chatId: Long, content: com.vector.core.media.ExpressionMessage, replyTo: Long?): SendResult = SendResult.Unsupported
     val chats: StateFlow<List<Chat>>
     val messages: StateFlow<List<Message>>
     suspend fun send(chatId: Long, text: String, replyTo: Long? = null, attachment: Attachment? = null): SendResult

@@ -14,7 +14,10 @@ internal fun mapMediaFile(json: JSONObject): MediaFile {
 }
 
 internal fun mapTelegramMedia(content: JSONObject): TelegramMedia? {
-    if (restricted(content) || content.optBoolean("is_secret") || content.optBoolean("has_spoiler")) return null
+    if (restricted(content) || content.optBoolean("is_secret") || (content.optBoolean("has_spoiler") && content.optString("@type") != "messageAnimation")) return null
+    if (content.optString("@type") == "messageSticker") return content.optJSONObject("sticker")?.let(::mapSticker)
+    if (content.optString("@type") == "messageAnimatedEmoji") return content.optJSONObject("animated_emoji")?.optJSONObject("sticker")?.let(::mapSticker)
+        ?.copy(kind = MediaKind.AnimatedEmoji, fallbackEmoji = content.safeText("emoji"))
     if (content.optString("@type") == "messageVideoNote") {
         val note = content.optJSONObject("video_note") ?: return null
         val file = note.optJSONObject("video") ?: return null
@@ -54,5 +57,5 @@ internal fun mapTelegramMedia(content: JSONObject): TelegramMedia? {
         media.safeText("file_name").replace(Regex("[\\p{Cntrl}/\\\\]"), "_").take(if (kind == "Document") 255 else 180).ifBlank { "$kind.${if (mime == "image/gif") "gif" else if (kind == "Document") "bin" else "mp4"}" },
         mime, media.optJSONObject("thumbnail")?.optJSONObject("file")?.let(::mapMediaFile),
         media.optInt("width").takeIf { it > 0 } ?: media.optJSONObject("thumbnail")?.optInt("width") ?: 0,
-        media.optInt("height").takeIf { it > 0 } ?: media.optJSONObject("thumbnail")?.optInt("height") ?: 0, media.optInt("duration"))
+        media.optInt("height").takeIf { it > 0 } ?: media.optJSONObject("thumbnail")?.optInt("height") ?: 0, media.optInt("duration"), spoiler = content.optBoolean("has_spoiler"))
 }

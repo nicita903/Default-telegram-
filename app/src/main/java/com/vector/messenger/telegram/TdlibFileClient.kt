@@ -10,6 +10,10 @@ import org.json.JSONObject
 /** Uses the existing manager. The TDLib download list is the sole persistent download index. */
 class TdlibFileClient(private val manager: TdlibClientManager, context: Context) : TelegramFileClient {
     private val root = File(context.noBackupFilesDir, "telegram/files")
+    // TDLib FileType::Sticker and Thumbnail use FileDirType::Secure, not files_directory.
+    // Only those media subdirectories are allowed here; never the database files themselves.
+    private val allowedRoots = listOf(root, File(context.noBackupFilesDir, "telegram/database/stickers"),
+        File(context.noBackupFilesDir, "telegram/database/thumbnails"))
     override val updates = manager.mediaUpdates.mapNotNull { json ->
         try { when (json.optString("@type")) {
             "updateFile" -> MediaEvent.File(validate(mapMediaFile(json.getJSONObject("file"))))
@@ -57,6 +61,7 @@ class TdlibFileClient(private val manager: TdlibClientManager, context: Context)
         call(request("cancelDownloadFile", "file_id" to id, "only_if_pending" to false))
     }
     override suspend fun remove(id: Int) { call(request("removeFileFromDownloads", "file_id" to id, "delete_from_cache" to false)) }
+    override suspend fun resolve(file: MediaFile): MediaFile = validate(mapMediaFile(call(request("getFile", "file_id" to file.id))))
     override suspend fun exportFile(item: MediaItem): MediaFile? = withContext(Dispatchers.IO) {
         if (!item.exportAllowed) return@withContext null
         val message = mapTelegramMessage(call(request("getMessage", "chat_id" to item.chatId, "message_id" to item.messageId)))
@@ -66,7 +71,7 @@ class TdlibFileClient(private val manager: TdlibClientManager, context: Context)
     }
     override suspend fun validate(file: MediaFile): MediaFile = withContext(Dispatchers.IO) {
         val local = file.path?.let { path -> runCatching { File(path).canonicalFile }.getOrNull() }
-        val allowed = local != null && local.toPath().startsWith(root.canonicalFile.toPath()) && local.isFile && local.canRead() && local.length() > 0
+        val allowed = local != null && allowedRoots.any { local.toPath().startsWith(it.canonicalFile.toPath()) } && local.isFile && local.canRead() && local.length() > 0
         file.copy(path = local?.path?.takeIf { allowed && file.complete }, complete = file.complete && allowed)
     }
 }

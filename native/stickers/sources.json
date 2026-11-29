@@ -1,0 +1,6 @@
+{
+  "abi": "arm64-v8a",
+  "rlottie": { "url": "https://github.com/TelegramMessenger/rlottie.git", "commit": "53c9679069eb6b6513ccc3c892ef4f4a760658da" },
+  "libvpx": { "url": "https://github.com/webmproject/libvpx", "commit": "6df3ec34557879fff673706f4a1d9fbd0f3a6f0e", "archive": ".native/calls-vpx/libvpx.a" },
+  "ndk": "28.2.13676358"
+}

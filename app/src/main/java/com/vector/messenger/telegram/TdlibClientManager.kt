@@ -41,6 +41,10 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     internal val ghostUpdates = ghostEvents.asSharedFlow()
     private val mediaEvents = OrderedUpdateRelay<JSONObject>(scope, context, { sessionEpoch }, { authorized })
     internal val mediaUpdates = mediaEvents.asSharedFlow()
+    private val expressionTypes = setOf("updateInstalledStickerSets", "updateRecentStickers", "updateFavoriteStickers", "updateSavedAnimations", "updateStickerSet")
+    private val expressionEvents = OrderedUpdateRelay<AvatarEnvelope>(scope, context, { sessionEpoch }, { authorized })
+    internal val expressionUpdates = expressionEvents.asSharedFlow().filter { it.epoch == sessionEpoch && authorized }.map { it.value }
+    internal val expressionEpoch: Long get() = sessionEpoch
     private val avatarTypes = setOf("updateUser", "updateChatPhoto", "updateFile", "updateUserFullInfo")
     private class AvatarEnvelope(val epoch: Long, val value: JSONObject)
     private val avatarEvents = OrderedUpdateRelay<AvatarEnvelope>(scope, context, { sessionEpoch }, { authorized })
@@ -184,6 +188,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                         }
                         if (authorized && json.optString("@type") in messagingTypes) messagingEvents.send(MessagingEnvelope(sessionEpoch, json))
                         if (authorized && json.optString("@type") in mediaTypes) mediaEvents.emit(json)
+                        if (authorized && json.optString("@type") in expressionTypes) expressionEvents.emit(AvatarEnvelope(sessionEpoch, json))
                         if (authorized && json.optString("@type") in activityTypes) activityEvents.emit(AvatarEnvelope(sessionEpoch, json))
                         if (authorized && json.optString("@type") in storyTypes) storyEvents.emit(AvatarEnvelope(sessionEpoch, json))
                         if (json.optString("@type") in callTypes) {

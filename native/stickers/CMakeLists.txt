@@ -1,0 +1,26 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(default_stickers LANGUAGES C CXX ASM)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+set(CMAKE_EXPORT_NO_PACKAGE_REGISTRY ON)
+get_filename_component(DEFAULT_ROOT "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(LOTTIE_MODULE OFF CACHE BOOL "" FORCE)
+set(LOTTIE_THREAD OFF CACHE BOOL "" FORCE)
+set(LOTTIE_TEST OFF CACHE BOOL "" FORCE)
+add_subdirectory("${DEFAULT_ROOT}/.native/sticker-rlottie" rlottie EXCLUDE_FROM_ALL)
+target_compile_options(rlottie PRIVATE -Wno-error)
+add_library(sticker_vpx STATIC IMPORTED)
+set_target_properties(sticker_vpx PROPERTIES
+    IMPORTED_LOCATION "${DEFAULT_ROOT}/.native/calls-vpx/libvpx.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${DEFAULT_ROOT}/.native/telegram-x-calls/app/jni/third_party/libvpx")
+add_library(default_stickers SHARED bridge.cpp)
+target_include_directories(default_stickers PRIVATE "${DEFAULT_ROOT}/.native/sticker-rlottie/inc")
+target_link_libraries(default_stickers PRIVATE rlottie sticker_vpx jnigraphics z log android)
+target_link_options(default_stickers PRIVATE "-Wl,-z,max-page-size=16384" "-Wl,--exclude-libs,ALL")
+
+# Explicit decoder-only check; not part of the APK or normal renderer build.
+add_executable(default_sticker_check EXCLUDE_FROM_ALL decoder_check.cpp)
+target_include_directories(default_sticker_check PRIVATE "${DEFAULT_ROOT}/.native/sticker-rlottie/inc")
+target_link_libraries(default_sticker_check PRIVATE rlottie sticker_vpx jnigraphics z log android)
