@@ -1,0 +1,9 @@
+{
+  "stickers_reopened": true,
+  "gifs_reopened": true,
+  "fatal_exceptions_observed": false,
+  "idle_after_media_total_pss_kb": 424515,
+  "after_close_media_resource_pid_mentions": 67,
+  "after_close_active_media_clients": 0,
+  "after_close_media_resource_pid_mentions_note": "Includes historical service logs; not a leak counter. Active clients parsed separately."
+}

@@ -33,11 +33,13 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    private var frameMetrics: com.vector.messenger.performance.WindowFrameMetrics? = null
+    override fun onDestroy() { frameMetrics?.close(); frameMetrics = null; super.onDestroy() }
     @javax.inject.Inject lateinit var sounds: com.vector.messenger.sound.DefaultSounds
     @javax.inject.Inject lateinit var notifications: com.vector.messenger.notifications.TelegramNotifications
     @javax.inject.Inject lateinit var appLock: com.vector.messenger.feature.AppPasscode
     override fun onStart() { super.onStart(); appLock.foreground(); notifications.foreground = true; sounds.foreground(true) }
-    override fun onStop() { if (!isChangingConfigurations) appLock.background(); notifications.foreground = false; sounds.foreground(false); super.onStop() }
+    override fun onStop() { if (!isChangingConfigurations) appLock.background(); notifications.foreground = false; sounds.foreground(false); frameMetrics?.report(); super.onStop() }
     private val chats: ChatsViewModel by viewModels()
     private val preferences: PreferencesViewModel by viewModels()
     private val authentication: AuthenticationViewModel by viewModels()
@@ -88,6 +90,7 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        frameMetrics = com.vector.messenger.performance.WindowFrameMetrics.attach(window, "main")
         notifications.accept(intent)
         openedForCall = savedInstanceState == null && intent?.action in setOf(TelegramCallPlatform.OPEN, TelegramCallPlatform.ANSWER)
         handleCallIntent(intent)

@@ -66,8 +66,8 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
     active: Boolean = true, color: Color = MaterialTheme.colorScheme.onSurface, style: TextStyle = MaterialTheme.typography.bodyLarge) {
     val media = rememberCustomEmoji(entities)
     val vm = LocalMediaViewModel.current
-    val valid = entities.sortedBy { it.offset }.filter { it.offset >= 0 && it.length > 0 && it.offset + it.length <= text.length }
-    val annotated = buildAnnotatedString {
+    val valid = remember(text, entities) { entities.sortedBy { it.offset }.filter { it.offset >= 0 && it.length > 0 && it.offset + it.length <= text.length } }
+    val annotated = remember(text, valid, media, vm) { buildAnnotatedString {
         var position = 0
         for (entity in valid) {
             if (entity.offset < position || media[entity.id] == null || vm == null) continue
@@ -76,14 +76,14 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
             position = entity.offset + entity.length
         }
         append(text.substring(position))
-    }
-    val inline = valid.mapNotNull { entity -> media[entity.id]?.let { sticker ->
+    } }
+    val inline = remember(valid, media, vm, active) { valid.mapNotNull { entity -> media[entity.id]?.let { sticker ->
         "${entity.offset}:${entity.id}" to InlineTextContent(Placeholder(1.15.em, 1.15.em, PlaceholderVerticalAlign.TextCenter)) {
             if (vm != null) {
                 val item = MediaItem(0, 0, sticker, false)
                 ExpressionMedia(item, vm, Modifier.fillMaxSize().clickable(onClickLabel = "Load custom emoji") { vm.preview(item) }, active)
             }
         }
-    } }.toMap()
+    } }.toMap() }
     Text(annotated, modifier, color = color, style = style, inlineContent = inline)
 }

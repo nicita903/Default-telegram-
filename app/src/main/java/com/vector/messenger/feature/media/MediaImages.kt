@@ -12,7 +12,8 @@ internal data class DecodedMediaImage(val bitmap: Bitmap, val width: Int, val he
 
 /** Bounded sampled previews only; TDLib owns disk storage. No second disk cache. */
 internal object MediaImages {
-    private val cache = object : LruCache<String, DecodedMediaImage>(24 * 1024 * 1024) {
+    private val cacheBudget = (Runtime.getRuntime().maxMemory() / 16).coerceIn(8L * 1024 * 1024, 24L * 1024 * 1024).toInt()
+    private val cache = object : LruCache<String, DecodedMediaImage>(cacheBudget) {
         override fun sizeOf(key: String, value: DecodedMediaImage) = value.bitmap.allocationByteCount
     }
     private val decoders = Semaphore(2)

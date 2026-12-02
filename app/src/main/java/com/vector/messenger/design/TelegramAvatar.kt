@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.flowOf
 /** One session-aware, sampled image cache for every avatar and media thumbnail. */
 @Composable
 fun TelegramAvatar(name: String, photo: ProfilePhoto?, size: Dp, id: Long = 0, user: Boolean = false, onClick: (() -> Unit)? = null) {
+    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx().coerceIn(32, 256) }
     val avatars = LocalAvatarViewModel.current
     val owner = remember(id, user) { AvatarOwner(id, user) }
     key(owner, avatars, avatars?.state?.value?.session) {
@@ -34,8 +35,8 @@ fun TelegramAvatar(name: String, photo: ProfilePhoto?, size: Dp, id: Long = 0, u
     LaunchedEffect(avatars, owner, display.session, photo) { if (id != 0L) avatars?.ensure(owner, name, photo) }
     key(display.session, owner, display.photo?.fileId, display.photo?.localPath) {
         val path = display.photo?.localPath
-        val bitmap by produceState<DecodedMediaImage?>(null, path) {
-            value = path?.let { MediaImages.load(it, 256, display.session) }
+        val bitmap by produceState<DecodedMediaImage?>(null, path, edge) {
+            value = path?.let { MediaImages.load(it, edge, display.session) }
             if (path != null && value == null) display.photo?.let {
                 AvatarDiagnostics.record(AvatarStage.DecodeFailed); avatars?.missingFile(it.fileId)
             }

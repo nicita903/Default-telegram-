@@ -88,7 +88,7 @@ internal fun ExpressionMedia(item: MediaItem, viewModel: MediaViewModel, modifie
                     onReady = { rendered = true; failed = false }, onFailure = { failed = true })
                     else if (animate) LoopingVideo(path, if (media.width > 0 && media.height > 0) media.width.toFloat() / media.height else 1f)
                 "image/webp" -> {
-                    val image by produceState<DecodedMediaImage?>(null, path, state.session) { value = MediaImages.load(path, 512, state.session) }
+                    val image by produceState<DecodedMediaImage?>(null, path, state.session, edge) { value = MediaImages.load(path, edge, state.session) }
                     LaunchedEffect(image) { if (image != null) rendered = true }
                     image?.let { Image(it.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                         colorFilter = tint?.let { color -> androidx.compose.ui.graphics.ColorFilter.tint(color) }) }

@@ -36,6 +36,17 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.vector.messenger.R
 import com.vector.messenger.feature.LocalAppearance
 
+private class BackdropEffectCache {
+    private var radius = -1f
+    private var effect: BlurEffect? = null
+    fun at(value: Float): BlurEffect? {
+        if (value != radius) {
+            radius = value
+            effect = if (value > .01f) BlurEffect(value, value, TileMode.Clamp) else null
+        }
+        return effect
+    }
+}
 private class FloatingBackdrop {
     var windows by mutableIntStateOf(0)
     val strengths = mutableStateMapOf<Any, Float>()
@@ -50,6 +61,8 @@ fun floatingInterfaceOpen(): Boolean = LocalFloatingBackdrop.current?.let { it.w
 @Composable
 fun FloatingBackdropHost(content: @Composable () -> Unit) {
     val backdrop = remember { FloatingBackdrop() }
+    val effects = remember { BackdropEffectCache() }
+    val explicitStrength by remember { derivedStateOf { backdrop.strengths.values.maxOrNull() ?: 0f } }
     val settings = LocalAppearance.current
     val radius = with(LocalDensity.current) { glassBlurRadius().toPx() }
     val available = backdropBlurAvailable()
@@ -57,8 +70,8 @@ fun FloatingBackdropHost(content: @Composable () -> Unit) {
         VectorMotionSpec.transition(settings), label = "Floating backdrop")
     CompositionLocalProvider(LocalFloatingBackdrop provides backdrop) {
         Box(Modifier.fillMaxSize().graphicsLayer {
-            val value = maxOf(animated.value, (backdrop.strengths.values.maxOrNull() ?: 0f) * radius)
-            renderEffect = if (available && value > .01f) BlurEffect(value, value, TileMode.Clamp) else null
+            val value = maxOf(animated.value, explicitStrength * radius)
+            renderEffect = effects.at(if (available) value else 0f)
         }) { content() }
     }
 }
@@ -116,6 +129,10 @@ private fun ConfigureFloatingWindow(progress: Float? = null) {
     val settings = LocalAppearance.current
     val available = backdropBlurAvailable()
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window) {
+            val frames = window?.let { com.vector.messenger.performance.WindowFrameMetrics.attach(it, "floating") }
+            onDispose { frames?.close() }
+        }
         DisposableEffect(window, settings.reducedMotion, settings.intensity, available, progress != null) {
             window?.apply {
                 setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
@@ -133,14 +150,15 @@ private fun ConfigureFloatingWindow(progress: Float? = null) {
 
 /** Retains the modal through its exit transition; the shared backdrop follows the same clock. */
 @Composable
-fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> Unit, originBounds: Rect? = null, content: @Composable ColumnScope.() -> Unit) {
+fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> Unit, originBounds: Rect? = null,
+    onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val settings = LocalAppearance.current
     val state = remember { MutableTransitionState(false) }
     state.targetState = visible
     val transition = updateTransition(state, label = "Floating workspace")
     val progress by transition.animateFloat(transitionSpec = { tween(VectorMotionSpec.duration(240, settings), easing = FastOutSlowInEasing) }, label = "Workspace visibility") { if (it) 1f else 0f }
     if (state.currentState || state.targetState) {
-        DefaultFloatingOverlay(onDismiss = { if (visible) onDismiss() }, transitionProgress = progress) {
+        DefaultFloatingOverlay(onDismiss = { if (visible) (onBack ?: onDismiss)() }, transitionProgress = progress) {
             val density = LocalDensity.current
             val colors = DefaultDesign.colors
             val dismiss by rememberUpdatedState(onDismiss)

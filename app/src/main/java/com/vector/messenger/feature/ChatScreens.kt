@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -81,7 +82,7 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
         if (showingPull) Icon(Icons.Default.Search, "Release to search", Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(22.dp)
             .graphicsLayer { alpha = (pull.distance / with(density) { appearance.pullDistance.dp.toPx() }).coerceIn(0f, 1f) }, tint = colors.accent)
         LazyColumn(Modifier.fillMaxSize().graphicsLayer { translationY = if (pull.distance > 0) pull.distance * .45f * strength else offset.value }.testTag("chat_list"), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(chats, key = { it.id }, contentType = { "chat" }) { chat ->
+            items(chats, key = { "${status.session}:${it.id}" }, contentType = { "chat" }) { chat ->
                 if (com.vector.messenger.feature.avatar.LocalAvatarViewModel.current == null) LaunchedEffect(chat.id, chat.photo?.fileId) { viewModel.avatar(chat.id) }
                 ChatRow(chat, selectedChat == chat.id,
                     { selectedChat = chat.id; onSelect(chat.id) }, { viewModel.pin(chat.id) }, { viewModel.archive(chat.id) })
@@ -99,10 +100,10 @@ private fun ChatRow(chat: Chat, selected: Boolean, onClick: () -> Unit, onPin: (
     val colors = DefaultDesign.colors
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val fill by animateColorAsState(if (pressed) colors.raised.copy(alpha = .55f) else if (selected) colors.panel.copy(alpha = .35f) else Color.Transparent, VectorMotionSpec.feedback(LocalAppearance.current), label = "Conversation selection")
+    val fill = animateColorAsState(if (pressed) colors.raised.copy(alpha = .55f) else if (selected) colors.panel.copy(alpha = .35f) else Color.Transparent, VectorMotionSpec.feedback(LocalAppearance.current), label = "Conversation selection")
     val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(VectorMotionSpec.RowPress) else 1f, VectorMotionSpec.press(pressed, LocalAppearance.current), label = "Conversation compression")
     Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-        .background(fill).semantics { this.selected = selected }
+        .drawBehind { drawRect(fill.value) }.semantics { this.selected = selected }
         .clickable(interactionSource = interaction, indication = null, onClick = onClick).heightIn(min = if (LocalAppearance.current.compact) 72.dp else 88.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(2.dp).height(38.dp).background(if (selected) colors.accent else Color.Transparent))
         Spacer(Modifier.width(18.dp))

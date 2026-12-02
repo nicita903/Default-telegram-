@@ -33,9 +33,10 @@ data class GhostPreferences(
 )
 enum class ChatFilter { All, Unread, Groups, Channels, Archived }
 
-fun filterChats(chats: List<Chat>, query: String, filter: ChatFilter): List<Chat> = chats
-    .filter { chat ->
-        chat.title.contains(query.trim(), ignoreCase = true) && when (filter) {
+fun filterChats(chats: List<Chat>, query: String, filter: ChatFilter): List<Chat> {
+    val needle = query.trim()
+    return chats.filter { chat ->
+        chat.title.contains(needle, ignoreCase = true) && when (filter) {
             ChatFilter.All -> !chat.archived
             ChatFilter.Unread -> !chat.archived && chat.unread > 0
             ChatFilter.Groups -> !chat.archived && chat.kind == ChatKind.Group
@@ -43,6 +44,7 @@ fun filterChats(chats: List<Chat>, query: String, filter: ChatFilter): List<Chat
             ChatFilter.Archived -> chat.archived
         }
     }.let { result -> if (chats.any { it.order != 0L }) result else result.sortedByDescending { it.pinned } }
+}
 
 sealed interface SendResult {
     data object Sent : SendResult

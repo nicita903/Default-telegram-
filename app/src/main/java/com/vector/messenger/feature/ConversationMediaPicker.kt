@@ -1,10 +1,17 @@
 package com.vector.messenger.feature
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -14,8 +21,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
@@ -25,7 +33,6 @@ import com.vector.messenger.design.*
 import com.vector.messenger.feature.media.*
 import com.vector.messenger.telegram.*
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.drop
 
 internal val LocalExpressions = staticCompositionLocalOf<TdlibExpressionClient?> { null }
 
@@ -35,21 +42,24 @@ internal fun ConversationMediaLibrary(visible: Boolean, chatId: Long, tab: Int, 
     val savedContent = rememberSaveableStateHolder()
     val pager = rememberPagerState(initialPage = tab, pageCount = { 3 })
     val client = LocalExpressions.current
-    LaunchedEffect(visible, client) { if (visible) client?.refreshStickers() }
-    LaunchedEffect(visible, tab) { if (visible && pager.currentPage != tab) pager.scrollToPage(tab) }
-    val shown by rememberUpdatedState(visible)
-    val chooseTab by rememberUpdatedState(onTab)
-    val compactEmoji by rememberUpdatedState(onEmoji)
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.settledPage }.drop(1).collect { page ->
-            if (shown) { if (page == 0 && compactEmoji != null) compactEmoji?.invoke() else chooseTab(page) }
-        }
-    }
-    DefaultFloatingWorkspace(visible, "Telegram media library", onDismiss, originBounds = originBounds) {
+    val stickerMemory = remember(client, chatId) { StickerLibraryMemory() }
+    val gifMemory = remember(client, chatId) { GifLibraryMemory() }
+    var searchBack by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val registerSearchBack = remember { { action: (() -> Unit)? -> searchBack = action } }
+    LaunchedEffect(client, chatId) { client?.updates?.collect {
+        val type = it.optString("@type")
+        stickerMemory.changed(type)
+        if (type == "updateSavedAnimations") gifMemory.pages.remove("")
+    } }
+    // Independent experiences: never wait for a hidden horizontal pager to lay out.
+    LaunchedEffect(visible, tab) { if (visible) onTab(tab) }
+    DefaultFloatingWorkspace(visible, if (tab == 1) "Stickers" else "Telegram media library", onDismiss, originBounds = originBounds,
+        onBack = { if (tab == 1 && searchBack != null) searchBack?.invoke() else onDismiss() }) {
         savedContent.SaveableStateProvider("media-library") {
             ConversationMediaPicker(chatId, pager, onDismiss,
                 onInsert = { emoji, id -> if (visible) onInsert(emoji, id) },
-                onSend = { if (visible) { onSend(it); onDismiss() } }, canSend = canSend && visible, onEmoji = onEmoji)
+                onSend = { if (visible) { onSend(it); onDismiss() } }, canSend = canSend && visible, onEmoji = onEmoji,
+                stickerMemory = stickerMemory, gifMemory = gifMemory, active = visible, onSearchBack = registerSearchBack, selectedTab = tab)
         }
     }
 }
@@ -122,42 +132,17 @@ internal fun ConversationExpressionActions(chatId: Long, messageId: Long, media:
 
 @Composable
 internal fun ConversationMediaPicker(chatId: Long, pager: PagerState, onDismiss: () -> Unit,
-    onInsert: (String, Long) -> Unit, onSend: (ExpressionMessage) -> Unit, canSend: Boolean, onEmoji: (() -> Unit)? = null) {
-    val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize()
-        .semantics { paneTitle = "Emoji, stickers and GIFs" }) {
-        Row(Modifier.fillMaxWidth().pointerInput(Unit) {
-            var distance = 0f
-            detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = { if (distance > 48.dp.toPx()) onDismiss() }) { change, amount ->
-                distance += amount; change.consume()
+    onInsert: (String, Long) -> Unit, onSend: (ExpressionMessage) -> Unit, canSend: Boolean, onEmoji: (() -> Unit)? = null,
+    stickerMemory: StickerLibraryMemory? = null, gifMemory: GifLibraryMemory? = null, active: Boolean = true, onSearchBack: (((() -> Unit)?) -> Unit)? = null, selectedTab: Int = pager.currentPage) {
+    when (selectedTab) {
+        0 -> if (onEmoji == null) ConversationEmojiContent(chatId, onInsert, active = active)
+        1 -> StickerPicker(chatId, false, onInsert, onSend, canSend, active, retained = stickerMemory, onSearchBack = onSearchBack)
+        2 -> Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("GIFs", Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleMedium)
+                DefaultAction("Close", onDismiss, compact = true)
             }
-        }, verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { ConversationMediaTabs(pager.currentPage, { index ->
-                if (index == 0 && onEmoji != null) onEmoji()
-                else scope.launch { pager.animateScrollToPage(index, animationSpec = androidx.compose.animation.core.tween(180)) }
-            })
-            }
-            DefaultAction("Close", onDismiss, compact = true)
-        }
-        HorizontalPager(pager, Modifier.weight(1f), beyondViewportPageCount = 2) { page ->
-            when (page) {
-                0 -> if (onEmoji == null) ConversationEmojiContent(chatId, onInsert, active = pager.currentPage == page)
-                1 -> StickerPicker(chatId, false, onInsert, onSend, canSend, pager.currentPage == page)
-                2 -> GifPicker(chatId, onSend, canSend, pager.currentPage == page)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun ConversationMediaTabs(selected: Int, onSelect: (Int) -> Unit) {
-    Row(Modifier.fillMaxWidth()) {
-        listOf("Emoji", "Stickers", "GIFs").forEachIndexed { index, label ->
-            Box(Modifier.weight(1f).height(48.dp).clickable(role = Role.Tab) { onSelect(index) }
-                .semantics { this.selected = selected == index }, contentAlignment = Alignment.Center) {
-                Text(label, color = if (selected == index) DefaultDesign.colors.accent else DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelLarge)
-                if (selected == index) Box(Modifier.align(Alignment.BottomCenter).width(20.dp).height(2.dp).background(DefaultDesign.colors.accent))
-            }
+            GifPicker(chatId, onSend, canSend, active, gifMemory)
         }
     }
 }
@@ -175,200 +160,275 @@ internal fun ConversationEmojiContent(chatId: Long, onInsert: (String, Long) -> 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun StickerPicker(chatId: Long, custom: Boolean, onInsert: (String, Long) -> Unit,
-    onSend: (ExpressionMessage) -> Unit, canSend: Boolean, active: Boolean, compact: Boolean = false) {
+    onSend: (ExpressionMessage) -> Unit, canSend: Boolean, active: Boolean, compact: Boolean = false,
+    retained: StickerLibraryMemory? = null, onSearchBack: (((() -> Unit)?) -> Unit)? = null) {
     val client = LocalExpressions.current
     val mediaVm = LocalMediaViewModel.current
+    val memory = retained ?: remember(client, chatId, custom) { StickerLibraryMemory(custom) }
     val scope = rememberCoroutineScope()
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     val haptic = LocalHapticFeedback.current
-    val haptics = LocalAppearance.current.haptics
-    var query by rememberSaveable(custom) { mutableStateOf("") }
-    var source by rememberSaveable(custom) { mutableStateOf(if (custom) "Suggested" else "Recent") }
-    var packs by remember { mutableStateOf<List<StickerPack>>(emptyList()) }
-    var pack by remember { mutableStateOf<StickerPack?>(null) }
-    var stickers by remember { mutableStateOf<List<TelegramMedia>>(emptyList()) }
-    var favorites by remember { mutableStateOf<Set<Int>>(emptySet()) }
-    var favoritesLoaded by remember { mutableStateOf(false) }
-    var initialSource by rememberSaveable { mutableStateOf(true) }
+    val settings = LocalAppearance.current
+    var searching by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
-    var packsLoading by remember { mutableStateOf(false) }
+    var working by remember { mutableStateOf(false) }
+    var generation by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<TelegramMedia?>(null) }
-    var revision by remember { mutableIntStateOf(0) }
-    var offset by remember { mutableIntStateOf(0) }
-    var more by remember { mutableStateOf(false) }
-    var packId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var generation by remember { mutableIntStateOf(0) }
-    var loadedSource by remember { mutableStateOf<String?>(null) }
-    val gridState = rememberLazyGridState()
-    var lastGridSource by rememberSaveable { mutableStateOf("") }
-    LaunchedEffect(packId, source, query) {
-        val key = "$packId:$source:$query"
-        if (lastGridSource != key) { gridState.scrollToItem(0); lastGridSource = key }
+    var packDetails by remember { mutableStateOf<StickerPack?>(null) }
+    val search = query.trim().takeIf { searching }.orEmpty()
+    val pageKey = if (search.isNotBlank()) "search:$search" else memory.packId?.let { "pack:$it" } ?: memory.source
+    val page = memory.pages[pageKey]
+    val imeVisible by rememberUpdatedState(WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density))
+    fun closeSearch() { searching = false; query = ""; keyboard?.hide() }
+    val back by rememberUpdatedState<() -> Unit>({ if (imeVisible) keyboard?.hide() else closeSearch() })
+    DisposableEffect(searching, active) {
+        onSearchBack?.invoke(if (searching && active) ({ back() }) else null)
+        onDispose { onSearchBack?.invoke(null) }
     }
-    suspend fun command(action: suspend () -> Unit) {
-        try { action(); revision++ } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: "Telegram request failed." }
+    BackHandler(searching && active) { back() }
+    LaunchedEffect(searching) { if (searching) { focus.requestFocus(); keyboard?.show() } }
+    LaunchedEffect(client, active) {
+        // The retained regular library observes updates even while closed in its owner.
+        if (active && retained == null) client?.updates?.collect { memory.changed(it.optString("@type")) }
     }
-    LaunchedEffect(client, active) { if (active) client?.updates?.collect { revision++ } }
-    LaunchedEffect(client, custom, query, source == "Discover", revision) {
-        if (client == null) return@LaunchedEffect
-        packsLoading = true
-        try {
-            if (query.isNotBlank()) delay(300)
-            packs = if (source == "Discover" && query.isBlank()) client.trending(custom) else client.packs(custom, query.trim())
+    LaunchedEffect(client, active, memory.revision, pageKey) {
+        if (client == null || !active) return@LaunchedEffect
+        generation++
+        error = null
+        if (memory.pages[pageKey] != null && memory.installed != null && (custom || memory.favorites != null) && (custom || memory.initialized)) { loading = false; return@LaunchedEffect }
+        loading = true; error = null
+        try { coroutineScope {
+            if (search.isNotBlank()) delay(300)
+            val installed = async {
+                if (memory.installed == null) try { memory.installed = client.packs(custom) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { error = failure.message }
+            }
+            val favorites = async {
+                if (!custom && memory.favorites == null) try {
+                    val values = client.stickers("Favorites", false, chatId)
+                    ensureActive()
+                    memory.favorites = values.map { it.file.id }.toSet()
+                    memory.put("Favorites", StickerLibraryPage(stickers = values))
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (failure: Exception) { error = failure.message }
+            }
+            if (pageKey == "Favorites") favorites.await()
+            if (memory.pages[pageKey] == null) {
+                val result = when {
+                    search.isNotBlank() -> {
+                        val stickers = client.stickers(memory.source, custom, chatId, search)
+                        val packs = client.packs(custom, search)
+                        StickerLibraryPage(stickers = stickers, packs = packs, more = stickers.size == 50)
+                    }
+                    memory.packId != null -> client.pack(memory.packId!!).let { StickerLibraryPage(stickers = it.stickers, pack = it) }
+                    memory.source == "Discover" -> StickerLibraryPage(packs = client.trending(custom))
+                    else -> StickerLibraryPage(stickers = client.stickers(memory.source, custom, chatId))
+                }
+                ensureActive()
+                memory.put(pageKey, result)
+            }
+            // Make the selected page usable before unrelated strip/favorite metadata completes.
+            loading = false
+            installed.await(); favorites.await()
+            if (!memory.initialized && !custom && search.isBlank()) {
+                val recent = memory.pages["Recent"] ?: StickerLibraryPage(stickers = client.stickers("Recent", false, chatId)).also { memory.put("Recent", it) }
+                if (memory.packId == null && memory.source == "Recent" && recent.stickers.isEmpty()) {
+                    if (!memory.favorites.isNullOrEmpty()) memory.source = "Favorites"
+                    else memory.installed.orEmpty().firstOrNull()?.let { memory.packId = it.id }
+                }
+                memory.initialized = true
+            }
+        }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: "Unable to load sticker packs." }
-        finally { packsLoading = false }
-    }
-    LaunchedEffect(client, custom, revision) {
-        if (client != null && !custom) try {
-            favorites = client.stickers("Favorites", false, chatId).map { it.file.id }.toSet()
-            favoritesLoaded = true
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: "Unable to load favorites." }
-    }
-    LaunchedEffect(client, custom, source, query, revision, packId) {
-        if (client == null) return@LaunchedEffect
-        val requestedSource = "$source:$packId:${query.trim()}"
-        generation++; loading = true; error = null
-        if (loadedSource != requestedSource) { offset = 0; more = false; stickers = emptyList() }
-        try {
-            if (query.isNotBlank()) delay(300)
-            pack = packId?.let { client.pack(it) }
-            stickers = pack?.stickers ?: if (source == "Discover" && query.isBlank()) emptyList() else client.stickers(source, custom, chatId, query.trim())
-            loadedSource = requestedSource
-            more = pack == null && query.isNotBlank() && stickers.size == 50
-        } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: "Unable to load stickers." }
+        catch (failure: Exception) { error = failure.message ?: "Unable to load Telegram stickers." }
         finally { loading = false }
     }
-    LaunchedEffect(loading, packsLoading, favoritesLoaded, packs, source, packId, query) {
-        if (initialSource && !custom && client != null && !loading && !packsLoading && favoritesLoaded) {
-            initialSource = false
-            if (source == "Recent" && packId == null && query.isBlank() && stickers.isEmpty()) {
-                if (favorites.isNotEmpty()) source = "Favorites" else packId = packs.firstOrNull()?.id
-            }
-        }
-    }
+    fun select(source: String, pack: Long? = null) { closeSearch(); memory.source = source; memory.packId = pack }
     fun choose(media: TelegramMedia) {
-        if (!canSend || loading) return
-        if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-        if (custom) scope.launch { command {
-            if (client?.canUseCustom(chatId, media.customEmojiId) != true) throw ExpressionFailure("This custom emoji requires Telegram Premium in this chat.")
-            onInsert(media.fallbackEmoji.ifBlank { "⭐" }, media.customEmojiId)
-        } } else onSend(ExpressionMessage.Sticker(media.file.id, media.width, media.height, media.fallbackEmoji))
+        if (!canSend || !active) return
+        if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (custom) scope.launch {
+            try {
+                if (client?.canUseCustom(chatId, media.customEmojiId) != true) throw ExpressionFailure("This custom emoji requires Telegram Premium in this chat.")
+                onInsert(media.fallbackEmoji.ifBlank { "⭐" }, media.customEmojiId)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { error = failure.message }
+        } else onSend(ExpressionMessage.Sticker(media.file.id, media.width, media.height, media.fallbackEmoji))
     }
-    Column(Modifier.fillMaxSize()) {
-        ConversationPickerSearch(query, { query = it; packId = null }, if (custom) "Search Telegram emoji" else "Search stickers and packs", compact)
-        Row(Modifier.horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-            (if (custom) listOf("Suggested", "Discover") else listOf("Recent", "Favorites", "Discover")).forEach { name ->
-                DefaultAction(name, { source = name; packId = null; query = "" },
-                    Modifier.semantics { selected = source == name && packId == null }, compact = true)
-            }
-            packs.forEach { item ->
-                Column(Modifier.width(44.dp).height(44.dp).clickable { packId = item.id; query = "" }
-                    .semantics { contentDescription = item.title; selected = packId == item.id }, horizontalAlignment = Alignment.CenterHorizontally) {
-                    if (mediaVm != null && item.cover != null) ExpressionMedia(MediaItem(chatId, 0, item.cover, false), mediaVm, Modifier.size(36.dp), active = false, explicit = true)
-                    if (packId == item.id) Box(Modifier.width(16.dp).height(2.dp).background(DefaultDesign.colors.accent))
-                }
+    fun details(id: Long) { scope.launch {
+        try { packDetails = client?.pack(id) }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { error = failure.message }
+    } }
+    Column(Modifier.fillMaxSize().semantics { paneTitle = if (custom) "Telegram emoji" else "Stickers" }) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (searching) {
+                DefaultInput(query, { query = it }, if (custom) "Search Telegram emoji" else "Search stickers", Modifier.weight(1f).focusRequester(focus), framed = false)
+                DefaultIconControl(Icons.Default.Close, "Close sticker search", ::closeSearch, quiet = true)
+            } else {
+                Text(if (custom) "Telegram emoji" else "Stickers", Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleMedium)
+                DefaultIconControl(Icons.Default.Search, "Search stickers", { searching = true }, quiet = true)
             }
         }
-        pack?.let { current -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${current.title} · ${current.size}", Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.labelSmall)
-            DefaultAction(if (current.installed) "Remove pack" else "Install pack", { scope.launch { command { client?.install(current.id, !current.installed) } } }, compact = true)
+        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
+        error?.let { message -> Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(message, Modifier.weight(1f), color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall)
+            DefaultIconControl(VectorIcons.Refresh, "Retry sticker loading", { memory.changed("refresh") }, quiet = true)
         } }
-        if (loading || packsLoading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall); DefaultAction("Retry", { revision++ }, compact = true) }
-        if (client == null) Text("Sign in to Telegram to browse stickers.", color = DefaultDesign.colors.secondary)
-        else if (!loading && stickers.isEmpty() && source != "Discover") {
-            Text(if (packs.isEmpty()) "No installed packs. Discover Telegram sticker packs." else "No stickers here yet. Choose a pack or search Telegram.", color = DefaultDesign.colors.secondary)
-            DefaultAction("Discover sticker packs", { source = "Discover"; query = ""; packId = null }, compact = true)
-        }
-        LazyVerticalGrid(GridCells.Adaptive(84.dp), Modifier.weight(1f).padding(horizontal = 6.dp).testTag("telegram_sticker_grid_$custom"), state = gridState) {
-            if (source == "Discover" && packId == null && query.isBlank()) {
-                items(packs, key = { "discover:${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { discovered ->
-                    Row(Modifier.fillMaxWidth().clickable { packId = discovered.id }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (mediaVm != null && discovered.cover != null) ExpressionMedia(MediaItem(chatId, 0, discovered.cover, false), mediaVm, Modifier.size(64.dp), active, explicit = true)
+        Crossfade(pageKey, Modifier.weight(1f), animationSpec = tween(VectorMotionSpec.duration(170, settings)), label = "Sticker pack") { key ->
+            val content = memory.pages[key]
+            LazyVerticalGrid(GridCells.Adaptive(78.dp), Modifier.fillMaxSize().padding(horizontal = 6.dp).testTag("telegram_sticker_grid_$custom"),
+                state = memory.grid(key), contentPadding = PaddingValues(bottom = 6.dp)) {
+                if (client == null) item(span = { GridItemSpan(maxLineSpan) }) { Text("Sign in to browse Telegram stickers.", Modifier.padding(16.dp), color = DefaultDesign.colors.secondary) }
+                if (content != null && content.stickers.isEmpty() && content.packs.isEmpty() && !loading) item(span = { GridItemSpan(maxLineSpan) }) {
+                    Text(if (search.isNotBlank()) "No stickers found." else "No stickers here yet.", Modifier.padding(16.dp), color = DefaultDesign.colors.secondary)
+                }
+                items(content?.packs.orEmpty(), key = { "pack:${it.id}" }, span = { GridItemSpan(maxLineSpan) }) { discovered ->
+                    Row(Modifier.fillMaxWidth().combinedClickable(onClick = { if (key == pageKey) select("Discover", discovered.id) },
+                        onLongClick = { details(discovered.id) }, onLongClickLabel = "Sticker pack details").padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (mediaVm != null && discovered.cover != null) ExpressionMedia(MediaItem(chatId, 0, discovered.cover, false), mediaVm, Modifier.size(56.dp), active = active && key == pageKey, explicit = true)
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(discovered.title, color = DefaultDesign.colors.text)
-                            Text("${discovered.size} stickers · ${if (discovered.installed) "Installed" else "Open pack"}", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
+                            Text(discovered.title, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
+                            Text("${discovered.size} stickers", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
                         }
                     }
                 }
-            }
-            items(stickers.distinctBy { it.file.id }, key = { it.file.id }) { media ->
-                Box(Modifier.aspectRatio(1f).combinedClickable(onClick = { choose(media) }, onLongClick = {
-                    if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    preview = media
-                }, hapticFeedbackEnabled = false).padding(4.dp)) {
-                    if (mediaVm != null) ExpressionMedia(MediaItem(chatId, 0, media, false), mediaVm, Modifier.fillMaxSize(), active && preview == null, explicit = true)
+                items(content?.stickers.orEmpty().distinctBy { it.file.id }, key = { "sticker:${it.file.id}" }) { media ->
+                    Box(Modifier.aspectRatio(1f).combinedClickable(onClick = { if (key == pageKey) choose(media) }, onLongClick = {
+                        if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        preview = media
+                    }, hapticFeedbackEnabled = false).padding(4.dp)) {
+                        if (mediaVm != null) ExpressionMedia(MediaItem(chatId, 0, media, false), mediaVm, Modifier.fillMaxSize(), active && key == pageKey && preview == null && packDetails == null, explicit = true)
+                    }
                 }
-            }
-            if (more) item(span = { GridItemSpan(maxLineSpan) }) {
-                DefaultAction("Load more stickers", { if (!loading) scope.launch {
+                if (content?.more == true) item(span = { GridItemSpan(maxLineSpan) }) { DefaultAction("Load more", { if (!loading) scope.launch {
                     val started = generation
-                    val search = query.trim()
                     loading = true
                     try {
-                        val next = offset + 50
-                        val page = client?.stickers(source, custom, chatId, search, next).orEmpty()
-                        if (generation == started && query.trim() == search) {
-                            stickers = (stickers + page).distinctBy { it.file.id }; offset = next; more = page.size == 50
-                        }
+                        val next = content.offset + 50
+                        val batch = client?.stickers(memory.source, custom, chatId, key.removePrefix("search:"), next).orEmpty()
+                        currentCoroutineContext().ensureActive()
+                        if (generation == started) memory.put(key, content.copy(stickers = (content.stickers + batch).distinctBy { it.file.id }, offset = next, more = batch.size == 50))
                     } catch (cancelled: CancellationException) { throw cancelled }
-                    catch (failure: Exception) { if (generation == started) error = failure.message } finally { if (generation == started) loading = false }
-                } }, compact = true)
+                    catch (failure: Exception) { if (generation == started) error = failure.message }
+                    finally { if (generation == started) loading = false }
+                } }, enabled = !loading, compact = true) }
             }
+        }
+        LazyRow(Modifier.fillMaxWidth().height(56.dp).testTag("sticker_pack_navigation"), state = memory.strip, contentPadding = PaddingValues(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!custom) {
+                item("recent") { StickerPackTab("Recent stickers", memory.source == "Recent" && memory.packId == null && search.isBlank(), VectorIcons.Clock, { select("Recent") }) }
+                item("favorites") { StickerPackTab("Favorite stickers", memory.source == "Favorites" && memory.packId == null && search.isBlank(), Icons.Default.Star, { select("Favorites") }) }
+            } else item("suggested") { StickerPackTab("Suggested Telegram emoji", memory.packId == null && memory.source == "Suggested", VectorIcons.Emoji, { select("Suggested") }) }
+            items(memory.installed.orEmpty(), key = { "installed:${it.id}" }) { installed ->
+                StickerPackTab(installed.title, memory.packId == installed.id && search.isBlank(), VectorIcons.Attach,
+                    { select("Pack", installed.id) }, onLongClick = { packDetails = installed }) {
+                    if (mediaVm != null && installed.cover != null) ExpressionMedia(MediaItem(chatId, 0, installed.cover, false), mediaVm, Modifier.size(36.dp), active = false, explicit = true)
+                    else DesignIcon(VectorIcons.Attach, null, Modifier.size(22.dp), tint = DefaultDesign.colors.secondary)
+                }
+            }
+            item("discover") { StickerPackTab("Add or discover sticker packs", search.isBlank() && (memory.source == "Discover" || memory.packId != null) && memory.installed.orEmpty().none { it.id == memory.packId }, VectorIcons.Plus, { select("Discover") }) }
         }
     }
     preview?.let { media -> DefaultFloatingDialog(if (custom) "Custom emoji" else "Sticker", { preview = null }) {
         if (mediaVm != null) ExpressionMedia(MediaItem(chatId, 0, media, false), mediaVm, Modifier.size(220.dp), explicit = true)
-        DefaultAction(if (custom) "Insert" else "Send", { choose(media); preview = null }, enabled = canSend)
-        if (!custom) DefaultAction(if (media.file.id in favorites) "Remove from Favorites" else "Add to Favorites", {
-            scope.launch { command { client?.favorite(media, media.file.id !in favorites) } }
-        })
-        if (media.stickerSetId != 0L) DefaultAction("View sticker pack", { packId = media.stickerSetId; query = ""; preview = null })
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        DefaultAction(if (custom) "Insert" else "Send", { choose(media); preview = null }, enabled = canSend && !loading)
+        if (!custom && memory.favorites != null) DefaultAction(if (media.file.id in memory.favorites.orEmpty()) "Remove from Favorites" else "Add to Favorites", { scope.launch {
+            working = true
+            try { client?.favorite(media, media.file.id !in memory.favorites.orEmpty()); memory.changed("updateFavoriteStickers") }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { error = failure.message }
+            finally { working = false }
+        } }, enabled = !working)
+        if (media.stickerSetId != 0L) DefaultAction("View Sticker Pack", { preview = null; details(media.stickerSetId) })
+        error?.let { Text(it, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall) }
+    } }
+    packDetails?.let { pack -> DefaultFloatingDialog(pack.title, { packDetails = null }) {
+        pack.cover?.let { cover -> if (mediaVm != null) ExpressionMedia(MediaItem(chatId, 0, cover, false), mediaVm, Modifier.size(100.dp), explicit = true) }
+        Text("${pack.size} stickers", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall)
+        DefaultAction("Open pack", { packDetails = null; select("Pack", pack.id) })
+        DefaultAction(if (pack.installed) "Remove pack" else "Install pack", { scope.launch {
+            working = true
+            try { client?.install(pack.id, !pack.installed); memory.changed("refresh"); packDetails = client?.pack(pack.id) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { error = failure.message }
+            finally { working = false }
+        } }, enabled = !working)
+        error?.let { Text(it, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall) }
     } }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun GifPicker(chatId: Long, onSend: (ExpressionMessage) -> Unit, canSend: Boolean, active: Boolean) {
+private fun StickerPackTab(label: String, selected: Boolean, icon: ImageVector, onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null, artwork: (@Composable () -> Unit)? = null) {
+    Box(Modifier.size(52.dp, 56.dp).combinedClickable(role = Role.Tab, onClick = onClick, onLongClick = onLongClick,
+        onLongClickLabel = if (onLongClick != null) "Sticker pack details" else null)
+        .semantics { contentDescription = label; this.selected = selected }, contentAlignment = Alignment.Center) {
+        if (artwork != null) artwork() else DesignIcon(icon, null, Modifier.size(22.dp), tint = if (selected) DefaultDesign.colors.accent else DefaultDesign.colors.secondary)
+        if (selected) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 3.dp).size(16.dp, 2.dp).background(DefaultDesign.colors.accent))
+    }
+}
+
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun GifPicker(chatId: Long, onSend: (ExpressionMessage) -> Unit, canSend: Boolean, active: Boolean, retained: GifLibraryMemory? = null) {
     val client = LocalExpressions.current
     val mediaVm = LocalMediaViewModel.current
     val scope = rememberCoroutineScope()
-    var query by rememberSaveable { mutableStateOf("") }
-    var page by remember { mutableStateOf(GifPage(emptyList())) }
+    val memory = retained ?: remember(client, chatId) { GifLibraryMemory() }
+    var query by rememberSaveable { mutableStateOf(memory.query) }
+    var page by remember { mutableStateOf(memory.pages[query.trim()] ?: GifPage(emptyList())) }
+    var displayedQuery by remember { mutableStateOf(query.trim()) }
+    SideEffect { memory.query = query }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var preview by remember { mutableStateOf<GifResult?>(null) }
     var lastPreview by remember { mutableStateOf<GifResult?>(null) }
     SideEffect { if (preview != null) lastPreview = preview }
-    val gridState = rememberLazyGridState()
+    val gridState = memory.grid(query.trim())
     val haptic = LocalHapticFeedback.current
     val haptics = LocalAppearance.current.haptics
     var revision by remember { mutableIntStateOf(0) }
     var generation by remember { mutableIntStateOf(0) }
-    LaunchedEffect(client, active) { if (active) client?.updates?.collect { if (it.optString("@type") == "updateSavedAnimations") revision++ } }
-    LaunchedEffect(query, revision, client) {
-        if (client == null) return@LaunchedEffect
-        generation++; loading = true; error = null; page = GifPage(emptyList())
-        try { if (query.isNotBlank()) delay(300); page = client.gifs(chatId, query.trim()) }
+    LaunchedEffect(client, active) { if (active) client?.updates?.collect { if (it.optString("@type") == "updateSavedAnimations") { memory.pages.remove(""); revision++ } } }
+    LaunchedEffect(query, revision, client, active) {
+        if (client == null || !active) return@LaunchedEffect
+        generation++; error = null
+        val search = query.trim()
+        memory.pages[search]?.let {
+            page = it; displayedQuery = search
+            if (search.isBlank()) { loading = false; return@LaunchedEffect }
+        }
+        loading = true
+        if (displayedQuery != search) page = GifPage(emptyList())
+        displayedQuery = search
+        try {
+            if (search.isNotBlank()) delay(300)
+            page = client.gifs(chatId, search)
+            memory.put(search, page)
+        }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { page = GifPage(emptyList()); error = failure.message }
+        catch (failure: Exception) { error = failure.message }
         finally { loading = false }
     }
-    fun send(result: GifResult) { if (canSend && !loading) onSend(if (result.queryId != 0L) ExpressionMessage.Inline(result.queryId, result.resultId)
+    fun send(result: GifResult) { if (canSend && active && (!loading || query.isBlank())) onSend(if (result.queryId != 0L) ExpressionMessage.Inline(result.queryId, result.resultId)
         else ExpressionMessage.Animation(result.media.file.id, result.media.width, result.media.height, result.media.duration)) }
+    val results = remember(page.results) { page.results.distinctBy { "${it.queryId}:${it.resultId}:${it.media.file.id}" } }
     Column(Modifier.fillMaxSize()) {
         DefaultInput(query, { query = it }, "Search GIFs", Modifier.fillMaxWidth())
         Text(if (query.isBlank()) "Saved GIFs" else "GIFs · ${page.provider}", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall); DefaultAction("Retry", { revision++ }, compact = true) }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall); DefaultAction("Retry", { memory.pages.remove(query.trim()); revision++ }, compact = true) }
         if (!loading && page.results.isEmpty()) Text(if (client == null) "Sign in to Telegram to browse GIFs." else "No GIFs found.", color = DefaultDesign.colors.secondary)
         LazyVerticalGrid(GridCells.Fixed(2), Modifier.weight(1f).padding(horizontal = 8.dp), state = gridState, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(page.results.distinctBy { "${it.queryId}:${it.resultId}:${it.media.file.id}" }, key = { "${it.queryId}:${it.resultId}:${it.media.file.id}" }) { result ->
+            items(results, key = { "${it.queryId}:${it.resultId}:${it.media.file.id}" }, contentType = { "gif" }) { result ->
                 Box(Modifier.fillMaxWidth().aspectRatio((result.media.width.toFloat() / result.media.height.coerceAtLeast(1)).coerceIn(.7f, 1.8f))
                     .clip(RoundedCornerShape(12.dp)).combinedClickable(onClick = { send(result) }, onLongClick = {
                         if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -385,7 +445,7 @@ private fun GifPicker(chatId: Long, onSend: (ExpressionMessage) -> Unit, canSend
                 try {
                     val next = client?.gifs(chatId, search, previous.next)
                     if (next != null && generation == started && query.trim() == search)
-                        page = next.copy(results = (previous.results + next.results).distinctBy { "${it.queryId}:${it.resultId}:${it.media.file.id}" })
+                        page = next.copy(results = (previous.results + next.results).distinctBy { "${it.queryId}:${it.resultId}:${it.media.file.id}" }).also { memory.put(search, it) }
                 }
                 catch (cancelled: CancellationException) { throw cancelled }
                 catch (failure: Exception) { if (generation == started) error = failure.message } finally { if (generation == started) loading = false }
@@ -401,7 +461,7 @@ private fun GifPicker(chatId: Long, onSend: (ExpressionMessage) -> Unit, canSend
         if (mediaVm != null) ExpressionMedia(MediaItem(chatId, 0, result.media, false), mediaVm, Modifier.fillMaxWidth().weight(1f), explicit = true)
         DefaultAction("Send", { send(result); preview = null }, enabled = canSend)
         DefaultAction(if (result.queryId == 0L) "Remove saved GIF" else "Save GIF", { scope.launch {
-            try { client?.save(result.media, result.queryId != 0L); revision++; preview = null }
+            try { client?.save(result.media, result.queryId != 0L); memory.pages.remove(""); revision++; preview = null }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (failure: Exception) { error = failure.message }
         } })

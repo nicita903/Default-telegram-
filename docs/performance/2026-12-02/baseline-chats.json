@@ -1,0 +1,15 @@
+{
+  "build": "installed debug baseline; not release comparison",
+  "scenario": "8 vertical Chats swipes, 250ms each",
+  "frames": 119,
+  "p50_ms": 9.99,
+  "p90_ms": 10.3,
+  "p95_ms": 10.36,
+  "median_frame_interval_ms": 8.332114,
+  "missed_recorded_deadline": 0,
+  "default_visible": true,
+  "chat_list_tagged": false,
+  "apk_sha256": "43e8a4800708cb8da3bceaa018b10bf06f19f8cf753f21900b612cb2dd6eee2c",
+  "debuggable": true,
+  "notes": "User-confirmed Chats screen; Compose test tag was not exported. Short debug sample; no release or media-opening performance conclusion."
+}

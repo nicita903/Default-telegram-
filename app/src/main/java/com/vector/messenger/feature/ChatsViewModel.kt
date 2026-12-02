@@ -72,6 +72,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     val search = query.asStateFlow()
     val selectedFilter = filter.asStateFlow()
     val filteredChats = combine(chats, query, filter, ::filterChats)
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val errorState = MutableStateFlow<String?>(null)
     val error = combine(errorState, repository.reactionError) { sendError, reactionError -> sendError ?: reactionError }

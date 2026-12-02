@@ -219,7 +219,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         }) {
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (status.live && autoScroll.restoring && history.error == null) 0f else 1f }.conversationMessageDissolve().testTag("message_list"),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = headerInset + 20.dp, bottom = 20.dp)) {
-            itemsIndexed(newestFirst, key = { _, it -> it.id }, contentType = { _, _ -> "message" }) { index, message ->
+            itemsIndexed(newestFirst, key = { _, it -> it.id }, contentType = { _, message -> if (message.isService) "service" else message.media?.kind ?: if (message.attachment != null) "attachment" else "text" }) { index, message ->
                 val outgoing = message.outgoing
                 val previous = newestFirst.getOrNull(index + 1)
                 val next = newestFirst.getOrNull(index - 1)

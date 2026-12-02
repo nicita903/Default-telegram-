@@ -2,12 +2,14 @@ package com.vector.messenger.feature.media
 
 import android.graphics.Bitmap
 import android.os.SystemClock
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.graphics.ImageBitmap
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -27,7 +29,7 @@ internal object NativeSticker {
 private val rasterWork = Semaphore(2)
 private val animatedVectors = Semaphore(4)
 private val animatedVideoStickers = Semaphore(2)
-private data class StickerFrame(val bitmap: Bitmap, val revision: Long)
+private data class StickerFrame(val image: ImageBitmap, val revision: Long)
 /** Optional frame probe for focused instrumentation; absent in normal UI. */
 internal val LocalStickerFrameObserver = staticCompositionLocalOf<((String, Long) -> Unit)?> { null }
 
@@ -53,7 +55,7 @@ internal fun NativeStickerContent(path: String, cacheKey: String, tgs: Boolean, 
         try {
             if (frame == null) {
                 val cached = MediaImages.generated("$cacheKey:$edge")
-                if (cached != null) { frame = StickerFrame(cached.bitmap, 0); ready() }
+                if (cached != null) { frame = StickerFrame(cached.bitmap.asImageBitmap(), 0); ready() }
                 else {
                     val size = open()
                     val poster = withContext(Dispatchers.Default) { rasterWork.withPermit {
@@ -63,7 +65,7 @@ internal fun NativeStickerContent(path: String, cacheKey: String, tgs: Boolean, 
                     } }
                     ensureActive()
                     MediaImages.cacheGenerated("$cacheKey:$edge", poster)
-                    frame = StickerFrame(poster, 0); ready(); close()
+                    frame = StickerFrame(poster.asImageBitmap(), 0); ready(); close()
                 }
             }
             if (!playing) return@LaunchedEffect
@@ -71,19 +73,22 @@ internal fun NativeStickerContent(path: String, cacheKey: String, tgs: Boolean, 
             (if (tgs) animatedVectors else animatedVideoStickers).withPermit {
                 delay((cacheKey.hashCode().toLong() and 7) * 10)
                 val size = open()
-                val buffers = withContext(Dispatchers.Default) { List(3) { Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888) } }
+                val buffers = withContext(Dispatchers.Default) { List(3) {
+                    Bitmap.createBitmap(size.first, size.second, Bitmap.Config.ARGB_8888).let { it to it.asImageBitmap() }
+                } }
                 var counter = 0L
+                var signalled = false
                 val origin = SystemClock.uptimeMillis() - playhead
                 while (isActive) {
                     val elapsed = SystemClock.uptimeMillis() - origin
                     val bitmap = buffers[(counter % buffers.size).toInt()]
                     val started = SystemClock.uptimeMillis()
-                    val untilNext = withContext(Dispatchers.Default) { rasterWork.withPermit { NativeSticker.nativeRender(handle, bitmap, elapsed) } }
+                    val untilNext = withContext(Dispatchers.Default) { rasterWork.withPermit { NativeSticker.nativeRender(handle, bitmap.first, elapsed) } }
                     check(untilNext >= 0)
                     playhead = elapsed
-                    frame = StickerFrame(bitmap, ++counter)
+                    frame = StickerFrame(bitmap.second, ++counter)
                     observer?.invoke(cacheKey, counter)
-                    ready()
+                    if (!signalled) { ready(); signalled = true }
                     delay((untilNext - (SystemClock.uptimeMillis() - started) - 4).coerceAtLeast(0))
                     withFrameNanos { } // Match presentation to display frames; source time decides the sticker frame.
                 }
@@ -93,6 +98,16 @@ internal fun NativeStickerContent(path: String, cacheKey: String, tgs: Boolean, 
         catch (_: OutOfMemoryError) { failed() }
         finally { close() }
     }
-    frame?.let { Image(it.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
-        colorFilter = tint?.let { color -> androidx.compose.ui.graphics.ColorFilter.tint(color) }) }
+    val filter = remember(tint) { tint?.let { androidx.compose.ui.graphics.ColorFilter.tint(it) } }
+    // Observe frame changes during drawing, not composition/layout, and reuse buffer wrappers.
+    Canvas(Modifier.fillMaxSize()) {
+        frame?.let { current ->
+            val image = current.image
+            val scale = minOf(size.width / image.width, size.height / image.height)
+            val width = (image.width * scale).roundToInt().coerceAtLeast(1)
+            val height = (image.height * scale).roundToInt().coerceAtLeast(1)
+            drawImage(image, dstOffset = IntOffset(((size.width - width) / 2).roundToInt(), ((size.height - height) / 2).roundToInt()),
+                dstSize = IntSize(width, height), colorFilter = filter)
+        }
+    }
 }

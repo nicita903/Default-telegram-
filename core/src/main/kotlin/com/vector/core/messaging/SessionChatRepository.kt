@@ -44,6 +44,8 @@ class SessionChatRepository(
         if (active == chatId) { viewportNearLatest = nearLatest; viewportScrolling = scrolling }
     }
     private val records = mutableMapOf<Long, TelegramChat>()
+    private data class ChatProjection(val source: TelegramChat, val rule: ChatUpdate.Access?, val position: ChatPosition, val value: Chat)
+    private val projections = mutableMapOf<Long, ChatProjection>()
     private val access = mutableMapOf<Pair<Long, Boolean>, ChatUpdate.Access>()
     private var orderDirty = true
     private var ordered = emptyList<Pair<Long, ChatPosition>>()
@@ -74,7 +76,7 @@ class SessionChatRepository(
         scope.launch {
             authentication.state.map { it.step == AuthStep.Ready }.distinctUntilChanged().collectLatest { ready ->
                 epoch++; live = ready; forceLatestChat = null; active = null; retainedChat = null; atLatest = true; seenArrivals.clear(); viewportNearLatest = true; viewportScrolling = false; historyGeneration++
-                records.clear(); access.clear(); window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); reactionRequests.clear(); reactionErrorState.value = null
+                records.clear(); projections.clear(); access.clear(); window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); reactionRequests.clear(); reactionErrorState.value = null
                 orderDirty = true; ordered = emptyList()
                 sends.clear(); retries.clear(); photoCancellations.clear(); avatarRequests.clear(); listJobs.clear(); publish = null; historyJob = null
                 messageState.value = if (ready) emptyList() else demo.messages.value
@@ -114,9 +116,16 @@ class SessionChatRepository(
             }
             val wasEmpty = chatState.value.isEmpty()
             chatState.value = ordered.mapNotNull { (id, position) -> records[id]?.let {
-                val chat = projected(it)
-                if (chat.archived == position.archived && chat.pinned == position.pinned && chat.order == position.order) chat
-                else chat.copy(archived = position.archived, pinned = position.pinned, order = position.order)
+                val rule = access[it.peerId to it.supergroup]
+                val previous = projections[id]
+                if (previous != null && previous.source === it && previous.rule == rule && previous.position == position) previous.value
+                else {
+                    val chat = projected(it)
+                    val value = if (chat.archived == position.archived && chat.pinned == position.pinned && chat.order == position.order) chat
+                        else chat.copy(archived = position.archived, pinned = position.pinned, order = position.order)
+                    projections[id] = ChatProjection(it, rule, position, value)
+                    value
+                }
             } }
             if (wasEmpty && chatState.value.isNotEmpty()) diagnostic(SessionEvent.CachedChatsAvailable)
         }

@@ -121,13 +121,14 @@ private object UnicodeEmojiCatalog {
     @Volatile var cached: EmojiCatalog? = null
         private set
     private val mutex = Mutex()
+    private val whitespace = Regex("\\s+")
     suspend fun load(context: Context): EmojiCatalog = withContext(Dispatchers.IO) { mutex.withLock {
         cached ?: run {
             var group = "Emoji"
             val all = context.assets.open("emoji-test.txt").bufferedReader().useLines { lines -> lines.mapNotNull { line ->
                 if (line.startsWith("# group:")) group = line.substringAfter(':').trim()
                 if (!line.substringBefore('#').contains("; fully-qualified")) null else {
-                    val points = line.substringBefore(';').trim().split(Regex("\\s+")).map { it.toInt(16) }.toIntArray()
+                    val points = line.substringBefore(';').trim().split(whitespace).map { it.toInt(16) }.toIntArray()
                     UnicodeEmoji(String(points, 0, points.size), line.substringAfter('#').trim().substringAfter(' ').substringAfter(' '), group)
                 }
             }.toList().distinctBy { it.text } }
@@ -211,7 +212,7 @@ internal fun ConversationEmojiPicker(compact: Boolean = false, onInsert: (String
                         val grid = rememberLazyGridState()
                         LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().testTag("emoji_category_${page.id}"), state = grid,
                             contentPadding = PaddingValues(vertical = 4.dp)) {
-                            items(page.families, key = { it.primary.text }) { family ->
+                            items(page.families, key = { it.primary.text }, contentType = { "unicode_emoji" }) { family ->
                                 EmojiCell(family.primary, { choose(family.primary.text) }, {
                                     if (family.variants.size > 1) variants = family.variants
                                 })
