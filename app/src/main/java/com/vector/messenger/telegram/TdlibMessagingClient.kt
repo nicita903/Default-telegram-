@@ -8,13 +8,48 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Typed adapter over the original manager. No JNI client or receive coroutine is created here. */
-class TdlibMessagingClient(private val manager: TdlibClientManager, private val expectedAccount: Long? = null) : TelegramMessagingClient {
+class TdlibMessagingClient(private val manager: TdlibClientManager, private val expectedAccount: Long? = null, private val archive: com.vector.messenger.feature.antidelete.AntiDeleteStore? = null) : TelegramMessagingClient {
     override val connection = manager.connection
-    override val updates = manager.messagingUpdates.mapNotNull { update ->
-        try { mapChatUpdate(update, manager::messagingPhoto) } catch (_: Exception) { null }
+    private fun account() = expectedAccount ?: manager.messagingAccount
+    private val liveUpdates = manager.messagingUpdates.mapNotNull { update ->
+        val copies = try {
+            val owner = archive?.processingAccount(account()) ?: account()
+            if (archive != null && update.optString("@type") == "updateNewMessage") {
+                val chat = update.optJSONObject("message")?.optLong("chat_id") ?: 0L
+                if (owner != 0L && archive.needsChat(owner,chat)) {
+                    val raw = manager.messagingRequest(request("getChat","chat_id" to chat),owner)
+                    if (raw.optString("@type") == "chat") archive.rememberChat(owner,raw)
+                }
+            }
+            archive?.process(owner, update).orEmpty()
+        }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("DefaultAntiDelete", "Archive operation unavailable; Telegram update continues"); emptyList() }
+        try { mapChatUpdate(update, manager::messagingPhoto)?.let { mapped ->
+            if (mapped is ChatUpdate.Deleted) mapped.copy(preserved = copies) else mapped
+        } } catch (_: Exception) { null }
     }.flowOn(Dispatchers.IO)
-    private suspend fun call(payload: JSONObject): JSONObject {
-        val result = manager.messagingRequest(payload, expectedAccount)
+    override val updates: Flow<ChatUpdate> = if (archive == null) liveUpdates else merge(liveUpdates,
+        archive.updates.filter { it.account == account() }.map { ChatUpdate.LocalCopiesChanged(it.chat) })
+    override suspend fun preserved(chatId: Long, low: Long, high: Long, limit: Int) =
+        archive?.history(account(),chatId,low,high,limit).orEmpty()
+    override suspend fun removePreserved(chatId: Long, messageId: Long) { archive?.remove(account(),chatId,messageId) }
+    private suspend fun call(payload: JSONObject, requiredAccount: Long? = expectedAccount): JSONObject {
+        val deletion = payload.optString("@type") == "deleteMessages"
+        val ids = payload.optJSONArray("message_ids")?.let { a -> (0 until a.length()).map { a.optLong(it) } }.orEmpty()
+        val owner = requiredAccount ?: account(); val chat = payload.optLong("chat_id")
+        if (deletion) try { archive?.localRequest(owner,chat,ids,null) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("DefaultAntiDelete","Local deletion tracking unavailable") }
+        val result = try { manager.messagingRequest(payload, requiredAccount) }
+        catch (failure: Exception) {
+            // The request may have reached Telegram before a timeout/cancellation. Keep the
+            // local intent until its update or bounded expiry; an explicit TDLib error clears it.
+            throw failure
+        }
+        if (deletion && result.optString("@type") in setOf("ok", "error")) try { archive?.localRequest(owner,chat,ids,true,result.optString("@type") == "ok") }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { android.util.Log.w("DefaultAntiDelete","Local deletion tracking cleanup unavailable") }
         if (result.optString("@type") == "error" && result.safeText("message").contains("PREMIUM", true)) throw MessagingException(MessagingFailure.Forbidden)
         if (result.optString("@type") == "error") throw MessagingException(when (result.optInt("code")) {
             403 -> MessagingFailure.Forbidden
@@ -24,6 +59,18 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
         return result
     }
     private fun list(archived: Boolean) = request(if (archived) "chatListArchive" else "chatListMain")
+    override suspend fun deletionPermission(chatId: Long, messageId: Long): com.vector.core.MessageDeletePermissions {
+        val owner = account().takeIf { it != 0L } ?: throw MessagingException(MessagingFailure.Unavailable)
+        val properties = call(request("getMessageProperties", "chat_id" to chatId, "message_id" to messageId), owner)
+        if (properties.optString("@type") != "messageProperties") throw MessagingException(MessagingFailure.Unavailable)
+        return com.vector.core.MessageDeletePermissions(properties.optBoolean("can_be_deleted_only_for_self"), properties.optBoolean("can_be_deleted_for_all_users"))
+    }
+    override suspend fun deleteMessages(chatId: Long, ids: List<Long>, revoke: Boolean) {
+        require(ids.isNotEmpty() && ids.size <= 100 && ids.distinct().size == ids.size)
+        val owner = account().takeIf { it != 0L } ?: throw MessagingException(MessagingFailure.Unavailable)
+        val result = call(request("deleteMessages", "chat_id" to chatId, "message_ids" to JSONArray(ids), "revoke" to revoke), owner)
+        if (result.optString("@type") != "ok") throw MessagingException(MessagingFailure.Unavailable)
+    }
     override suspend fun sendExpression(chatId: Long, content: com.vector.core.media.ExpressionMessage, replyTo: Long?): com.vector.core.Message {
         val reply = replyTo?.let { request("inputMessageReplyToMessage", "message_id" to it, "quote" to null, "checklist_task_id" to 0, "poll_option_id" to "") }
         if (content is com.vector.core.media.ExpressionMessage.Text) {
@@ -72,17 +119,30 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
         }
         return true
     }
-    override suspend fun chat(chatId: Long) = mapTelegramChat(call(request("getChat", "chat_id" to chatId)), manager::messagingPhoto)
+    override suspend fun chat(chatId: Long): TelegramChat {
+        val raw = call(request("getChat", "chat_id" to chatId)); archive?.rememberChat(account(),raw)
+        return mapTelegramChat(raw,manager::messagingPhoto)
+    }
     override suspend fun historyAround(chatId: Long, anchor: Long, newer: Int, limit: Int) =
         call(request("getChatHistory", "chat_id" to chatId, "from_message_id" to anchor, "offset" to -newer.coerceIn(1, 99),
             "limit" to limit.coerceIn(newer.coerceIn(1, 99) + 1, 100), "only_local" to false))
-            .optJSONArray("messages")?.objects()?.map(::mapTelegramMessage).orEmpty()
+            .optJSONArray("messages")?.objects()?.map(::mapTelegramMessage).orEmpty().let { mergeLocal(chatId,it,anchor,limit,newer=true) }
     override suspend fun localHistory(chatId: Long, fromId: Long, limit: Int) =
         call(request("getChatHistory", "chat_id" to chatId, "from_message_id" to fromId, "offset" to 0,
-            "limit" to limit.coerceIn(1, 100), "only_local" to true)).optJSONArray("messages")?.objects()?.map(::mapTelegramMessage).orEmpty()
+            "limit" to limit.coerceIn(1, 100), "only_local" to true)).optJSONArray("messages")?.objects()?.map(::mapTelegramMessage).orEmpty().let { mergeLocal(chatId,it,fromId,limit) }
     override suspend fun history(chatId: Long, fromId: Long, limit: Int) =
         call(request("getChatHistory", "chat_id" to chatId, "from_message_id" to fromId, "offset" to 0,
-            "limit" to limit.coerceIn(1, 100), "only_local" to false)).optJSONArray("messages")?.objects()?.map(::mapTelegramMessage).orEmpty()
+            "limit" to limit.coerceIn(1, 100), "only_local" to false)).optJSONArray("messages")?.objects()?.map(::mapTelegramMessage).orEmpty().let { mergeLocal(chatId,it,fromId,limit) }
+    private suspend fun mergeLocal(chat: Long, live: List<com.vector.core.Message>, anchor: Long, limit: Int, newer: Boolean = false): List<com.vector.core.Message> {
+        if (archive == null || account() == 0L) return live
+        val low = if (newer) anchor else live.minOfOrNull { it.id } ?: 0L
+        val high = if (newer) live.maxOfOrNull { it.id }?.coerceAtLeast(anchor) ?: Long.MAX_VALUE else anchor.takeIf { it != 0L } ?: Long.MAX_VALUE
+        val local = try { archive.history(account(),chat,low,high,limit,ascending=newer) }
+            catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { return live }
+        val merged = (live + local).associateBy { it.id }.values
+        return if (newer) merged.sortedBy { it.id }.take(limit).asReversed() else merged.sortedByDescending { it.id }.take(limit)
+    }
     override suspend fun sendText(chatId: Long, text: String, replyTo: Long?) = mapTelegramMessage(call(
         request("sendMessage", "chat_id" to chatId, "topic_id" to null, "reply_to" to replyTo?.let {
             request("inputMessageReplyToMessage", "message_id" to it, "quote" to null, "checklist_task_id" to 0, "poll_option_id" to "") },

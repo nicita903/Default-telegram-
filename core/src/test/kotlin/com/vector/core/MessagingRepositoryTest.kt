@@ -48,6 +48,7 @@ class MessagingRepositoryTest {
             return sent.copy(chatId = chatId)
         }
         override suspend fun resend(chatId: Long, messageId: Long): List<Message> { calls += "retry"; return listOf(sent.copy(chatId = chatId)) }
+        override suspend fun removePreserved(chatId: Long, messageId: Long) { calls += "local-delete:$messageId" }
         override suspend fun openChat(chatId: Long) { calls += "open:$chatId" }
         override suspend fun closeChat(chatId: Long) { calls += "close:$chatId" }
         override suspend fun view(chatId: Long, ids: List<Long>) { calls += "view:${ids.size}" }
@@ -191,6 +192,33 @@ class MessagingRepositoryTest {
         repo.closeConversation(-100); runCurrent(); repo.viewMessages(-100, listOf(10)); runCurrent()
         assertEquals(1, client.calls.count { it.startsWith("view:") })
         client.event(ChatUpdate.Unread(-100, 0)); runCurrent(); assertEquals(0, repo.chats.value.single().unread)
+    }
+    @Test fun antiDeleteCopiesKeepIdentityAndOrderWithoutServerReadsOrReactions() = runTest {
+        val auth=Auth(); val client=Client(); val repo=SessionChatRepository(auth,client,DemoChatRepository(),backgroundScope)
+        client.pages[0]=listOf(message(30),message(20),message(10))
+        auth.ready(true);runCurrent();client.event(ChatUpdate.Snapshot(chat()));runCurrent();repo.openConversation(-100);runCurrent()
+        val preserved=message(20).copy(localCopy=true,localHighlight=true)
+        client.event(ChatUpdate.Deleted(-100,listOf(20),listOf(preserved)));runCurrent()
+        assertEquals(listOf(10L,20L,30L),repo.messages.value.map { it.id })
+        assertEquals(1,repo.messages.value.count { it.localCopy })
+        repo.viewMessages(-100,listOf(20));repo.toggleReaction(-100,20,"❤");runCurrent()
+        assertTrue(client.calls.none { it.startsWith("view:") })
+        assertNull(repo.reactionError.value)
+        repo.deleteLocalCopy(-100,20);runCurrent()
+        assertEquals(listOf(10L,30L),repo.messages.value.map { it.id })
+        assertTrue("local-delete:20" in client.calls)
+    }
+    @Test fun antiDeleteClearKeepsLiveMessagesAndAccountTransitionsRemoveCopies() = runTest {
+        val auth=Auth();val client=Client();val repo=SessionChatRepository(auth,client,DemoChatRepository(),backgroundScope)
+        client.pages[0]=listOf(message(10),message(20),message(30))
+        auth.ready(true);runCurrent();client.event(ChatUpdate.Snapshot(chat()));runCurrent();repo.openConversation(-100);runCurrent()
+        client.event(ChatUpdate.Deleted(-100,listOf(10,20),listOf(message(10).copy(localCopy=true),message(20).copy(localCopy=true))));runCurrent()
+        assertEquals(2,repo.messages.value.count { it.localCopy })
+        client.event(ChatUpdate.LocalCopiesChanged(-100));runCurrent()
+        assertEquals(listOf(30L),repo.messages.value.map { it.id })
+        client.event(ChatUpdate.Deleted(-100,listOf(30),listOf(message(30).copy(localCopy=true))));runCurrent()
+        auth.ready(false);runCurrent()
+        assertTrue(repo.messages.value.none { it.localCopy })
     }
     companion object {
         private fun message(id: Long, delivery: Delivery = Delivery.Received) = Message(id, -100, "Synthetic fixture", "12:00", delivery)

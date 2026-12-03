@@ -2,7 +2,13 @@ package com.vector.core
 
 import kotlinx.coroutines.flow.StateFlow
 
+data class MessageDeleteTarget(val id: Long, val localCopy: Boolean = false)
+data class MessageDeletePermissions(val forMe: Boolean = false, val forEveryone: Boolean = false, val error: String? = null)
+data class MessageDeleteResult(val removed: Set<Long> = emptySet(), val error: String? = null)
+
 interface ChatRepository {
+    suspend fun deletionPermissions(chatId: Long, targets: List<MessageDeleteTarget>): MessageDeletePermissions = MessageDeletePermissions(error = "Deletion is unavailable in this mode.")
+    suspend fun deleteMessages(chatId: Long, targets: List<MessageDeleteTarget>, forEveryone: Boolean): MessageDeleteResult = MessageDeleteResult(error = "Deletion is unavailable in this mode.")
     suspend fun sendExpression(chatId: Long, content: com.vector.core.media.ExpressionMessage, replyTo: Long?): SendResult = SendResult.Unsupported
     val chats: StateFlow<List<Chat>>
     val messages: StateFlow<List<Message>>
@@ -30,6 +36,7 @@ interface ChatRepository {
     fun loadNewer(chatId: Long) {}
     fun viewMessages(chatId: Long, messageIds: List<Long>) {}
     fun retry(chatId: Long, messageId: Long) {}
+    fun deleteLocalCopy(chatId: Long, messageId: Long) {}
     fun avatar(chatId: Long) {}
     fun latest(chatId: Long) {}
 }

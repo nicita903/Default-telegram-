@@ -5,6 +5,10 @@ import android.content.Intent
 import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.draw.clip
@@ -85,6 +89,12 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     var fileError by remember(status.session) { mutableStateOf<String?>(null) }
     var actionsFor by remember(status.session) { mutableStateOf<Long?>(null) }
     var selectText by remember(status.session) { mutableStateOf<String?>(null) }
+    var preservedPhoto by remember(chatId,status.session) { mutableStateOf<Long?>(null) }
+    var selectedIds by remember(chatId,status.session) { mutableStateOf(emptySet<Long>()) }
+    var deleteTargets by remember(chatId,status.session) { mutableStateOf<List<MessageDeleteTarget>?>(null) }
+    LaunchedEffect(byId) { selectedIds = selectedIds.filterTo(linkedSetOf()) { it in byId } }
+    BackHandler(selectedIds.isNotEmpty() && deleteTargets == null && actionsFor == null) { selectedIds = emptySet() }
+    LaunchedEffect(byId,replyTo) { if (byId[replyTo]?.localCopy == true) replyTo=null }
     val error by viewModel.error.collectAsStateWithLifecycle()
     val submitting by viewModel.submitting.collectAsStateWithLifecycle()
     val busy = chatId in submitting
@@ -240,9 +250,10 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                     val statusVisible by remember(listState, message.id, visibleTop) {
                         derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == message.id && it.offset + it.size > visibleTop } }
                     }
+                    Box {
                     MessageBubble(message, byId[message.replyTo], position, statusVisible = statusVisible, videoAutoplay = automaticVideo == message.id,
                         statusTransitions = viewModel.messageStatusTransitions, statusSession = status.session,
-                        onActions = { actionsFor = message.id }, onReply = { if (!busy && !recording) { editId = null; replyTo = message.id } },
+                        onActions = { actionsFor = message.id }, onReply = { if (!message.localCopy && !busy && !recording) { editId = null; replyTo = message.id } },
                         onReaction = { viewModel.react(chatId, message.id, it) },
                         onCancelUpload = { viewModel.cancelPhotoSend(chatId, message.id) },
                         onRetryUpload = { viewModel.retry(chatId, message.id) },
@@ -253,6 +264,15 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                             catch (_: ActivityNotFoundException) { fileError = "No application can open this file." }
                             catch (_: SecurityException) { fileError = "This file is no longer accessible. Choose it again." }
                         })
+                    if (selectedIds.isNotEmpty()) Box(Modifier.matchParentSize().clip(DefaultDesign.messageShape(position,outgoing))
+                        .background(if (message.id in selectedIds) colors.accent.copy(alpha=.18f) else androidx.compose.ui.graphics.Color.Transparent)
+                        .border(1.dp, if (message.id in selectedIds) colors.accent else androidx.compose.ui.graphics.Color.Transparent, DefaultDesign.messageShape(position,outgoing))
+                        .toggleable(value = message.id in selectedIds, role = Role.Checkbox) { checked ->
+                            if (!checked) selectedIds = selectedIds - message.id
+                            else if (selectedIds.size < 100) selectedIds = selectedIds + message.id
+                            else fileError = "Select up to 100 messages at a time."
+                        }.semantics { contentDescription = "Select message at ${message.time}" })
+                    }
                     }
                 }
                 }
@@ -273,6 +293,13 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                 Text(if (autoScroll.pending > 0) "↓ ${autoScroll.pending} new messages" else "↓ Latest messages", color = colors.accent, style = MaterialTheme.typography.labelLarge)
             }
         }
+        }
+        if (selectedIds.isNotEmpty()) Row(Modifier.fillMaxWidth().excludeModuleGestures().padding(horizontal=16.dp,vertical=4.dp),
+            verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+            Text("${selectedIds.size} selected",Modifier.weight(1f),color=colors.accent,style=MaterialTheme.typography.labelLarge)
+            DefaultAction("Cancel",{selectedIds=emptySet()},compact=true)
+            DefaultAction("Delete",{deleteTargets=selectedIds.mapNotNull { byId[it]?.let { m -> MessageDeleteTarget(m.id,m.localCopy) } }},
+                icon=Icons.Default.Delete,destructive=true,compact=true)
         }
         val reply = byId[replyTo]
         val editingMessage = editId
@@ -389,8 +416,24 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         else MediaViewer(if (mediaItems.find { it.messageId == id }?.media?.kind == MediaKind.Photo)
             mediaItems.filter { it.media.kind == MediaKind.Photo } else mediaItems.filter { it.media.kind != MediaKind.VideoNote }, id, mediaViewModel) { mediaSelection = null }
     } }
+    preservedPhoto?.let { id -> viewModel.antiDelete?.let { store -> com.vector.messenger.feature.antidelete.PreservedPhotoViewer(store,chatId,id) { preservedPhoto=null } } }
     byId[actionsFor]?.let { selected ->
-        DefaultDialog("Message", { actionsFor = null }) {
+        if (selected.localCopy) DefaultDialog("Deleted remotely · local copy", { actionsFor=null }) {
+            Column(Modifier.fillMaxWidth().heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
+            Text("The deleting actor is not identified by TDLib. This copy exists only in Default.",color=colors.secondary,style=MaterialTheme.typography.bodySmall)
+            if (selected.text.isNotEmpty()) {
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                DefaultAction("Copy text",{clipboard.setText(androidx.compose.ui.text.AnnotatedString(selected.text));actionsFor=null})
+                DefaultAction("Select text",{selectText=selected.text;actionsFor=null})
+            }
+            if (selected.localPhoto) DefaultAction("View preserved photo",{preservedPhoto=selected.id;actionsFor=null})
+            DefaultAction("Select",{selectedIds=setOf(selected.id);actionsFor=null},Modifier.fillMaxWidth(),compact=true)
+            DefaultAction("Done",{actionsFor=null})
+            Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.secondary.copy(alpha=.14f)))
+            DefaultAction("Delete local copy",{deleteTargets=listOf(MessageDeleteTarget(selected.id,true));actionsFor=null},Modifier.fillMaxWidth(),icon=Icons.Default.Delete,destructive=true,compact=true)
+            }
+        } else DefaultDialog("Message", { actionsFor = null }) {
+            Column(Modifier.fillMaxWidth().heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
             if (status.live && !selected.restricted) selected.media?.takeIf { it.kind in listOf(MediaKind.Sticker, MediaKind.Animation) }?.let { media ->
                 ConversationExpressionActions(chatId, selected.id, media, !busy && !recording && editId == null) { content ->
                     val reply = replyTo
@@ -415,16 +458,35 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                 }, Modifier.fillMaxWidth(), enabled = !busy && !recording)
             }
             if (chat?.protectedContent != true && selected.canSave) DefaultAction("Select text", { selectText = selected.text; actionsFor = null }, Modifier.fillMaxWidth())
+            if (chat?.protectedContent != true && selected.canSave && selected.text.isNotBlank()) {
+                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+                DefaultAction("Copy text",{clipboard.setText(androidx.compose.ui.text.AnnotatedString(selected.text));actionsFor=null},Modifier.fillMaxWidth(),compact=true)
+            }
+            if (status.live) DefaultAction("Select",{selectedIds=setOf(selected.id);actionsFor=null},Modifier.fillMaxWidth(),compact=true)
             if (selected.delivery == Delivery.Failed && selected.canRetry) {
                 val ready = selected.retryAt <= System.currentTimeMillis()
                 DefaultAction(if (ready) "Retry message" else "Retry later", { viewModel.retry(chatId, selected.id); actionsFor = null }, Modifier.fillMaxWidth(), enabled = ready)
             }
             DefaultAction("Done", { actionsFor = null }, Modifier.fillMaxWidth())
+            if (status.live) {
+                Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.secondary.copy(alpha=.14f)))
+                DefaultAction("Delete",{deleteTargets=listOf(MessageDeleteTarget(selected.id));actionsFor=null},Modifier.fillMaxWidth(),icon=Icons.Default.Delete,destructive=true,compact=true)
+            }
+            }
         }
     }
     selectText?.takeIf { chat?.protectedContent != true }?.let { text -> DefaultDialog("Select text", { selectText = null }) {
         SelectionContainer { Text(text, color = colors.text, modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) }
         DefaultAction("Done", { selectText = null }, Modifier.fillMaxWidth())
+    } }
+    deleteTargets?.takeIf { it.isNotEmpty() }?.let { targets -> key(targets) {
+        MessageDeletionDialog(chatId,targets,viewModel,onRemoved={ removed ->
+            selectedIds=selectedIds-removed
+            if(replyTo in removed) replyTo=null
+            if(editId in removed) { editId=null;editDraft=TextFieldValue() }
+            if(mediaSelection in removed) mediaSelection=null
+            if(preservedPhoto in removed) preservedPhoto=null
+        },onDismiss={deleteTargets=null})
     } }
 }
 
@@ -450,15 +512,16 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     val pulse = remember(message.id) { Animatable(1f) }
     var feedbackJob by remember(message.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val currentReaction by rememberUpdatedState(onReaction)
-    val canDoubleReact = !message.restricted && !message.isService && message.media == null && message.attachment == null &&
+    val canDoubleReact = !message.localCopy && !message.restricted && !message.isService && message.media == null && message.attachment == null &&
         message.delivery !in listOf(Delivery.Sending, Delivery.Failed)
     Column(Modifier.widthIn(max = 310.dp).graphicsLayer { translationX = translation.value; scaleX = pulse.value; scaleY = pulse.value }.clip(if (standalone) androidx.compose.ui.graphics.RectangleShape else shape)
-        .pointerInput(message.id, replyDistance) {
+        .pointerInput(message.id, replyDistance, message.localCopy) {
+            if (message.localCopy) return@pointerInput
             detectHorizontalDragGestures(onDragEnd = { if (drag >= replyDistance) currentReply(); drag = 0f }, onDragCancel = { drag = 0f }) { change, amount ->
                 change.consume(); drag = max(0f, drag + amount).coerceAtMost(replyDistance * 1.2f)
             }
         }
-            .then(if (standalone) Modifier else Modifier.background(if (outgoing) colors.outgoing else colors.panel.copy(alpha = .78f), shape))
+            .then(if (standalone) Modifier else Modifier.background(if (message.localCopy && message.localHighlight) androidx.compose.ui.graphics.Color(0xFF3A2025) else if (outgoing) colors.outgoing else colors.panel.copy(alpha = .78f), shape))
                 .combinedClickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, onClick = {}, onLongClick = onActions,
             onDoubleClick = if (canDoubleReact) ({
                 if (feedbackJob?.isActive != true) {
@@ -475,6 +538,11 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
         .padding(horizontal = if (standalone) 0.dp else 12.dp, vertical = if (standalone) 0.dp else 8.dp)) {
         val reactions = message.reactions.ifEmpty { message.reaction?.let { listOf(MessageReaction(it, 1, true)) }.orEmpty() }
         CompactMessageContent(outgoing, reactions, onReaction) {
+            if (message.localCopy) {
+                Text("Deleted remotely · local copy",color=colors.text.copy(alpha=.78f),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(bottom=3.dp))
+                if (message.localPhoto) Text("Photo preserved locally",color=colors.secondary,style=MaterialTheme.typography.labelSmall)
+                message.localMediaUnavailable?.let { Text(it,color=colors.secondary,style=MaterialTheme.typography.labelSmall) }
+            }
             if (message.replyTo != null) {
                 Row(Modifier.padding(bottom = 10.dp)) {
                     Box(Modifier.width(2.dp).height(34.dp).background(colors.accent))

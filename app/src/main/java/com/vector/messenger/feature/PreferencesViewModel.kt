@@ -19,6 +19,7 @@ class PreferencesViewModel @Inject constructor(
     private val storageRepository: SettingsStorageRepository,
     val telegram: TelegramSettingsRepository,
     val appLock: AppPasscode,
+    val antiDelete: com.vector.messenger.feature.antidelete.AntiDeleteStore,
 ) : ViewModel() {
     val storage = storageRepository.state
     fun refreshStorage() = storageRepository.refresh()

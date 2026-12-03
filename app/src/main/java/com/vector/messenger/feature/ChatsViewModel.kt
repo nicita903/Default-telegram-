@@ -17,7 +17,8 @@ import com.vector.messenger.feature.media.PhotoUploadStore
 class ChatsViewModel @Inject constructor(private val repository: ChatRepository, private val photoStore: PhotoUploadStore? = null,
     val photoGallery: com.vector.messenger.feature.media.LocalPhotoGallery? = null,
     private val activity: com.vector.messenger.telegram.TelegramConversationActivity? = null, private val ghost: GhostRepository? = null,
-    val expressions: com.vector.messenger.telegram.TdlibExpressionClient? = null) : ViewModel() {
+    val expressions: com.vector.messenger.telegram.TdlibExpressionClient? = null,
+    val antiDelete: com.vector.messenger.feature.antidelete.AntiDeleteStore? = null) : ViewModel() {
     internal val messageStatusTransitions = MessageStatusTransitions()
     val arrivals = repository.arrivals
     private val submittedEvents = MutableSharedFlow<Long>(extraBufferCapacity = 32)
@@ -60,6 +61,9 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     }
     fun enter(id: Long) = repository.openConversation(id)
     fun leave(id: Long) { stopTyping(id); repository.closeConversation(id) }
+    fun deleteLocalCopy(chatId: Long, messageId: Long) = repository.deleteLocalCopy(chatId,messageId)
+    suspend fun deletionPermissions(chatId: Long, targets: List<MessageDeleteTarget>) = repository.deletionPermissions(chatId,targets)
+    suspend fun deleteMessages(chatId: Long, targets: List<MessageDeleteTarget>, forEveryone: Boolean) = repository.deleteMessages(chatId,targets,forEveryone)
     fun newer(id: Long) = repository.loadNewer(id)
     fun older(id: Long) = repository.loadOlder(id)
     fun visible(id: Long, ids: List<Long>) = repository.viewMessages(id, ids)

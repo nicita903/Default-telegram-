@@ -45,6 +45,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     private val expressionEvents = OrderedUpdateRelay<AvatarEnvelope>(scope, context, { sessionEpoch }, { authorized })
     internal val expressionUpdates = expressionEvents.asSharedFlow().filter { it.epoch == sessionEpoch && authorized }.map { it.value }
     internal val expressionEpoch: Long get() = sessionEpoch
+    internal val messagingAccount: Long get() = if (authorized) selfId else 0L
     private val avatarTypes = setOf("updateUser", "updateChatPhoto", "updateFile", "updateUserFullInfo")
     private class AvatarEnvelope(val epoch: Long, val value: JSONObject)
     private val avatarEvents = OrderedUpdateRelay<AvatarEnvelope>(scope, context, { sessionEpoch }, { authorized })

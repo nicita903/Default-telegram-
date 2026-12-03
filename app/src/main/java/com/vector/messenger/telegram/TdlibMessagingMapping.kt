@@ -163,7 +163,7 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
         "updateMessageSendSucceeded", "updateMessageSendFailed" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), json.optLong("old_message_id"))
         "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it)) }
         "updateMessageInteractionInfo" -> ChatUpdate.Reactions(id, json.optLong("message_id"), mapMessageReactions(json.optJSONObject("interaction_info")))
-        "updateDeleteMessages" -> if (json.optBoolean("is_permanent")) ChatUpdate.Deleted(id,
+        "updateDeleteMessages" -> if (json.optBoolean("is_permanent") && !json.optBoolean("from_cache")) ChatUpdate.Deleted(id,
             json.optJSONArray("message_ids")?.let { ids -> (0 until ids.length()).map { ids.optLong(it) } }.orEmpty()) else null
         "updateFile" -> photo(json.getJSONObject("file"))?.let { ChatUpdate.File(it) }
         "updateUser" -> json.getJSONObject("user").let { ChatUpdate.Access(it.optLong("id"), false, restricted(it),

@@ -43,6 +43,7 @@ internal val telegramSettingLinks = listOf(
     TelegramSettingLink("tg_password", "Two-Step Verification", "Security", "password recovery email code"),
     TelegramSettingLink("tg_passcode", "Passcode Lock", "Security", "local lock biometric fingerprint auto lock"),
     TelegramSettingLink("devices", "Devices", "Security", "active sessions devices terminate sessions"),
+    TelegramSettingLink("tg_antidelete", "Anti-Delete Messages", "Default", "anti delete deleted retention local archive"),
     TelegramSettingLink("tg_ghost", "Ghost Mode", "Default", "ghost typing recording status"),
     TelegramSettingLink("tg_notifications_private", "Private chats", "Notifications", "telegram notifications alerts private messages preview mute sound"),
     TelegramSettingLink("tg_notifications_groups", "Groups", "Notifications", "telegram notifications alerts group preview mute sound"),
@@ -57,7 +58,7 @@ internal val telegramSettingLinks = listOf(
             "Who can see me?" to listOf("tg_privacy_seen", "tg_privacy_phone", "tg_privacy_photos", "tg_privacy_forward"),
             "Who can contact me?" to listOf("tg_privacy_invites", "tg_privacy_calls", "tg_blocked"),
             "Security" to listOf("tg_password", "tg_passcode", "devices"),
-            "Default" to listOf("tg_ghost"))
+            "Default" to listOf("tg_ghost", "tg_antidelete"))
         groups.forEach { (group, routes) ->
             item("heading:$group") { SettingsHeading(group) }
             items(routes, key = { it }) { route ->

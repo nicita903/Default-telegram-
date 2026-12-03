@@ -252,6 +252,8 @@ fun SettingsScreen(viewModel: PreferencesViewModel, onPrivacy: () -> Unit, onDow
     CompositionLocalProvider(LocalSettingsHighlight provides targetTitle) {
         if (currentPage == "privacy") {
             TelegramPrivacyIndex(onNavigate)
+        } else if (currentPage == "tg_antidelete") {
+            com.vector.messenger.feature.antidelete.AntiDeleteSettings(viewModel.antiDelete)
         } else if (currentPage == "tg_ghost") {
             PrivacyScreen(emptyList(), viewModel, focus = focus)
         } else if (currentPage.startsWith("tg_") || currentPage == "devices") {

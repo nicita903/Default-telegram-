@@ -65,6 +65,7 @@ class SessionChatRepository(
     private val retries = mutableSetOf<Long>()
     private val reactionRequests = mutableSetOf<Pair<Long, Long>>()
     private val photoCancellations = mutableSetOf<Pair<Long, Long>>()
+    private val deleting = mutableSetOf<Long>()
     private var active: Long? = null
     private var retainedChat: Long? = null
     private var forceLatestChat: Long? = null
@@ -78,7 +79,7 @@ class SessionChatRepository(
                 epoch++; live = ready; forceLatestChat = null; active = null; retainedChat = null; atLatest = true; seenArrivals.clear(); viewportNearLatest = true; viewportScrolling = false; historyGeneration++
                 records.clear(); projections.clear(); access.clear(); window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); reactionRequests.clear(); reactionErrorState.value = null
                 orderDirty = true; ordered = emptyList()
-                sends.clear(); retries.clear(); photoCancellations.clear(); avatarRequests.clear(); listJobs.clear(); publish = null; historyJob = null
+                sends.clear(); retries.clear(); photoCancellations.clear(); deleting.clear(); avatarRequests.clear(); listJobs.clear(); publish = null; historyJob = null
                 messageState.value = if (ready) emptyList() else demo.messages.value
                 chatState.value = if (ready) emptyList() else demo.chats.value
                 historyState.value = HistoryState()
@@ -230,16 +231,33 @@ class SessionChatRepository(
                     })) }
                 if (retainedChat == update.chatId) {
                     revision++; versions[update.messageId] = revision
-                    window[update.messageId]?.takeUnless { it.restricted }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji) }; publishMessages()
+                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji) }; publishMessages()
                 }
             }
             is ChatUpdate.Reactions -> if (retainedChat == update.chatId) {
                 revision++; versions[update.messageId] = revision
-                window[update.messageId]?.takeUnless { it.restricted }?.let { window[update.messageId] = it.copy(reactions = update.reactions) }
+                window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(reactions = update.reactions) }
                 publishMessages()
             }
             is ChatUpdate.Deleted -> if (retainedChat == update.chatId) {
-                update.ids.forEach { id -> revision++; versions[id] = revision; window.remove(id) }; publishMessages()
+                val low = window.keys.minOrNull() ?: 0L; val high = window.keys.maxOrNull() ?: Long.MAX_VALUE
+                val visible = window.keys.toSet()
+                update.ids.forEach { id -> revision++; versions[id] = revision; window.remove(id) }
+                update.preserved.filter { it.id in visible || it.id in low..high || (atLatest && it.id > high) }.forEach { put(it,event=false) }
+                if (history.value.unreadMessageId in update.ids) historyState.update { it.copy(unreadMessageId=null, initialUnreadCount=0) }
+                publishMessages()
+            }
+            is ChatUpdate.LocalCopiesChanged -> retainedChat?.takeIf { update.chatId == null || update.chatId == it }?.let { chat ->
+                val generation = historyGeneration; val startedAt = revision; val low = window.keys.minOrNull() ?: 0L; val high = window.keys.maxOrNull() ?: Long.MAX_VALUE
+                sessionScope?.launch {
+                    try {
+                        val local = client.preserved(chat,low,high,WINDOW)
+                        if (generation != historyGeneration || retainedChat != chat) return@launch
+                        window.entries.removeAll { it.value.localCopy && (versions[it.key] ?: 0) <= startedAt }
+                        local.filter { (versions[it.id] ?: 0) <= startedAt }.forEach { put(it,event=false) }; publishMessages()
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* Existing visible content remains; no Telegram operation is attempted. */ }
+                }
             }
             is ChatUpdate.File -> {
                 records.values.filter { it.chat.photo?.fileId == update.photo.fileId && it.chat.photo != update.photo }.map { it.chat.id }.forEach { id ->
@@ -340,7 +358,7 @@ class SessionChatRepository(
                         val page = client.historyAround(chatId, cursor, PAGE - 1, PAGE)
                         ensureActive(); if (generation != historyGeneration) return@launch
                         page.forEach { opening[it.id] = it }
-                        target = opening.values.sortedBy { it.id }.firstOrNull { !it.outgoing && it.id > boundary }?.id
+                        target = opening.values.sortedBy { it.id }.firstOrNull { !it.outgoing && !it.localCopy && it.id > boundary }?.id
                         if (target != null) break
                         val next = page.maxOfOrNull { it.id } ?: cursor
                         if (next <= cursor && attempt > 0) break
@@ -581,13 +599,82 @@ class SessionChatRepository(
     }
     override fun viewMessages(chatId: Long, messageIds: List<Long>) {
         if (!live || active != chatId || history.value.initializing) return
-        val ids = messageIds.filter { it in window && window[it]?.outgoing == false && it !in visibleReads && window[it]?.delivery !in listOf(Delivery.Sending, Delivery.Failed) }.take(100)
+        val ids = messageIds.filter { it in window && window[it]?.outgoing == false && window[it]?.localCopy != true && it !in visibleReads && window[it]?.delivery !in listOf(Delivery.Sending, Delivery.Failed) }.take(100)
         if (ids.isEmpty()) return
         visibleReads += ids
         sessionScope?.launch {
             try { client.view(chatId, ids) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { visibleReads.removeAll(ids.toSet()) }
+        }
+    }
+    private fun validDeleteTargets(chatId: Long, targets: List<MessageDeleteTarget>): Boolean =
+        live && retainedChat == chatId && targets.isNotEmpty() && targets.size <= 100 && targets.map { it.id }.distinct().size == targets.size &&
+            targets.all { target -> window[target.id]?.let { it.chatId == chatId && it.localCopy == target.localCopy } == true }
+
+    private fun deletionError(failure: Exception): String = when ((failure as? MessagingException)?.failure) {
+        MessagingFailure.Forbidden -> "Telegram does not permit this deletion. No broader scope was requested."
+        MessagingFailure.Network -> "Telegram could not confirm deletion. Check your connection before retrying."
+        else -> "Deletion could not be completed. The selection or its permissions may have changed."
+    }
+
+    override suspend fun deletionPermissions(chatId: Long, targets: List<MessageDeleteTarget>): MessageDeletePermissions {
+        if (!validDeleteTargets(chatId, targets)) return MessageDeletePermissions(error = "Selection changed. Select the messages again (up to 100).")
+        val session = epoch
+        return try {
+            val server = targets.filterNot { it.localCopy }
+            val permissions = server.chunked(8).flatMap { batch -> coroutineScope {
+                batch.map { target -> async { client.deletionPermission(chatId, target.id) } }.awaitAll()
+            } }
+            if (session != epoch || !validDeleteTargets(chatId, targets)) MessageDeletePermissions(error = "Selection changed. Select the messages again.")
+            else MessageDeletePermissions(forMe = permissions.all { it.forMe }, forEveryone = server.isNotEmpty() && permissions.all { it.forEveryone })
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { MessageDeletePermissions(error = deletionError(failure)) }
+    }
+
+    override suspend fun deleteMessages(chatId: Long, targets: List<MessageDeleteTarget>, forEveryone: Boolean): MessageDeleteResult {
+        if (!live || !deleting.add(chatId)) return MessageDeleteResult(error = "Deletion is unavailable or already in progress.")
+        val session = epoch
+        val removed = linkedSetOf<Long>()
+        try {
+            // Revalidate the entire selection before any destructive operation; never delete an unsupported subset.
+            val permissions = deletionPermissions(chatId, targets)
+            if (permissions.error != null) return MessageDeleteResult(error = permissions.error)
+            if (!(if (forEveryone) permissions.forEveryone else permissions.forMe)) return MessageDeleteResult(error = "Telegram does not allow the selected deletion scope for every selected message.")
+            val server = targets.filterNot { it.localCopy }.map { it.id }
+            if (server.isNotEmpty()) {
+                client.deleteMessages(chatId, server, forEveryone)
+                if (session != epoch || !live) return MessageDeleteResult(error = "Account changed. Check this conversation after signing in again.")
+                removed.addAll(server)
+                reduce(ChatUpdate.Deleted(chatId, server)) // TDLib returned Ok; no optimistic deletion.
+                if (records[chatId]?.lastMessageId in server) {
+                    try { client.chat(chatId)?.let { if (session == epoch && live) reduce(ChatUpdate.Snapshot(it)) } }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { /* updateChatLastMessage remains authoritative. */ }
+                }
+            }
+            for (target in targets.filter { it.localCopy }) {
+                if (session != epoch || !live) return MessageDeleteResult(removed, "Account changed; remaining local copies were not deleted.")
+                client.removePreserved(chatId, target.id)
+                if (session != epoch || !live) return MessageDeleteResult(removed, "Account changed. Check local copies after signing in again.")
+                removed.add(target.id)
+                reduce(ChatUpdate.Deleted(chatId, listOf(target.id)))
+            }
+            return MessageDeleteResult(removed)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { return MessageDeleteResult(removed, deletionError(failure)) }
+        finally { if (session == epoch) deleting.remove(chatId) }
+    }
+
+    override fun deleteLocalCopy(chatId: Long, messageId: Long) {
+        if (!live || window[messageId]?.localCopy != true) return
+        val session = epoch
+        sessionScope?.launch {
+            try {
+                client.removePreserved(chatId,messageId)
+                if (epoch == session && retainedChat == chatId) { window[messageId]?.takeIf { it.localCopy }?.let { window.remove(messageId) }; publishMessages() }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { reactionErrorState.value = "Unable to delete the local copy." }
         }
     }
     override fun avatar(chatId: Long) {
@@ -606,7 +693,7 @@ class SessionChatRepository(
     override fun toggleReaction(chatId: Long, messageId: Long, reaction: String) {
         if (!live) { demo.toggleReaction(chatId, messageId, reaction); return }
         val message = window[messageId]?.takeIf { it.chatId == chatId } ?: return
-        if (message.restricted || message.isService || message.delivery in listOf(Delivery.Sending, Delivery.Failed)) return
+        if (message.localCopy || message.restricted || message.isService || message.delivery in listOf(Delivery.Sending, Delivery.Failed)) return
         val key = chatId to messageId
         if (!reactionRequests.add(key)) return
         reactionErrorState.value = null

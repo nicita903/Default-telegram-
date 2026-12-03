@@ -26,6 +26,8 @@ data class Message(
     val reactions: List<MessageReaction> = emptyList(), val isService: Boolean = false, val senderIsChat: Boolean = false,
     val mediaAlbumId: Long = 0,
     val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(),
+    val localCopy: Boolean = false, val localHighlight: Boolean = true, val localPhoto: Boolean = false,
+    val localMediaUnavailable: String? = null,
 ) { override fun toString() = "Message([redacted])" }
 data class GhostPreferences(
     val suppressTyping: Boolean = false, val suppressRecording: Boolean = false,
