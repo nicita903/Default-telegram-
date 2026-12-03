@@ -173,10 +173,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     val colors = DefaultDesign.colors
     val selectionHaptic=LocalHapticFeedback.current
     val selectionAppearance=LocalAppearance.current
-    fun enterSelection(id:Long) {
-        if(recording || galleryOpen || previewOpen) {fileError="Finish the active recording or attachment workflow before selecting messages.";return}
+    fun enterSelection(id:Long,feedback:Boolean=true):Boolean {
+        if(recording || galleryOpen || previewOpen) {fileError="Finish the active recording or attachment workflow before selecting messages.";return false}
         selection.start(id);viewModel.stopTyping(chatId);attachmentKeyboard?.hide()
-        if(selectionAppearance.haptics)selectionHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if(feedback && selectionAppearance.haptics)selectionHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        return true
     }
     LaunchedEffect(status.session, chat?.protectedContent) { selectText = null; actionsFor = null }
     LifecycleStartEffect(chatId, status.session) {
@@ -268,14 +269,15 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                         derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == message.id && it.offset + it.size > visibleTop } }
                     }
                     val bubbleCoordinates=remember(message.id) { arrayOfNulls<LayoutCoordinates>(1) }
+                    val pressure=rememberMessagePressure(message.id)
                     DisposableEffect(bubbleCoordinates) { onDispose { bubbleCoordinates[0]=null } }
                     val openControl:()->Unit={
                         actionSource={bubbleCoordinates[0]?.takeIf {it.isAttached}?.boundsInWindow()}
                         actionAnchor=actionSource?.invoke();liftedMessage=message.id;actionsFor=message.id
-                        if(selectionAppearance.haptics)selectionHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
                     Box(Modifier.onGloballyPositioned { bubbleCoordinates[0]=it }.graphicsLayer { alpha=if(liftedMessage==message.id)0f else 1f }
-                        .messagePressGestures(message.id,!selection.active,openControl,{enterSelection(message.id)})) {
+                        .messagePressGestures(message.id,!selection.active,pressure,openControl,{enterSelection(message.id,feedback=false)})) {
+                    Box(Modifier.messagePressureVisual(pressure,DefaultDesign.messageShape(position,outgoing))) {
                     MessageBubble(message, byId[message.replyTo], position, statusVisible = statusVisible, videoAutoplay = automaticVideo == message.id,
                         statusTransitions = viewModel.messageStatusTransitions, statusSession = status.session, pressHandled=true,
                         onActions = openControl, onReply = { if (!message.localCopy && !busy && !recording) { editId = null; replyTo = message.id } },
@@ -291,6 +293,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                         })
                     if(selection.active)Box(Modifier.matchParentSize().clip(DefaultDesign.messageShape(position,outgoing))) {
                         MessageSelectionHighlight(message.id,selection){selection.toggle(message.id)}
+                    }
                     }
                     }
                     }
