@@ -30,7 +30,12 @@ internal class MessageSelection {
     var count by mutableIntStateOf(0); private set
     fun contains(id:Long)=flags.getOrPut(id){mutableStateOf(false)}.value
     fun ids()=selected.toList()
-    fun toggle(id:Long) {if(id in selected)remove(setOf(id)) else if(selected.size<100){selected.add(id);flags.getOrPut(id){mutableStateOf(false)}.value=true;count=selected.size;active=true}}
+    fun add(id:Long):Boolean {
+        if(id in selected || selected.size>=100)return false
+        selected.add(id);flags.getOrPut(id){mutableStateOf(false)}.value=true;count=selected.size;active=true
+        return true
+    }
+    fun toggle(id:Long):Boolean {if(id in selected){remove(setOf(id));return true};return add(id)}
     fun start(id:Long){clear();toggle(id)}
     fun remove(ids:Set<Long>){ids.forEach {if(selected.remove(it))flags[it]?.value=false};count=selected.size;active=selected.isNotEmpty()}
     fun retain(ids:Set<Long>){remove(selected.filterNot {it in ids}.toSet());flags.keys.retainAll(ids+selected)}
@@ -83,13 +88,12 @@ internal fun SelectionToolbar(enabled:Boolean,forward:Boolean,onForward:()->Unit
 }
 
 @Composable
-internal fun MessageSelectionHighlight(id:Long,selection:MessageSelection,onToggle:()->Unit) {
+internal fun MessageSelectionHighlight(id:Long,selection:MessageSelection) {
     val checked=selection.contains(id)
     val settings=LocalAppearance.current
     val alpha=animateFloatAsState(if(checked).15f else 0f,tween(VectorMotionSpec.duration(140,settings)),label="Message selection")
     Box(Modifier.fillMaxSize()
         .drawSelectionTint(DefaultDesign.colors.accent,alpha)
-        .clickable(role=androidx.compose.ui.semantics.Role.Checkbox,onClick=onToggle)
         .then(Modifier.semanticsSelection(checked))) {
         if(checked)DesignIcon(VectorIcons.Check,"Selected",Modifier.align(Alignment.TopEnd).padding(4.dp).size(14.dp),tint=DefaultDesign.colors.accent)
     }

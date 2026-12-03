@@ -59,32 +59,40 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
         if(visibility.isIdle && !visibility.currentState && !visibility.targetState)released()
     }
     if (!visibility.currentState && !visibility.targetState) return
-    val selected=retained ?: return
-    var returnToSource by remember(selected.id) {mutableStateOf(false)}
+    // Retention exists only for the exit animation. Never use the previous message to
+    // initialize the next menu: its keyed loader would otherwise populate disposed state.
+    val selected=message ?: retained ?: return
+    val activeAnchor=if(message!=null)anchor else retainedAnchor
+    var returnToSource by remember(selected.chatId,selected.id) {mutableStateOf(false)}
     val currentSource=sourceBounds()
-    val original=retainedAnchor
+    val original=activeAnchor
     val sourceValid=currentSource!=null && original!=null &&
         kotlin.math.abs(currentSource.left-original.left)<2f && kotlin.math.abs(currentSource.top-original.top)<2f &&
         kotlin.math.abs(currentSource.width-original.width)<2f && kotlin.math.abs(currentSource.height-original.height)<2f
     val closeMenu: () -> Unit = { returnToSource=sourceValid;onDismiss() }
     val colors=DefaultDesign.colors
-    var page by remember(selected.id) { mutableStateOf("main") }
-    var actions by remember(selected.id) { mutableStateOf<ContextActions?>(null) }
-    var reactions by remember(selected.id) { mutableStateOf(ContextReactions(emptyList(),false)) }
-    var loading by remember(selected.id) { mutableStateOf(live && !selected.localCopy) }
-    var working by remember(selected.id) { mutableStateOf(false) }
-    var error by remember(selected.id) { mutableStateOf<String?>(null) }
-    var query by remember(selected.id) { mutableStateOf("") }
-    var report by remember(selected.id) {mutableStateOf<ContextReport?>(null)}
-    var comment by remember(selected.id) {mutableStateOf("")}
+    var page by remember(selected.chatId,selected.id) { mutableStateOf("main") }
+    var actions by remember(selected.chatId,selected.id) { mutableStateOf<ContextActions?>(null) }
+    var reactions by remember(selected.chatId,selected.id) { mutableStateOf(ContextReactions(emptyList(),false)) }
+    var loading by remember(selected.chatId,selected.id) { mutableStateOf(live && !selected.localCopy) }
+    var working by remember(selected.chatId,selected.id) { mutableStateOf(false) }
+    var error by remember(selected.chatId,selected.id) { mutableStateOf<String?>(null) }
+    var query by remember(selected.chatId,selected.id) { mutableStateOf("") }
+    var report by remember(selected.chatId,selected.id) {mutableStateOf<ContextReport?>(null)}
+    var comment by remember(selected.chatId,selected.id) {mutableStateOf("")}
+    var retry by remember(selected.chatId,selected.id) {mutableIntStateOf(0)}
     val scope=rememberCoroutineScope()
     val clipboard=LocalClipboardManager.current
-    LaunchedEffect(message?.id,client) {
-        if (message == null || selected.localCopy || !live || client==null) return@LaunchedEffect
+    LaunchedEffect(message?.chatId,message?.id,message?.localCopy,live,client,retry) {
+        val target=message ?: return@LaunchedEffect
+        if (target.localCopy || !live) {loading=false;return@LaunchedEffect}
+        loading=true;actions=null;reactions=ContextReactions(emptyList(),false);error=null
         try {
-            actions=client.contextActions(selected.chatId,selected.id)
-            if (!selected.isService && selected.delivery !in listOf(Delivery.Sending,Delivery.Failed))
-                reactions=client.contextReactions(actions!!.account,selected.chatId,selected.id)
+            if(client==null)throw IllegalStateException("Message actions unavailable")
+            val loaded=client.contextActions(target.chatId,target.id)
+            actions=loaded
+            if (!target.isService && target.delivery !in listOf(Delivery.Sending,Delivery.Failed))
+                reactions=client.contextReactions(loaded.account,target.chatId,target.id)
         } catch(cancelled:CancellationException){throw cancelled}
         catch(_:Exception){error="Some actions are unavailable. Check your connection or reopen the menu."}
         finally {loading=false}
@@ -119,8 +127,8 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
     val available=if(selected.localCopy) emptyList() else if (!live) listOf("😀","❤","👍","🔥","👎").map {ContextReaction(it)} else reactions.choices
     DefaultFloatingOverlay(onDismiss={if(!working)closeMenu()},transitionProgress=progress) {
         var viewport by remember { mutableStateOf(Rect.Zero) }
-        var travel by remember(selected.id) {mutableStateOf(Offset.Zero)}
-        val lastTranslation=remember(selected.id) {FloatArray(2)}
+        var travel by remember(selected.chatId,selected.id) {mutableStateOf(Offset.Zero)}
+        val lastTranslation=remember(selected.chatId,selected.id) {FloatArray(2)}
         val interaction=remember {MutableInteractionSource()}
         Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().onGloballyPositioned { viewport=it.boundsInWindow() }) {
             Box(Modifier.matchParentSize().clickable(interactionSource=interaction,indication=null) {if(!working)closeMenu()}
@@ -150,6 +158,10 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                 }.clickable(interactionSource=remember {MutableInteractionSource()},indication=null) {if(!working)closeMenu()}
                     .verticalScroll(rememberScrollState()).padding(vertical=4.dp).semantics {paneTitle="Message Control"}) {
                     if(page=="main") {
+                        if(live && !selected.localCopy && actions==null) {
+                            Text(if(loading)"Loading message actions…" else "Message actions could not be loaded.",Modifier.padding(16.dp),color=colors.secondary,style=MaterialTheme.typography.bodyMedium)
+                            if(!loading)MenuAction("Retry",VectorIcons.Refresh){retry++}
+                        } else {
                         if(available.isNotEmpty() || reactions.custom && !selected.localCopy) {
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.SpaceBetween) {
                                 available.take(5).forEach { reaction -> key(reaction.key) {
@@ -174,6 +186,7 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                         if(selected.localCopy || actions?.delete==true) {
                             MenuSeparator()
                             MenuAction(if(selected.localCopy) "Delete local copy" else "Delete",Icons.Default.Delete,true){onDelete(selected);closeMenu()}
+                        }
                         }
                     } else {
                         MenuAction(when(page){"forward"->"Forward to…";"reactions"->"Reactions";"emoji"->"Choose reaction";"report","reportConfirm"->"Report message";else->"More actions"},VectorIcons.Reply){page="main"}
@@ -244,13 +257,13 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                 val availableWidth=(constraints.maxWidth-2*margin).coerceAtLeast(1)
                 val width=minOf(600.dp.roundToPx(),availableWidth)
                 val top=minOf(28.dp.roundToPx(),constraints.maxHeight/10)
-                val previewWidth=minOf((retainedAnchor?.width?.toInt() ?: 310.dp.roundToPx()).coerceAtLeast(1),availableWidth)
+                val previewWidth=minOf((activeAnchor?.width?.toInt() ?: 310.dp.roundToPx()).coerceAtLeast(1),availableWidth)
                 val previewHeight=minOf(320.dp.roundToPx(),(constraints.maxHeight*.36f).toInt()).coerceAtLeast(1)
                 val bubble=measurables[0].measure(Constraints(maxWidth=previewWidth,maxHeight=previewHeight))
                 val panel=measurables[1].measure(Constraints(minWidth=width,maxWidth=width,maxHeight=(constraints.maxHeight-top-bubble.height-gap-12.dp.roundToPx()).coerceAtLeast(1)))
                 val panelX=(constraints.maxWidth-width)/2
                 val bubbleX=if(selected.outgoing)panelX+width-bubble.width else panelX
-                travel=retainedAnchor?.let {Offset(it.left-viewport.left-bubbleX,it.top-viewport.top-top)} ?: Offset.Zero
+                travel=activeAnchor?.let {Offset(it.left-viewport.left-bubbleX,it.top-viewport.top-top)} ?: Offset.Zero
                 layout(constraints.maxWidth,constraints.maxHeight){bubble.placeRelative(bubbleX,top);panel.placeRelative(panelX,top+bubble.height+gap)}
             }
             if(working)Box(Modifier.matchParentSize().clickable(interactionSource=remember {MutableInteractionSource()},indication=null) {})
