@@ -66,7 +66,7 @@ internal fun ConversationMediaLibrary(visible: Boolean, chatId: Long, tab: Int, 
 
 /** The existing message action window also previews received stickers and animations. */
 @Composable
-internal fun ConversationExpressionActions(chatId: Long, messageId: Long, media: TelegramMedia, canSend: Boolean, onSend: (ExpressionMessage) -> Unit) {
+internal fun ConversationExpressionActions(chatId: Long, messageId: Long, media: TelegramMedia, canSend: Boolean, showPreview: Boolean = true, onSend: (ExpressionMessage) -> Unit) {
     val client = LocalExpressions.current ?: return
     val vm = LocalMediaViewModel.current
     val scope = rememberCoroutineScope()
@@ -83,7 +83,7 @@ internal fun ConversationExpressionActions(chatId: Long, messageId: Long, media:
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { error = failure.message }
     }
-    if (vm != null) ExpressionMedia(MediaItem(chatId, messageId, media, false), vm, Modifier.fillMaxWidth().height(150.dp), explicit = true)
+    if (vm != null && showPreview) ExpressionMedia(MediaItem(chatId, messageId, media, false), vm, Modifier.fillMaxWidth().height(150.dp), explicit = true)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DefaultAction(if (gif) "Send GIF" else "Send sticker", {
             onSend(if (gif) ExpressionMessage.Animation(media.file.id, media.width, media.height, media.duration)

@@ -9,6 +9,12 @@ import androidx.compose.ui.unit.dp
 
 /** Small code-native line icons; no additional icon dependency. */
 object VectorIcons {
+    val Reply by lazy { icon("Reply") { moveTo(10f,5f);lineTo(3f,12f);lineTo(10f,19f);moveTo(3f,12f);lineTo(14f,12f);quadTo(21f,12f,21f,20f) } }
+    val Copy by lazy { icon("Copy") { moveTo(8f,8f);lineTo(21f,8f);lineTo(21f,21f);lineTo(8f,21f);close();moveTo(16f,8f);lineTo(16f,3f);lineTo(3f,3f);lineTo(3f,16f);lineTo(8f,16f) } }
+    val Forward by lazy { icon("Forward") { moveTo(4f,19f);quadTo(4f,9f,15f,9f);lineTo(15f,4f);lineTo(22f,12f);lineTo(15f,19f);lineTo(15f,14f);quadTo(8f,13f,4f,19f) } }
+    val Select by lazy { icon("Select") { moveTo(4f,4f);lineTo(20f,4f);lineTo(20f,20f);lineTo(4f,20f);close();moveTo(8f,12f);lineTo(11f,15f);lineTo(17f,9f) } }
+    val More by lazy { icon("More") { moveTo(5f,12f);lineTo(5.1f,12f);moveTo(12f,12f);lineTo(12.1f,12f);moveTo(19f,12f);lineTo(19.1f,12f) } }
+    val Report by lazy { icon("Report") { moveTo(12f,3f);lineTo(22f,21f);lineTo(2f,21f);close();moveTo(12f,9f);lineTo(12f,14f);moveTo(12f,17f);lineTo(12f,17.1f) } }
     val Plus by lazy { icon("Plus") { moveTo(5f, 12f); lineTo(19f, 12f); moveTo(12f, 5f); lineTo(12f, 19f) } }
     val Check by lazy { icon("Confirm") { moveTo(5f, 12f); lineTo(10f, 17f); lineTo(20f, 6f) } }
     val Send by lazy { icon("Send") { moveTo(3f, 4f); lineTo(22f, 12f); lineTo(3f, 20f); lineTo(6f, 12f); close(); moveTo(6f, 12f); lineTo(22f, 12f) } }

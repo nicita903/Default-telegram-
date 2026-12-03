@@ -31,6 +31,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.constrainHeight
@@ -88,6 +91,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     var attachmentMime by rememberSaveable(chatId, status.session) { mutableStateOf<String?>(null) }
     var fileError by remember(status.session) { mutableStateOf<String?>(null) }
     var actionsFor by remember(status.session) { mutableStateOf<Long?>(null) }
+    var actionAnchor by remember(chatId,status.session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    var liftedMessage by remember(chatId,status.session) { mutableStateOf<Long?>(null) }
+    var actionSource by remember(chatId,status.session) { mutableStateOf<(() -> androidx.compose.ui.geometry.Rect?)?>(null) }
     var selectText by remember(status.session) { mutableStateOf<String?>(null) }
     var preservedPhoto by remember(chatId,status.session) { mutableStateOf<Long?>(null) }
     var selectedIds by remember(chatId,status.session) { mutableStateOf(emptySet<Long>()) }
@@ -115,7 +121,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     val listState = key(chatId, status.session) { rememberLazyListState() }
     val headerInset = LocalConversationHeaderInset.current
     val visibleTop = with(LocalDensity.current) { headerInset.toPx() }
-    val autoScroll = rememberConversationScroll(chatId, status.session, listState, viewModel, messages, history)
+    val autoScroll = rememberConversationScroll(chatId, status.session, listState, viewModel, messages, history, suspended=liftedMessage!=null)
     val context = LocalContext.current
     val attachmentKeyboard = LocalSoftwareKeyboardController.current
     val mediaViewModel = LocalMediaViewModel.current
@@ -250,10 +256,15 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                     val statusVisible by remember(listState, message.id, visibleTop) {
                         derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == message.id && it.offset + it.size > visibleTop } }
                     }
-                    Box {
+                    val bubbleCoordinates=remember(message.id) { arrayOfNulls<LayoutCoordinates>(1) }
+                    DisposableEffect(bubbleCoordinates) { onDispose { bubbleCoordinates[0]=null } }
+                    Box(Modifier.onGloballyPositioned { bubbleCoordinates[0]=it }.graphicsLayer { alpha=if(liftedMessage==message.id)0f else 1f }) {
                     MessageBubble(message, byId[message.replyTo], position, statusVisible = statusVisible, videoAutoplay = automaticVideo == message.id,
                         statusTransitions = viewModel.messageStatusTransitions, statusSession = status.session,
-                        onActions = { actionsFor = message.id }, onReply = { if (!message.localCopy && !busy && !recording) { editId = null; replyTo = message.id } },
+                        onActions = {
+                            actionSource={bubbleCoordinates[0]?.takeIf {it.isAttached}?.boundsInWindow()}
+                            actionAnchor=actionSource?.invoke();liftedMessage=message.id;actionsFor=message.id
+                        }, onReply = { if (!message.localCopy && !busy && !recording) { editId = null; replyTo = message.id } },
                         onReaction = { viewModel.react(chatId, message.id, it) },
                         onCancelUpload = { viewModel.cancelPhotoSend(chatId, message.id) },
                         onRetryUpload = { viewModel.retry(chatId, message.id) },
@@ -417,64 +428,33 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
             mediaItems.filter { it.media.kind == MediaKind.Photo } else mediaItems.filter { it.media.kind != MediaKind.VideoNote }, id, mediaViewModel) { mediaSelection = null }
     } }
     preservedPhoto?.let { id -> viewModel.antiDelete?.let { store -> com.vector.messenger.feature.antidelete.PreservedPhotoViewer(store,chatId,id) { preservedPhoto=null } } }
-    byId[actionsFor]?.let { selected ->
-        if (selected.localCopy) DefaultDialog("Deleted remotely · local copy", { actionsFor=null }) {
-            Column(Modifier.fillMaxWidth().heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp),horizontalAlignment=Alignment.CenterHorizontally) {
-            Text("The deleting actor is not identified by TDLib. This copy exists only in Default.",color=colors.secondary,style=MaterialTheme.typography.bodySmall)
-            if (selected.text.isNotEmpty()) {
-                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                DefaultAction("Copy text",{clipboard.setText(androidx.compose.ui.text.AnnotatedString(selected.text));actionsFor=null})
-                DefaultAction("Select text",{selectText=selected.text;actionsFor=null})
-            }
-            if (selected.localPhoto) DefaultAction("View preserved photo",{preservedPhoto=selected.id;actionsFor=null})
-            DefaultAction("Select",{selectedIds=setOf(selected.id);actionsFor=null},Modifier.fillMaxWidth(),compact=true)
-            DefaultAction("Done",{actionsFor=null})
-            Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.secondary.copy(alpha=.14f)))
-            DefaultAction("Delete local copy",{deleteTargets=listOf(MessageDeleteTarget(selected.id,true));actionsFor=null},Modifier.fillMaxWidth(),icon=Icons.Default.Delete,destructive=true,compact=true)
-            }
-        } else DefaultDialog("Message", { actionsFor = null }) {
-            Column(Modifier.fillMaxWidth().heightIn(max=400.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            if (status.live && !selected.restricted) selected.media?.takeIf { it.kind in listOf(MediaKind.Sticker, MediaKind.Animation) }?.let { media ->
-                ConversationExpressionActions(chatId, selected.id, media, !busy && !recording && editId == null) { content ->
-                    val reply = replyTo
-                    viewModel.sendExpression(chatId, content, reply) { if (replyTo == reply) replyTo = null }
-                    actionsFor = null
+    MessageContextMenu(byId[actionsFor],actionAnchor,chats,status.live,viewModel.expressions,!busy && !recording,
+        sourceBounds={if(liftedMessage in byId)actionSource?.invoke() else null},
+        onReleased={liftedMessage=null;actionSource=null},
+        loadMore=viewModel::moreChats,onDismiss={actionsFor=null},
+        onReply={selected -> editId=null;replyTo=selected.id},
+        onEdit={selected -> editId=selected.id;editDraft=TextFieldValue(annotatedEmoji(selected.text,selected.customEmoji),TextRange(selected.text.length))},
+        onSelect={selected -> selectedIds=setOf(selected.id)},
+        onDelete={selected -> deleteTargets=listOf(MessageDeleteTarget(selected.id,selected.localCopy))},
+        onSelectText={selected -> selectText=selected.text},onRetry={selected -> viewModel.retry(chatId,selected.id)},
+        onLocalPhoto={selected -> preservedPhoto=selected.id},onDemoReaction={selected,emoji -> viewModel.react(chatId,selected.id,emoji)},
+        onDownload=if(mediaViewModel!=null) ({selected -> mediaByMessage[selected.id]?.let {mediaViewModel.download(it.copy(exportAllowed=true))}}) else null,
+        onOpenMedia=if(mediaViewModel!=null) ({selected -> mediaSelection=selected.id}) else null,
+        preview={selected ->
+            val index=messages.indexOfFirst {it.id==selected.id}
+            val position=MessageGrouping.position(messages.getOrNull(index-1),selected,messages.getOrNull(index+1))
+            MessageBubble(selected,byId[selected.replyTo],position,onActions={},onReply={},onReaction={},onCancelUpload={},onRetryUpload={},onOpenAttachment={},
+                mediaViewModel=mediaViewModel,mediaItem=mediaByMessage[selected.id],onMedia={},statusVisible=false,
+                statusTransitions=viewModel.messageStatusTransitions,statusSession=status.session,videoAutoplay=false,preview=true)
+        },extraActions={selected ->
+            if(status.live && !selected.localCopy && !selected.restricted) selected.media?.takeIf {it.kind in listOf(MediaKind.Sticker,MediaKind.Animation)}?.let {media ->
+                ConversationExpressionActions(chatId,selected.id,media,!busy && !recording && editId==null,showPreview=false) {content ->
+                    val reply=replyTo
+                    viewModel.sendExpression(chatId,content,reply){if(replyTo==reply)replyTo=null}
+                    actionsFor=null
                 }
             }
-            if (!status.live) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("👍", "❤", "✨").forEach { reaction -> DefaultAction(reaction, { viewModel.react(chatId, selected.id, reaction); actionsFor = null }, Modifier.weight(1f)) }
-            }
-            if (status.live && !selected.restricted && !selected.isService && selected.delivery !in listOf(Delivery.Sending, Delivery.Failed)) {
-                val heartChosen = selected.reactions.any { it.emoji.replace("\uFE0F", "") == "❤" && it.chosen }
-                DefaultAction(if (heartChosen) "Remove ❤ reaction" else "React with ❤", { viewModel.react(chatId, selected.id, "❤"); actionsFor = null }, Modifier.fillMaxWidth())
-            }
-            DefaultAction("Reply", { editId = null; replyTo = selected.id; actionsFor = null }, Modifier.fillMaxWidth(), enabled = !busy && !recording)
-            if (selected.outgoing && selected.text.isNotBlank() && selected.media == null && selected.attachment == null &&
-                !selected.restricted && selected.delivery in listOf(Delivery.LocalDemo, Delivery.Sent, Delivery.Read)) {
-                DefaultAction("Edit message", {
-                    editId = selected.id
-                    editDraft = TextFieldValue(annotatedEmoji(selected.text, selected.customEmoji), TextRange(selected.text.length))
-                    actionsFor = null
-                }, Modifier.fillMaxWidth(), enabled = !busy && !recording)
-            }
-            if (chat?.protectedContent != true && selected.canSave) DefaultAction("Select text", { selectText = selected.text; actionsFor = null }, Modifier.fillMaxWidth())
-            if (chat?.protectedContent != true && selected.canSave && selected.text.isNotBlank()) {
-                val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-                DefaultAction("Copy text",{clipboard.setText(androidx.compose.ui.text.AnnotatedString(selected.text));actionsFor=null},Modifier.fillMaxWidth(),compact=true)
-            }
-            if (status.live) DefaultAction("Select",{selectedIds=setOf(selected.id);actionsFor=null},Modifier.fillMaxWidth(),compact=true)
-            if (selected.delivery == Delivery.Failed && selected.canRetry) {
-                val ready = selected.retryAt <= System.currentTimeMillis()
-                DefaultAction(if (ready) "Retry message" else "Retry later", { viewModel.retry(chatId, selected.id); actionsFor = null }, Modifier.fillMaxWidth(), enabled = ready)
-            }
-            DefaultAction("Done", { actionsFor = null }, Modifier.fillMaxWidth())
-            if (status.live) {
-                Spacer(Modifier.fillMaxWidth().height(1.dp).background(colors.secondary.copy(alpha=.14f)))
-                DefaultAction("Delete",{deleteTargets=listOf(MessageDeleteTarget(selected.id));actionsFor=null},Modifier.fillMaxWidth(),icon=Icons.Default.Delete,destructive=true,compact=true)
-            }
-            }
-        }
-    }
+        })
     selectText?.takeIf { chat?.protectedContent != true }?.let { text -> DefaultDialog("Select text", { selectText = null }) {
         SelectionContainer { Text(text, color = colors.text, modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) }
         DefaultAction("Done", { selectText = null }, Modifier.fillMaxWidth())
@@ -495,7 +475,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
 private fun MessageBubble(message: Message, reply: Message?, position: MessageGroupPosition,
     onActions: () -> Unit, onReply: () -> Unit, onReaction: (String) -> Unit, onCancelUpload: () -> Unit, onRetryUpload: () -> Unit, onOpenAttachment: (Attachment) -> Unit,
     mediaViewModel: MediaViewModel?, mediaItem: MediaItem?, onMedia: () -> Unit, statusVisible: Boolean,
-    statusTransitions: MessageStatusTransitions, statusSession: Long, videoAutoplay: Boolean = false,
+    statusTransitions: MessageStatusTransitions, statusSession: Long, videoAutoplay: Boolean = false, preview: Boolean = false,
 ) {
     val outgoing = message.outgoing
     val videoCircle = message.media?.kind == MediaKind.VideoNote
@@ -512,17 +492,17 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     val pulse = remember(message.id) { Animatable(1f) }
     var feedbackJob by remember(message.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val currentReaction by rememberUpdatedState(onReaction)
-    val canDoubleReact = !message.localCopy && !message.restricted && !message.isService && message.media == null && message.attachment == null &&
+    val canDoubleReact = !preview && !message.localCopy && !message.restricted && !message.isService && message.media == null && message.attachment == null &&
         message.delivery !in listOf(Delivery.Sending, Delivery.Failed)
     Column(Modifier.widthIn(max = 310.dp).graphicsLayer { translationX = translation.value; scaleX = pulse.value; scaleY = pulse.value }.clip(if (standalone) androidx.compose.ui.graphics.RectangleShape else shape)
-        .pointerInput(message.id, replyDistance, message.localCopy) {
-            if (message.localCopy) return@pointerInput
+        .pointerInput(message.id, replyDistance, message.localCopy, preview) {
+            if (message.localCopy || preview) return@pointerInput
             detectHorizontalDragGestures(onDragEnd = { if (drag >= replyDistance) currentReply(); drag = 0f }, onDragCancel = { drag = 0f }) { change, amount ->
                 change.consume(); drag = max(0f, drag + amount).coerceAtMost(replyDistance * 1.2f)
             }
         }
             .then(if (standalone) Modifier else Modifier.background(if (message.localCopy && message.localHighlight) androidx.compose.ui.graphics.Color(0xFF3A2025) else if (outgoing) colors.outgoing else colors.panel.copy(alpha = .78f), shape))
-                .combinedClickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, onClick = {}, onLongClick = onActions,
+                .combinedClickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, enabled = !preview, hapticFeedbackEnabled = appearance.haptics, onClick = {}, onLongClick = onActions,
             onDoubleClick = if (canDoubleReact) ({
                 if (feedbackJob?.isActive != true) {
                     currentReaction("❤")
@@ -557,7 +537,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
                     Box(Modifier.weight(1f, fill = false)) {
                         com.vector.messenger.feature.video.VideoNoteMessage(mediaItem, mediaViewModel, statusVisible, videoAutoplay,
-                            message.delivery, message.canRetry, onRetryUpload, onCancelUpload, { onReaction("❤") }, onActions, onOpen = onMedia)
+                            message.delivery, message.canRetry, onRetryUpload, onCancelUpload, { onReaction("❤") }, onActions, onOpen = onMedia, previewOnly = preview)
                     }
                     Box(Modifier.padding(bottom = 6.dp)) {
                         MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession)
@@ -568,7 +548,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
                     val size = if (mediaItem.media.kind == MediaKind.AnimatedEmoji) 96.dp else if (animation) 250.dp else 176.dp
                     val ratio = (mediaItem.media.width.toFloat() / mediaItem.media.height.coerceAtLeast(1)).coerceIn(.6f, 1.8f)
                     ExpressionMedia(mediaItem, mediaViewModel, Modifier.width(size).aspectRatio(ratio).clip(RoundedCornerShape(if (animation) 14.dp else 0.dp))
-                        .combinedClickable(onClick = onMedia, onLongClick = onActions), statusVisible, delivery = message.delivery)
+                        .combinedClickable(enabled = !preview, hapticFeedbackEnabled = appearance.haptics, onClick = onMedia, onLongClick = onActions), statusVisible, delivery = message.delivery)
                     if (message.delivery == Delivery.Failed) {
                         Text("Send failed", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
                         if (message.canRetry) DefaultAction("Retry", onRetryUpload, enabled = message.retryAt <= System.currentTimeMillis(), compact = true)

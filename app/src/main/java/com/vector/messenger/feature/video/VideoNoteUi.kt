@@ -142,7 +142,8 @@ private fun LocalVideoPreview(path: String, key: String) {
 
 @Composable
 fun VideoNoteMessage(item: MediaItem, media: MediaViewModel, visible: Boolean, autoCandidate: Boolean,
-    delivery: Delivery?, canRetry: Boolean, onRetry: () -> Unit, onCancel: () -> Unit, onReaction: () -> Unit, onActions: () -> Unit, onOpen: (() -> Unit)? = null) {
+    delivery: Delivery?, canRetry: Boolean, onRetry: () -> Unit, onCancel: () -> Unit, onReaction: () -> Unit, onActions: () -> Unit, onOpen: (() -> Unit)? = null,
+    previewOnly: Boolean = false) {
     val vm = LocalVideoNotes.current ?: return
     val transfer by remember(media, item.media.file.id, item.media.thumbnail?.id) { media.observe(item) }.collectAsStateWithLifecycle(initialValue = MediaPresentation())
     val key = "${transfer.session}:${item.chatId}:${item.messageId}"
@@ -163,6 +164,7 @@ fun VideoNoteMessage(item: MediaItem, media: MediaViewModel, visible: Boolean, a
         item.media.thumbnail?.let { media.preview(item.copy(media = item.media.copy(file = it, thumbnail = null))) }
         if (item.media.file.complete) media.preview(item)
     }
+    if (!previewOnly) {
     LaunchedEffect(visible, autoCandidate, autoplay, reduced, path, pendingPlay, viewerOpen) {
         if (viewerOpen) { pendingPlay = false; vm.playback.stop(key) }
         else if (!visible) { pendingPlay = false; vm.playback.stop(key) }
@@ -172,19 +174,20 @@ fun VideoNoteMessage(item: MediaItem, media: MediaViewModel, visible: Boolean, a
     }
     DisposableEffect(key) { onDispose { vm.playback.stop(key) } }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { vm.playback.stop(key) }
+    }
     Column(Modifier.widthIn(max = 240.dp).excludeModuleGestures(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.fillMaxWidth().aspectRatio(1f)) {
-        Box(Modifier.fillMaxSize().clip(CircleShape).combinedClickable(onLongClick = onActions, onDoubleClick = onReaction, onClick = {
+        Box(Modifier.fillMaxSize().clip(CircleShape).combinedClickable(enabled = !previewOnly, hapticFeedbackEnabled = LocalAppearance.current.haptics, onLongClick = onActions, onDoubleClick = onReaction, onClick = {
             if (onOpen != null) onOpen()
             else if (playback.key == key) vm.playback.toggle()
             else if (path != null) vm.playback.start(key, path, false)
             else { pendingPlay = true; media.download(item) }
         }), contentAlignment = Alignment.Center) {
             if (image != null) androidx.compose.foundation.Image(image!!.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
-            if (playback.key == key && playback.player != null) CirclePlayer(playback.player!!)
+            if (!previewOnly && playback.key == key && playback.player != null) CirclePlayer(playback.player!!)
             if (file?.active == true) Text("${(file.progress * 100).toInt()}%", color = DefaultDesign.colors.accent)
             else if (playback.failed) Text("Retry", color = DefaultDesign.colors.accent)
-            else if (playback.key.isEmpty() || !playback.playing) VideoNotePlayGlyph()
+            else if (previewOnly || playback.key.isEmpty() || !playback.playing) VideoNotePlayGlyph()
             if (delivery == Delivery.Sending) {
                 val upload = file ?: item.media.file
                 Text(if (upload.size > 0) "${(100 * upload.uploaded / upload.size).coerceIn(0, 100)}%" else "Sending…", Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp), style = MaterialTheme.typography.labelSmall)

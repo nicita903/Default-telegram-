@@ -22,7 +22,7 @@ internal class ConversationScroll {
  */
 @Composable
 internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyListState, vm: ChatsViewModel,
-    messages: List<Message>, history: HistoryState): ConversationScroll {
+    messages: List<Message>, history: HistoryState, suspended: Boolean = false): ConversationScroll {
     val control = remember(chatId, session) { ConversationScroll() }
     val bookmark = remember(chatId, session) { vm.scrollBookmarks[session to chatId] }
     val heights = remember(chatId, session) { mutableMapOf<Long, Int>() }
@@ -32,17 +32,25 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
     val currentMessages by rememberUpdatedState(messages)
     val currentHistory by rememberUpdatedState(history)
     val appearance by rememberUpdatedState(LocalAppearance.current)
+    val paused by rememberUpdatedState(suspended)
     val pendingIds = remember(chatId, session) { linkedSetOf<Long>() }
     var scrollJob by remember(chatId, session) { mutableStateOf<Job?>(null) }
     var scrollRequested by remember(chatId, session) { mutableStateOf(false) }
     var explicitRequest by remember(chatId, session) { mutableStateOf(false) }
+    var resumeExplicit by remember(chatId, session) { mutableStateOf(false) }
     var near by remember(chatId, session) { mutableStateOf(bookmark?.nearLatest ?: true) }
     fun startLatest(explicit: Boolean) {
+        if (paused) { if(explicit)resumeExplicit=true;return }
         if (!explicit && list.isScrollInProgress) return
         if (explicit && currentHistory.chatId == chatId && !currentHistory.atLatest) vm.latest(chatId)
         scrollRequested = true; explicitRequest = explicitRequest || explicit
     }
     control.latest = { startLatest(true) }
+    LaunchedEffect(suspended,chatId,session) {
+        if(suspended) { scrollJob?.cancel();scrollRequested=false;explicitRequest=false }
+        else if(resumeExplicit) {resumeExplicit=false;startLatest(true)}
+        vm.viewport(chatId,!suspended && near && currentHistory.atLatest && !control.restoring,false)
+    }
     // Initial fresh chats are already index zero. On return restore by message ID, not an index
     // potentially shifted by newer messages. History loading remains bounded by the existing window.
     val messageIds = remember(messages) { messages.map { it.id } }
@@ -85,8 +93,8 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
             }
             near = distance <= threshold
             val realLatest = near && currentHistory.atLatest
-            vm.viewport(chatId, realLatest && !control.restoring, scrolling)
-            if (realLatest && !control.restoring) { pendingIds.clear(); control.pending = 0 }
+            vm.viewport(chatId, realLatest && !control.restoring && !paused, scrolling)
+            if (realLatest && !control.restoring && !paused) { pendingIds.clear(); control.pending = 0 }
             if (!control.restoring && ordered.isNotEmpty()) {
                 val anchor = layout.visibleItemsInfo.firstOrNull { it.index == position.first }?.key as? Long
                 if (anchor != null) {
@@ -99,7 +107,12 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
     LaunchedEffect(chatId, session) {
         vm.arrivals.collect { arrival ->
             if (arrival.chatId != chatId || arrival.session != session) return@collect
-            if (arrival.localSend) startLatest(true)
+            if (paused) {
+                if(arrival.localSend)resumeExplicit=true
+                if (!arrival.outgoing && pendingIds.add(arrival.messageId)) control.pending=(control.pending+1).coerceAtMost(Int.MAX_VALUE-1)
+                while(pendingIds.size>1200)pendingIds.remove(pendingIds.first())
+            }
+            else if (arrival.localSend) startLatest(true)
             else if (arrival.followLatest && !list.isScrollInProgress && !control.restoring) startLatest(false)
             else if (!arrival.outgoing && pendingIds.add(arrival.messageId)) {
                 control.pending = (control.pending + 1).coerceAtMost(Int.MAX_VALUE - 1)
@@ -110,7 +123,7 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
     LaunchedEffect(chatId, session, vm) { vm.submitted.collect { if (it == chatId) startLatest(true) } }
     // One cancellable scroll for coalesced arrivals. Property-only updates never set this flag.
     LaunchedEffect(scrollRequested, messages.firstOrNull()?.id, messages.lastOrNull()?.id, history.loading) {
-        if (!scrollRequested || messages.isEmpty() || control.restoring || history.chatId == chatId && !history.atLatest) return@LaunchedEffect
+        if (paused || !scrollRequested || messages.isEmpty() || control.restoring || history.chatId == chatId && !history.atLatest) return@LaunchedEffect
         val explicit = explicitRequest
         scrollRequested = false; explicitRequest = false
         if (!explicit && list.isScrollInProgress) return@LaunchedEffect

@@ -16,6 +16,13 @@ internal data class GifPage(val results: List<GifResult>, val next: String = "",
 /** Metadata adapter only. All files go through MediaRepository and the existing TDLib file client. */
 @Singleton
 class TdlibExpressionClient @Inject constructor(private val manager: TdlibClientManager) {
+    internal val messageAccount get() = manager.messagingAccount
+    internal suspend fun scopedMessageRequest(account: Long, type: String, vararg fields: Pair<String, Any?>): JSONObject {
+        if (account == 0L) throw ExpressionFailure("This Telegram session is unavailable.")
+        val result = manager.messagingRequest(request(type, *fields), account)
+        if (result.optString("@type") == "error") throw ExpressionFailure("Telegram could not complete this action. The message, permissions or connection may have changed.")
+        return result
+    }
     internal val connection = manager.connection
     private val emojiCache = android.util.LruCache<String, TelegramMedia>(256)
     private val packCache = android.util.LruCache<Long, StickerPack>(16)
