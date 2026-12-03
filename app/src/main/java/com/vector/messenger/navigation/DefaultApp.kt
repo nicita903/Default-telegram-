@@ -95,6 +95,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val allChats by chats.chats.collectAsStateWithLifecycle()
     com.vector.messenger.telegram.SessionUiTimeline(allChats.isNotEmpty() && displayedModule == AppModule.Chats && !conversation)
     val chatStatus by chats.status.collectAsStateWithLifecycle()
+    val messageSelection by chats.selectionHeader.collectAsStateWithLifecycle()
     var contactProfileChat by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
     val contact = allChats.find { it.id == entry?.arguments?.getLong("chatId") }
     val subtitleSource = remember(entry?.id, contact?.userId, contact?.kind, chatStatus.session, chatStatus.live) {
@@ -217,6 +218,8 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                 }
                             } else "",
                         compactConversation = conversation,
+                        selectionCount = messageSelection?.takeIf {conversation && !profileOpen && it.session==chatStatus.session && it.chatId==entry?.arguments?.getLong("chatId")}?.count ?: 0,
+                        onExitSelection = {entry?.arguments?.getLong("chatId")?.let(chats::exitMessageSelection)},
                         subtitleContent = if (conversation) ({ key(entry?.id, chatStatus.session) { ConversationHeaderStatus(subtitleSource) } }) else null,
                         avatarName = if (conversation) contact?.title else null,
                         avatarPhoto = if (conversation) contact?.photo else null,

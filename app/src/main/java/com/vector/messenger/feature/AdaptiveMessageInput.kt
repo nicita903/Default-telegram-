@@ -18,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -72,6 +73,8 @@ fun AdaptiveMessageInput(
     session: Long = 0,
     dismissPicker: Int = 0,
     onSendExpression: (com.vector.core.media.ExpressionMessage) -> Unit = {},
+    active: Boolean = true,
+    onCoreHeight: (Int) -> Unit = {},
 ) {
     val video = com.vector.messenger.feature.video.LocalVideoNotes.current
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
@@ -91,6 +94,7 @@ fun AdaptiveMessageInput(
     val pickerPreferences = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("telegram_media_library", android.content.Context.MODE_PRIVATE)
     var emojiTab by rememberSaveable(session) { mutableIntStateOf(pickerPreferences.getInt("tab", 1).coerceIn(0, 2)) }
     val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val focus = remember { FocusRequester() }
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
@@ -101,6 +105,7 @@ fun AdaptiveMessageInput(
     var editorLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val mediaVm = com.vector.messenger.feature.media.LocalMediaViewModel.current
     fun dismissAll() { emojiOpen = false; libraryOpen = false; keyboardHandoff = false }
+    LaunchedEffect(active) {if(!active){dismissAll();returnToEmoji=false;returnToKeyboard=false;returningFromLibrary=false;keyboard?.hide();focusManager.clearFocus(force=true)}}
     fun openEmoji() {
         returningFromLibrary = libraryOpen
         emojiFromIme = imeVisible
@@ -128,10 +133,10 @@ fun AdaptiveMessageInput(
     LaunchedEffect(dismissPicker) { dismissAll() }
     LaunchedEffect(recording) { if (recording) dismissAll() }
     LaunchedEffect(returningFromLibrary) { if (returningFromLibrary) { delay(260); returningFromLibrary = false } }
-    LaunchedEffect(keyboardHandoff) {
+    LaunchedEffect(keyboardHandoff,active) {
         if (keyboardHandoff) {
             delay(260) // A returning floating window must relinquish focus first.
-            if (!emojiOpen && !libraryOpen) { focus.requestFocus(); keyboard?.show() }
+            if (active && !emojiOpen && !libraryOpen) { focus.requestFocus(); keyboard?.show() }
         }
     }
     BackHandler(emojiOpen && !libraryOpen) { emojiOpen = false; keyboardHandoff = false; keyboard?.hide() }
@@ -182,7 +187,7 @@ fun AdaptiveMessageInput(
             val morph = animateFloatAsState(if (expanded) 1f else 0f,
                 tween(VectorMotionSpec.duration(240, settings), easing = FastOutSlowInEasing), label = "Composer morph")
             val surface = if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = .88f)
-            Layout(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(surface), content = {
+            Layout(modifier = Modifier.fillMaxWidth().onSizeChanged {onCoreHeight(it.height)}.clip(RoundedCornerShape(24.dp)).background(surface), content = {
                 // The editor and actions retain their composition identities throughout the morph.
                 BasicTextField(value, { onValueChange(reconcileEmojiEdit(value, it)) },
                     modifier = Modifier.testTag("message_composer").focusRequester(focus).pointerInput(chatId) {

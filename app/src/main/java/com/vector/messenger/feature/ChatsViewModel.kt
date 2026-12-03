@@ -13,6 +13,8 @@ import kotlinx.coroutines.withContext
 import com.vector.core.media.*
 import com.vector.messenger.feature.media.PhotoUploadStore
 
+data class ConversationSelectionHeader(val chatId:Long,val session:Long,val count:Int)
+
 @HiltViewModel
 class ChatsViewModel @Inject constructor(private val repository: ChatRepository, private val photoStore: PhotoUploadStore? = null,
     val photoGallery: com.vector.messenger.feature.media.LocalPhotoGallery? = null,
@@ -20,6 +22,12 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     val expressions: com.vector.messenger.telegram.TdlibExpressionClient? = null,
     val antiDelete: com.vector.messenger.feature.antidelete.AntiDeleteStore? = null) : ViewModel() {
     internal val messageStatusTransitions = MessageStatusTransitions()
+    private val selectionHeaderState=MutableStateFlow<ConversationSelectionHeader?>(null)
+    val selectionHeader=selectionHeaderState.asStateFlow()
+    private val selectionExitEvents=MutableSharedFlow<Long>(extraBufferCapacity=1)
+    internal val selectionExit=selectionExitEvents.asSharedFlow()
+    fun exitMessageSelection(chatId:Long){selectionExitEvents.tryEmit(chatId)}
+    internal fun selectionHeader(chatId:Long,session:Long,count:Int){selectionHeaderState.value=if(count>0)ConversationSelectionHeader(chatId,session,count) else selectionHeaderState.value?.takeUnless {it.chatId==chatId && it.session==session}}
     val arrivals = repository.arrivals
     private val submittedEvents = MutableSharedFlow<Long>(extraBufferCapacity = 32)
     val submitted = submittedEvents.asSharedFlow()
@@ -54,6 +62,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     init {
         viewModelScope.launch {
             status.map { it.session }.distinctUntilChanged().collect {
+                selectionHeaderState.value=null
                 typingIdle?.cancel(); typingIdle = null; typingChat = null; lastTyping = 0
                 scrollBookmarks.clear()
             }

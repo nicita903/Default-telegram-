@@ -142,7 +142,7 @@ private fun LocalVideoPreview(path: String, key: String) {
 
 @Composable
 fun VideoNoteMessage(item: MediaItem, media: MediaViewModel, visible: Boolean, autoCandidate: Boolean,
-    delivery: Delivery?, canRetry: Boolean, onRetry: () -> Unit, onCancel: () -> Unit, onReaction: () -> Unit, onActions: () -> Unit, onOpen: (() -> Unit)? = null,
+    delivery: Delivery?, canRetry: Boolean, onRetry: () -> Unit, onCancel: () -> Unit, onReaction: () -> Unit, onActions: (() -> Unit)?, onOpen: (() -> Unit)? = null,
     previewOnly: Boolean = false) {
     val vm = LocalVideoNotes.current ?: return
     val transfer by remember(media, item.media.file.id, item.media.thumbnail?.id) { media.observe(item) }.collectAsStateWithLifecycle(initialValue = MediaPresentation())

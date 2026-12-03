@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.clickable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
+import androidx.compose.animation.Crossfade
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,10 +34,21 @@ fun DefaultHeader(
     subtitleContent: (@Composable () -> Unit)? = null,
     onContact: (() -> Unit)? = null,
     compactConversation: Boolean = false,
+    selectionCount: Int = 0, onExitSelection: () -> Unit = {},
 ) {
     if (compactConversation) {
+        var lastSelectionCount by remember {mutableIntStateOf(selectionCount)}
+        SideEffect {if(selectionCount>0)lastSelectionCount=selectionCount}
+        Crossfade(selectionCount>0,animationSpec=VectorMotionSpec.feedback(com.vector.messenger.feature.LocalAppearance.current),label="Conversation header mode") {selecting ->
+        if(selecting)Box(modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top))
+            .padding(horizontal=6.dp).height(60.dp)) {
+            DefaultIconControl(Icons.Default.Close,"Exit message selection",onExitSelection,Modifier.align(Alignment.CenterStart),quiet=true)
+            Text("${if(selectionCount>0)selectionCount else lastSelectionCount} selected",Modifier.align(Alignment.Center),color=DefaultDesign.colors.text,style=MaterialTheme.typography.titleMedium)
+        } else {
         CompactConversationHeader(title, subtitle, modifier.then(titleModifier), leading, trailing,
             avatarName, avatarPhoto, avatarId, avatarUser, subtitleContent, onContact)
+        }
+        }
         return
     }
     val colors = DefaultDesign.colors
