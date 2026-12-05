@@ -99,6 +99,8 @@ internal fun mapTelegramMessage(json: JSONObject): Message {
         customEmoji = if (blocked) emptyList() else mapCustomEmoji(content),
         reactions = if (blocked) emptyList() else mapMessageReactions(json.optJSONObject("interaction_info")),
         senderIsChat = json.optJSONObject("sender_id")?.optString("@type") == "messageSenderChat",
+        providerContentType = content.optString("@type").takeIf { it.isNotBlank() },
+        editedAtEpochSeconds = json.optLong("edit_date").takeIf { it > 0 }, forwarded = json.optJSONObject("forward_info") != null,
         isService = content.optString("@type") !in setOf("messageText", "messagePhoto", "messageVideo", "messageAudio", "messageVoiceNote",
             "messageVideoNote", "messageDocument", "messageAnimation", "messageSticker", "messageAnimatedEmoji", "messagePoll", "messageContact", "messageLocation", "messageVenue", "messageDice"),
     )
@@ -135,7 +137,7 @@ internal fun mapTelegramChat(json: JSONObject, photo: (JSONObject) -> ProfilePho
         protectedContent = blocked || json.optBoolean("has_protected_content"),
         canSendPhotos = !blocked && json.optJSONObject("permissions")?.optBoolean("can_send_photos") == true,
         canSendDocuments = !blocked && json.optJSONObject("permissions")?.optBoolean("can_send_documents") == true,
-        userId = type.optLong("user_id").takeIf { it > 0 }), positions(json),
+        userId = type.optLong("user_id").takeIf { it > 0 }, lastActivityEpochSeconds = last?.optLong("date")?.takeIf { it > 0 }), positions(json),
         lastMessageId = last?.optLong("id") ?: 0, lastReadOutbox = json.optLong("last_read_outbox_message_id"), lastReadInbox = json.optLong("last_read_inbox_message_id"),
         peerId = if (type.optString("@type") == "chatTypeSupergroup") type.optLong("supergroup_id") else type.optLong("user_id"),
         supergroup = type.optString("@type") == "chatTypeSupergroup", lastRestricted = last?.let(::restrictedMessage) == true)
@@ -149,7 +151,7 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
         "updateChatLastMessage" -> {
             val last = json.optJSONObject("last_message")
             ChatUpdate.Preview(id, last?.let(::messagePreview).orEmpty(),
-                telegramTime(last?.optLong("date") ?: 0), last?.optLong("id") ?: 0, positions(json), last?.let(::restrictedMessage) == true)
+                telegramTime(last?.optLong("date") ?: 0), last?.optLong("id") ?: 0, positions(json), last?.let(::restrictedMessage) == true, last?.optLong("date")?.takeIf { it > 0 })
         }
         "updateChatTitle" -> ChatUpdate.Title(id, json.safeText("title"))
         "updateChatPhoto" -> ChatUpdate.Photo(id, json.optJSONObject("photo")?.optJSONObject("small")?.let(photo))
@@ -161,7 +163,8 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
         "updateChatHasProtectedContent" -> ChatUpdate.Protection(id, json.optBoolean("has_protected_content"))
         "updateNewMessage" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), isNew = true)
         "updateMessageSendSucceeded", "updateMessageSendFailed" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), json.optLong("old_message_id"))
-        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it)) }
+        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it), it.optString("@type").takeIf(String::isNotBlank)) }
+        "updateMessageEdited" -> ChatUpdate.Edited(id, json.optLong("message_id"), json.optLong("edit_date").takeIf { it > 0 })
         "updateMessageInteractionInfo" -> ChatUpdate.Reactions(id, json.optLong("message_id"), mapMessageReactions(json.optJSONObject("interaction_info")))
         "updateDeleteMessages" -> if (json.optBoolean("is_permanent") && !json.optBoolean("from_cache")) ChatUpdate.Deleted(id,
             json.optJSONArray("message_ids")?.let { ids -> (0 until ids.length()).map { ids.optLong(it) } }.orEmpty()) else null

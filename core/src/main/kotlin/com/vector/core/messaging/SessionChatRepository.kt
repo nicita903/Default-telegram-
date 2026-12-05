@@ -188,7 +188,7 @@ class SessionChatRepository(
             is ChatUpdate.Snapshot -> { records[update.value.chat.id] = update.value; orderDirty = true; scheduleChats() }
             is ChatUpdate.Position -> change(update.id) { it.copy(positions = it.positions.filterNot { p -> p.archived == update.value.archived } + update.value) }
             is ChatUpdate.Positions -> change(update.id) { it.copy(positions = update.values) }
-            is ChatUpdate.Preview -> change(update.id) { it.copy(chat = it.chat.copy(preview = update.text, time = update.time), lastMessageId = update.lastId, positions = update.positions, lastRestricted = update.restricted) }
+            is ChatUpdate.Preview -> change(update.id) { it.copy(chat = it.chat.copy(preview = update.text, time = update.time, lastActivityEpochSeconds = update.date), lastMessageId = update.lastId, positions = update.positions, lastRestricted = update.restricted) }
             is ChatUpdate.Title -> change(update.id) { it.copy(chat = it.chat.copy(title = update.title)) }
             is ChatUpdate.Photo -> change(update.id) { it.copy(chat = it.chat.copy(photo = update.photo)) }
             is ChatUpdate.Unread -> change(update.id) { it.copy(chat = it.chat.copy(unread = update.count), lastReadInbox = update.lastReadInbox) }
@@ -231,8 +231,13 @@ class SessionChatRepository(
                     })) }
                 if (retainedChat == update.chatId) {
                     revision++; versions[update.messageId] = revision
-                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji) }; publishMessages()
+                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji, providerContentType = update.providerContentType ?: it.providerContentType) }; publishMessages()
                 }
+            }
+            is ChatUpdate.Edited -> if (retainedChat == update.chatId) {
+                revision++; versions[update.messageId] = revision
+                window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(editedAtEpochSeconds = update.date) }
+                publishMessages()
             }
             is ChatUpdate.Reactions -> if (retainedChat == update.chatId) {
                 revision++; versions[update.messageId] = revision
@@ -336,6 +341,7 @@ class SessionChatRepository(
             return
         }
         val generation = historyGeneration
+        val startedAt=revision
         atLatest = false; viewportNearLatest = false
         historyState.value = HistoryState(chatId, loading = true, initializing = true, atLatest = false)
         historyJob = sessionScope?.launch {
@@ -369,7 +375,8 @@ class SessionChatRepository(
                 if (opening.isEmpty()) client.history(chatId, 0, PAGE).forEach { opening[it.id] = it }
                 ensureActive(); if (generation != historyGeneration || active != chatId) return@launch
                 atLatest = unread == 0 || (record?.lastMessageId ?: 0L).let { it > 0 && opening.containsKey(it) }
-                opening.values.forEach { put(it, event = false) }
+                // A fetched page may predate a deletion/content update delivered while awaiting it.
+                opening.values.forEach {if((versions[it.id] ?: 0)<=startedAt)put(it,event=false)}
                 publishMessages()
                 historyState.value = HistoryState(chatId, hasMore = opening.isNotEmpty(), atLatest = atLatest,
                     initialMessageId = target ?: if (unread > 0) opening.keys.minOrNull() else null,

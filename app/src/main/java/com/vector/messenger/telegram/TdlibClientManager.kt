@@ -46,6 +46,8 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     internal val expressionUpdates = expressionEvents.asSharedFlow().filter { it.epoch == sessionEpoch && authorized }.map { it.value }
     internal val expressionEpoch: Long get() = sessionEpoch
     internal val messagingAccount: Long get() = if (authorized) selfId else 0L
+    private val coreAccountState = MutableStateFlow<Long?>(null)
+    internal val coreAccount = coreAccountState.asStateFlow()
     private val avatarTypes = setOf("updateUser", "updateChatPhoto", "updateFile", "updateUserFullInfo")
     private class AvatarEnvelope(val epoch: Long, val value: JSONObject)
     private val avatarEvents = OrderedUpdateRelay<AvatarEnvelope>(scope, context, { sessionEpoch }, { authorized })
@@ -204,6 +206,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                         authorized = auth.optString("@type") == "authorizationStateReady"
                         if (!authorized) {
                             sessionEpoch++; selfId = 0; selfPhotoId = 0
+                            coreAccountState.value = null
                             actionTargets.clear()
                             while (messagingEvents.tryReceive().isSuccess) { /* Discard prior-session account data. */ }
                         }
@@ -309,6 +312,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         // A malformed optional profile must never terminate the authentication receive loop.
         val profile = try { mapProfile(json, files, database) } catch (_: Exception) { return }
         selfId = profile.id; selfPhotoId = profile.photo?.fileId ?: 0; profileRevision++
+        if (authorized) coreAccountState.value = profile.id.takeIf { it > 0 }
         profileEvents.emit(ProfileUpdate.CurrentUser(profile))
     }
 
@@ -344,7 +348,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
 
     private val messagingTypes = setOf("updateNewChat", "updateChatPosition", "updateChatDraftMessage", "updateChatLastMessage", "updateChatTitle", "updateChatPhoto",
         "updateChatReadInbox", "updateChatReadOutbox", "updateChatPermissions", "updateChatHasProtectedContent", "updateNewMessage",
-        "updateMessageSendSucceeded", "updateMessageSendFailed", "updateMessageContent", "updateMessageInteractionInfo", "updateDeleteMessages", "updateFile", "updateUser", "updateSupergroup")
+        "updateMessageSendSucceeded", "updateMessageSendFailed", "updateMessageContent", "updateMessageEdited", "updateMessageInteractionInfo", "updateDeleteMessages", "updateFile", "updateUser", "updateSupergroup")
 
     private suspend fun <T> profileRequest(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         try { block() }

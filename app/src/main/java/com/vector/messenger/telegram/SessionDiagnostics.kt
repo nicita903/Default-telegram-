@@ -22,6 +22,8 @@ internal object SessionDiagnostics {
     private var visits = 0L
     private var freshVisit = -1L
     private var created = 0
+    private var core: (() -> com.vector.core.messaging.MessagingEngine.DiagnosticSnapshot)? = null
+    fun attachCore(engine: com.vector.core.messaging.MessagingEngine) { core = engine::diagnosticSnapshot }
     @Synchronized fun mark(context: Context, event: SessionEvent, waitMs: Long = 0) {
         when (event) {
             SessionEvent.AppForegrounded -> com.vector.messenger.notifications.PushDiagnostics.lifecycle(true)
@@ -37,6 +39,10 @@ internal object SessionDiagnostics {
         if (event == SessionEvent.AppBackgrounded) { backgroundAt = now; visits++ }
         if (event == SessionEvent.FreshMessagesApplied) { if (freshVisit == visits) return; freshVisit = visits }
         Log.d("DefaultSession", "t=$now pid=${Process.myPid()} event=${event.name} creates=$created fgMs=${if (foregroundAt < 0) -1 else now - foregroundAt} bgMs=${if (backgroundAt < 0) -1 else now - backgroundAt} waitMs=$waitMs")
+        if (event in setOf(SessionEvent.AppForegrounded, SessionEvent.CachedChatsAvailable, SessionEvent.CachedMessagesAvailable,
+                SessionEvent.ConnectionReady, SessionEvent.ConnectionWaiting)) core?.invoke()?.let { snapshot ->
+            Log.d("DefaultCore", "providers=${snapshot.registeredProviders} activeAccounts=${snapshot.activeAccounts} states=${snapshot.connections.values.joinToString()} subscriptions=${snapshot.counters.subscriptions} projections=${snapshot.counters.projections} projectionNs=${snapshot.counters.lastProjectionNanos} routingErrors=${snapshot.counters.routingErrors}")
+        }
     }
     fun install(app: Application) {
         if (installed) return; installed = true

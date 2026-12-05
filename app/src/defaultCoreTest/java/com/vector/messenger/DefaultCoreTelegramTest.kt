@@ -1,0 +1,169 @@
+package com.vector.messenger
+
+import com.vector.core.*
+import com.vector.core.account.*
+import com.vector.core.auth.*
+import com.vector.core.identity.*
+import com.vector.core.media.*
+import com.vector.core.model.*
+import com.vector.core.messaging.*
+import com.vector.core.profile.*
+import com.vector.core.provider.*
+import com.vector.messenger.telegram.provider.*
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.test.*
+import kotlin.coroutines.CoroutineContext
+import org.junit.Assert.*
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DefaultCoreTelegramTest {
+    private class Auth : AuthenticationRepository {
+        override val state = MutableStateFlow(AuthState(AuthStep.Ready))
+        override fun start() = error("Provider must never start authentication")
+        override suspend fun submit(action: AuthAction) = error("Provider must never submit authentication")
+    }
+    private class Source : ChatRepository {
+        override val chats = MutableStateFlow(listOf(Chat(1, "Test", "Preview", "12:00", unread = 3, order = 100, lastActivityEpochSeconds = 123)))
+        override val messages = MutableStateFlow(listOf(Message(10, 1, "text", "12:00", Delivery.Sent)))
+        override val status = MutableStateFlow(ChatStatus(live = true, session = 1))
+        override val history = MutableStateFlow(HistoryState(chatId = 1))
+        override val reactionError = MutableStateFlow<String?>(null)
+        var sends = 0; var edits = 0; var reactions = 0; var reads = 0; var opens = 0
+        var serverDeletes = 0; var localDeletes = 0
+        var sendResult: SendResult = SendResult.Sent
+        override suspend fun send(chatId: Long, text: String, replyTo: Long?, attachment: Attachment?): SendResult { sends++; return sendResult }
+        override suspend fun editText(chatId: Long, messageId: Long, text: String): SendResult { edits++; return SendResult.Sent }
+        override suspend fun deletionPermissions(chatId: Long, targets: List<MessageDeleteTarget>) = MessageDeletePermissions(true, targets.any { !it.localCopy })
+        override suspend fun deleteMessages(chatId: Long, targets: List<MessageDeleteTarget>, forEveryone: Boolean): MessageDeleteResult {
+            serverDeletes += targets.count { !it.localCopy }; localDeletes += targets.count { it.localCopy }
+            return MessageDeleteResult(targets.map { it.id }.toSet())
+        }
+        override fun toggleReaction(chatId: Long, messageId: Long, reaction: String) { reactions++ }
+        override fun markRead(chatId: Long) = Unit
+        override fun toggleArchive(chatId: Long) = Unit
+        override fun togglePin(chatId: Long) = Unit
+        override fun viewMessages(chatId: Long, messageIds: List<Long>) { reads++ }
+        override fun openConversation(chatId: Long) { opens++ }
+    }
+    private class Fixture(scope: TestScope, projectionDispatcher: CoroutineDispatcher = StandardTestDispatcher(scope.testScheduler)) {
+        val source = Source(); val auth = Auth()
+        val owner = MutableStateFlow<Long?>(7)
+        val connection = MutableStateFlow(ProfileConnection.Ready)
+        val profile = MutableStateFlow(ProfileState(authenticated = true))
+        val diagnostics = CoreDiagnostics()
+        val provider = TelegramProvider(source, auth, owner, connection, profile, scope.backgroundScope, diagnostics,
+            StandardTestDispatcher(scope.testScheduler), projectionDispatcher)
+        val registry = ProviderRegistry(listOf(provider))
+        val accounts = AccountManager(registry, scope.backgroundScope, diagnostics)
+        val engine = MessagingEngine(registry, accounts, diagnostics, scope.backgroundScope)
+        val chat = TelegramIds.chat(TelegramIds.account(7), 1)
+        val message = CoreMessageRef(TelegramIds.message(chat, 10))
+    }
+    @Test fun telegramIdsPreserveSignedAndLargeRemoteNumbers() {
+        val account = TelegramIds.account(9007199254740993)
+        val chat = TelegramIds.chat(account, -1001234567890)
+        val message = TelegramIds.message(chat, Long.MAX_VALUE)
+        assertEquals(-1001234567890, TelegramIds.remoteChat(chat))
+        assertEquals(Long.MAX_VALUE, TelegramIds.remoteMessage(message))
+        assertNull(TelegramIds.remoteChat(chat.copy(remoteId = "01")))
+        assertNull(TelegramIds.remoteChat(chat.copy(accountId = account.copy(providerId = ProviderId("other")))))
+    }
+    @Test fun networkLossIsNotLogoutAndAuthIsNeverRestarted() = runTest {
+        val f = Fixture(this); runCurrent()
+        assertEquals(1, f.accounts.active().size)
+        f.connection.value = ProfileConnection.WaitingForNetwork; runCurrent()
+        assertEquals(AccountStatus.Reconnecting, f.accounts.accounts.value.single().status)
+        assertEquals(AccountAuthentication.Authorized, f.accounts.accounts.value.single().authentication)
+        f.auth.state.value = AuthState(AuthStep.LoggingOut); f.owner.value = null; runCurrent()
+        assertTrue(f.accounts.accounts.value.isEmpty())
+        assertNull(f.provider.currentAccount())
+    }
+    @Test fun chatProjectionPreservesSourceOrderAndSharesOneSourceCollector() = runTest {
+        val f = Fixture(this)
+        val first = backgroundScope.launch { f.provider.observeChats(f.chat.accountId).collect() }
+        val second = backgroundScope.launch { f.provider.observeChats(f.chat.accountId).collect() }
+        runCurrent()
+        assertEquals(1, f.source.chats.subscriptionCount.value)
+        val row = f.provider.observeChats(f.chat.accountId).first().single()
+        assertSame(f.source.chats.value.single(), (row.providerData as TelegramChatData).value)
+        assertEquals(3, row.unread); assertEquals(123L, row.lastActivityEpochSeconds)
+        first.cancel(); second.cancel(); runCurrent()
+        assertEquals(0, f.source.chats.subscriptionCount.value)
+    }
+    @Test fun messageProjectionReusesUnchangedObjectsAndSeparatesLocalOrigins() = runTest {
+        val f = Fixture(this)
+        val retained = f.source.messages.value.single().copy(id = 11, localCopy = true)
+        f.source.messages.value = f.source.messages.value + retained
+        var rows = emptyList<CoreMessage>()
+        backgroundScope.launch { f.provider.observeMessages(f.chat).collect { rows = it } }; runCurrent()
+        val original = rows[0]
+        assertEquals(CoreMessageOrigin.AntiDelete, rows[1].origin)
+        assertEquals(CorePermission.Denied, rows[1].permissions.react)
+        f.source.messages.value = listOf(f.source.messages.value[0], retained.copy(text = "changed")); runCurrent()
+        assertSame(original, rows[0])
+        f.owner.value = null; runCurrent(); assertTrue(rows.isEmpty())
+    }
+    @Test fun mediaAndUnsupportedTypesAreStructuredWithoutLosingLegacyPayload() = runTest {
+        val f = Fixture(this)
+        val photo = f.source.messages.value.single().copy(media = TelegramMedia(MediaKind.Photo, MediaFile(5), "Photo", "image/jpeg"),
+            customEmoji = listOf(CustomEmoji(0, 2, 123)))
+        f.source.messages.value = listOf(photo, photo.copy(id = 11, media = null, providerContentType = "messagePoll"))
+        var rows = emptyList<CoreMessage>()
+        backgroundScope.launch { f.provider.observeMessages(f.chat).collect { rows = it } }; runCurrent()
+        val content = rows[0].content as CoreMessageContent.Media
+        assertEquals(CoreMediaType.Photo, content.attachment.type)
+        assertEquals("customEmoji", content.caption.entities.single().type)
+        assertSame(photo.media, (rows[0].providerData as TelegramMessageData).value.media)
+        assertTrue(rows[1].content is CoreMessageContent.Unsupported)
+    }
+    @Test fun retainedDeletionNeverBecomesProviderDeletionAndForgedOriginsFail() = runTest {
+        val f = Fixture(this); f.source.messages.value = listOf(f.source.messages.value.single().copy(localCopy = true)); runCurrent()
+        assertTrue(f.engine.delete(f.chat, listOf(f.message), false) is CoreResult.Failure)
+        val local = f.message.copy(origin = CoreMessageOrigin.AntiDelete)
+        assertTrue(f.engine.delete(f.chat, listOf(local), false) is CoreResult.Success)
+        assertEquals(0, f.source.serverDeletes); assertEquals(1, f.source.localDeletes)
+        assertEquals(CoreResult.Failure(ProviderError.PermissionDenied), f.engine.delete(f.chat, listOf(local), true))
+    }
+    @Test fun queuedOperationsAndUncertainSendKeepTheirActualMeaning() = runTest {
+        val f = Fixture(this); runCurrent()
+        assertEquals(CoreResult.Success(CommandReceipt.Accepted), f.engine.react(f.message, "👍"))
+        assertEquals(1, f.source.reactions)
+        f.source.sendResult = SendResult.Uncertain
+        assertEquals(CoreResult.Failure(ProviderError.OutcomeUnknown), f.engine.sendText(f.chat, "test"))
+        f.auth.state.value = AuthState(AuthStep.LoggingOut)
+        assertTrue(f.provider.sendText(f.chat, "test", null) is CoreResult.Failure)
+        assertEquals(1, f.source.sends)
+    }
+    @Test fun existingUiBridgeExercisesCoreStreamsAndCommandsWithoutDuplicatingSends() = runTest {
+        val f = Fixture(this)
+        val bridge = CoreChatRepository(f.source, f.provider, f.engine, backgroundScope)
+        runCurrent()
+        assertEquals(f.source.chats.value, bridge.chats.value)
+        assertSame(f.source.messages.value.single(), bridge.messages.value.single())
+        assertEquals(SendResult.Sent, bridge.send(1, "test"))
+        assertEquals(SendResult.Sent, bridge.editText(1, 10, "edit"))
+        bridge.openConversation(1); bridge.toggleReaction(1, 10, "👍"); runCurrent()
+        assertEquals(1, f.source.sends); assertEquals(1, f.source.edits)
+        assertEquals(1, f.source.opens); assertEquals(1, f.source.reactions)
+    }
+    @Test fun logoutDuringProjectionCannotPublishSignedOutDemoRowsAsTelegramChats() = runTest {
+        class PausedDispatcher : CoroutineDispatcher() {
+            val pending = ArrayDeque<Runnable>()
+            override fun dispatch(context: CoroutineContext, block: Runnable) { pending.addLast(block) }
+            fun drain() { while (pending.isNotEmpty()) pending.removeFirst().run() }
+        }
+        val paused = PausedDispatcher()
+        val f = Fixture(this, paused)
+        val seen = mutableListOf<List<com.vector.core.model.CoreChat>>()
+        backgroundScope.launch { f.provider.observeChats(f.chat.accountId).collect { seen += it } }
+        runCurrent()
+        assertTrue(paused.pending.isNotEmpty())
+        f.source.chats.value = listOf(Chat(99, "Demo", "", ""))
+        f.source.status.value = ChatStatus(live = false, session = 2)
+        f.owner.value = null
+        runCurrent(); paused.drain(); runCurrent()
+        assertTrue(seen.all { it.isEmpty() })
+    }
+}

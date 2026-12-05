@@ -1,0 +1,38 @@
+name: Android compilation
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0' 'platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Prepare pinned calling Java sources
+        run: python3 scripts/Prepare-CallingJava.py
+      # Fresh checkouts have no native sticker binary. This job compiles Android
+      # Kotlin/Java only; normal APK assembly keeps ALL native integrity checks.
+      - name: Compile Android sources
+        run: bash ./gradlew :app:compileDebugJavaWithJavac -x :app:verifyStickerNative --no-daemon --console=plain

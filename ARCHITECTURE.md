@@ -1,0 +1,50 @@
+# Architecture
+
+Default is an Android Telegram client with an incremental provider-neutral foundation. Kotlin, Jetpack Compose, Hilt and coroutines/Flow form the application stack. There is no central message-routing server and no second messaging network.
+
+## Modules and boundaries
+
+| Directory | Responsibility |
+| --- | --- |
+| `app/` | Android lifecycle, Compose, Hilt wiring, Telegram adapters, media, calling, notifications and protected local storage |
+| `core/` | Existing Kotlin/JVM repositories/session reducers plus provider-neutral DefaultCore identities, accounts, models, capabilities, registry and routing |
+| `native/` | Reviewed source pins, build manifests, JNI bridges and CMake recipes |
+| `scripts/` | Explicit source-preparation and native build tools; no automatic native rebuild on Gradle invocation |
+| `docs/` | Feature implementation reports, screenshots, historical audits and measurement evidence |
+
+`app` depends on the existing `core` Kotlin/JVM module. Provider-neutral packages inside `core` have no Android, Compose, TDLib or legacy model dependency. Keep Telegram-specific semantics in the existing integration rather than expanding generic contracts for every feature. No additional feature modules are needed for this maintenance pass.
+
+## Application and TDLib lifecycle
+
+`DefaultApplication` initializes authentication, calls and notifications. `MainActivity` hosts Compose. Hilt's `TelegramModule` provides one process-owned `TdlibClientManager` and a Main-immediate coroutine scope. The manager owns the official JSON JNI client, a blocking receive loop off Main, request correlation and ordered update dispatch. `DefaultAuthenticationRepository` consumes authorization state. Existing session files and the Keystore-wrapped database key stay in application-private storage.
+
+`SessionChatRepository` is the authoritative chat/message reducer and sole consumer of the manager's messaging channel. It maintains source ordering, cached row projections, bounded conversation windows, send/update reconciliation and Telegram permission checks. Do not collect that single-consumer transport channel from a second repository or tie synchronization to a visible screen.
+
+## DefaultCore migration
+
+```text
+Compose / existing ChatRepository consumers
+  -> CoreChatRepository compatibility bridge
+    -> MessagingEngine -> ProviderRegistry -> TelegramProvider
+      -> existing singleton SessionChatRepository
+        -> TdlibMessagingClient -> existing TdlibClientManager
+```
+
+The unified chat stream, loaded message window, plain-text sends/replies, editing, permission-aware deletion, reaction submission, visibility reads and conversation open/close/paging use this route. The bridge returns original typed Telegram chat/message objects, preserving rich UI data. Media/expression sends and other unmigrated methods delegate to the same session repository. Forwarding is explicitly unsupported by the current core adapter. Rendering has not been rewritten.
+
+IDs qualify provider, actual account identity, chat and message remote IDs. Core retains structured text/custom emoji and attachment metadata; typed provider data preserves legacy details. Capabilities describe integrated core operations, while per-chat/message authorization still comes from Telegram. Local-retention origin is explicit. No existing local data is migrated. See [DefaultCore](docs/DEFAULTCORE.md) for precise limitations and extension points.
+
+## Features
+
+- `feature/` contains existing screens/ViewModels and subfeatures; `ChatsViewModel` owns selection/viewport coordination through repository contracts.
+- `telegram/` contains transport mappings, request adapters, account setup, file/expression/profile integrations and session diagnostics.
+- `calling/` connects TDLib signaling to the source-built native voice engine. Video calling is disabled.
+- `notifications/` integrates TDLib notification groups, Firebase delivery and background processing; actual push delivery depends on developer/provider setup.
+- Media3 playback, sampled images and visibility-aware sticker/GIF handling retain their existing lifecycles.
+- Local Anti-Delete and privacy preferences keep their existing account scoping and encrypted storage; this task changes no behavior.
+
+Existing screens still use Telegram-oriented models and adapters where appropriate. Future migration should narrow dependencies one functional path at a time; the UI is not yet fully provider-neutral.
+
+## Further reading
+
+[Development](DEVELOPMENT.md), [performance](PERFORMANCE.md), [TDLib lifecycle](docs/TDLIB_SESSION_LIFECYCLE.md), [messaging](docs/TELEGRAM_MESSAGING.md), [calling](docs/TELEGRAM_CALLING_STATUS.md), [notifications](docs/NOTIFICATIONS.md).

@@ -24,7 +24,7 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
             archive?.process(owner, update).orEmpty()
         }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) { android.util.Log.w("DefaultAntiDelete", "Archive operation unavailable; Telegram update continues"); emptyList() }
+            catch (_: Exception) { archive?.captureFailed(account()); android.util.Log.w("DefaultAntiDelete", "Archive operation unavailable; Telegram update continues"); emptyList() }
         try { mapChatUpdate(update, manager::messagingPhoto)?.let { mapped ->
             if (mapped is ChatUpdate.Deleted) mapped.copy(preserved = copies) else mapped
         } } catch (_: Exception) { null }
@@ -135,12 +135,15 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
             "limit" to limit.coerceIn(1, 100), "only_local" to false)).optJSONArray("messages")?.objects()?.map(::mapTelegramMessage).orEmpty().let { mergeLocal(chatId,it,fromId,limit) }
     private suspend fun mergeLocal(chat: Long, live: List<com.vector.core.Message>, anchor: Long, limit: Int, newer: Boolean = false): List<com.vector.core.Message> {
         if (archive == null || account() == 0L) return live
-        val low = if (newer) anchor else live.minOfOrNull { it.id } ?: 0L
-        val high = if (newer) live.maxOfOrNull { it.id }?.coerceAtLeast(anchor) ?: Long.MAX_VALUE else anchor.takeIf { it != 0L } ?: Long.MAX_VALUE
+        if(newer && anchor==Long.MAX_VALUE)return emptyList()
+        val applicable=if(newer)live.filter {it.id>anchor} else if(anchor>0)live.filter {it.id<anchor} else live
+        // A page containing only its inclusive anchor must not hide archive-only history.
+        val low = if (newer) anchor+1 else applicable.minOfOrNull { it.id } ?: 0L
+        val high = if (newer) applicable.maxOfOrNull { it.id } ?: Long.MAX_VALUE else if(anchor>0)anchor-1 else Long.MAX_VALUE
         val local = try { archive.history(account(),chat,low,high,limit,ascending=newer) }
             catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { return live }
-        val merged = (live + local).associateBy { it.id }.values
+        val merged = (applicable + local).associateBy { it.id }.values
         return if (newer) merged.sortedBy { it.id }.take(limit).asReversed() else merged.sortedByDescending { it.id }.take(limit)
     }
     override suspend fun sendText(chatId: Long, text: String, replyTo: Long?) = mapTelegramMessage(call(

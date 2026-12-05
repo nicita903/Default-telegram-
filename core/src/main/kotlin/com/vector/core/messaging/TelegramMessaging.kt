@@ -12,7 +12,7 @@ sealed interface ChatUpdate {
     data class Snapshot(val value: TelegramChat) : ChatUpdate
     data class Position(val id: Long, val value: ChatPosition) : ChatUpdate
     data class Positions(val id: Long, val values: List<ChatPosition>) : ChatUpdate
-    data class Preview(val id: Long, val text: String, val time: String, val lastId: Long, val positions: List<ChatPosition>, val restricted: Boolean = false) : ChatUpdate
+    data class Preview(val id: Long, val text: String, val time: String, val lastId: Long, val positions: List<ChatPosition>, val restricted: Boolean = false, val date: Long? = null) : ChatUpdate
     data class Title(val id: Long, val title: String) : ChatUpdate
     data class Photo(val id: Long, val photo: ProfilePhoto?) : ChatUpdate
     data class Unread(val id: Long, val count: Int, val lastReadInbox: Long = 0) : ChatUpdate
@@ -21,7 +21,8 @@ sealed interface ChatUpdate {
     data class Protection(val id: Long, val protected: Boolean) : ChatUpdate
     data class Upsert(val message: Message, val oldId: Long? = null, val isNew: Boolean = false) : ChatUpdate
     data class Content(val chatId: Long, val messageId: Long, val text: String, val media: com.vector.core.media.TelegramMedia? = null,
-        val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList()) : ChatUpdate
+        val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(), val providerContentType: String? = null) : ChatUpdate
+    data class Edited(val chatId: Long, val messageId: Long, val date: Long?) : ChatUpdate
     data class Deleted(val chatId: Long, val ids: List<Long>, val preserved: List<Message> = emptyList()) : ChatUpdate
     data class LocalCopiesChanged(val chatId: Long? = null) : ChatUpdate
     data class Reactions(val chatId: Long, val messageId: Long, val reactions: List<MessageReaction>) : ChatUpdate

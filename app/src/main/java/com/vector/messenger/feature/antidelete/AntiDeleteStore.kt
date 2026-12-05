@@ -64,8 +64,10 @@ internal class AntiDeleteDisk(context: Context) : AutoCloseable {
         db.execSQL("UPDATE snapshots SET expires=created+? WHERE account=?", arrayOf<Any>(TimeUnit.DAYS.toMillis(value.days.toLong()), a))
     }
     val db: SQLiteDatabase = SQLiteDatabase.openOrCreateDatabase(File(context.noBackupFilesDir, "anti_delete_v1.db"), null).apply {
-        execSQL("PRAGMA secure_delete=ON")
-        execSQL("PRAGMA journal_mode=DELETE")
+        try {
+        // These PRAGMAs return rows on Android; execSQL rejects them before schema creation.
+        rawQuery("PRAGMA secure_delete=ON",null).use {check(it.moveToFirst() && it.getInt(0)==1)}
+        rawQuery("PRAGMA journal_mode=DELETE",null).use {check(it.moveToFirst() && it.getString(0).equals("delete",true))}
         execSQL("CREATE TABLE IF NOT EXISTS snapshots(account TEXT NOT NULL, chat TEXT NOT NULL, mid INTEGER NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, local_delete INTEGER NOT NULL DEFAULT 0, file_id INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL, payload BLOB NOT NULL, photo BLOB, PRIMARY KEY(account,chat,mid))")
         execSQL("CREATE INDEX IF NOT EXISTS archive_range ON snapshots(account,chat,deleted,mid)")
         execSQL("CREATE INDEX IF NOT EXISTS archive_files ON snapshots(account,file_id,deleted)")
@@ -75,6 +77,7 @@ internal class AntiDeleteDisk(context: Context) : AutoCloseable {
         execSQL("CREATE TRIGGER IF NOT EXISTS archive_insert AFTER INSERT ON snapshots BEGIN INSERT OR IGNORE INTO usage VALUES(new.account,0,0); UPDATE usage SET bytes=bytes+new.bytes,records=records+1 WHERE account=new.account; END")
         execSQL("CREATE TRIGGER IF NOT EXISTS archive_delete AFTER DELETE ON snapshots BEGIN UPDATE usage SET bytes=bytes-old.bytes,records=records-1 WHERE account=old.account; END")
         execSQL("CREATE TRIGGER IF NOT EXISTS archive_update AFTER UPDATE OF bytes ON snapshots BEGIN UPDATE usage SET bytes=bytes+new.bytes-old.bytes WHERE account=new.account; END")
+        } catch(failure:Exception){close();throw failure}
     }
     fun seal(bytes: ByteArray, aad: String): ByteArray = Cipher.getInstance("AES/GCM/NoPadding").run {
         init(Cipher.ENCRYPT_MODE, encryption); updateAAD(aad.toByteArray()); byteArrayOf(iv.size.toByte()) + iv + doFinal(bytes)
@@ -112,6 +115,7 @@ class AntiDeleteStore @Inject constructor(@ApplicationContext private val contex
     internal val state = mutable.asStateFlow()
     private val changes = MutableSharedFlow<ArchiveChange>(extraBufferCapacity = 32)
     internal val updates = changes.asSharedFlow()
+    internal fun captureFailed(account:Long) {if(owner==account)mutable.update {it.copy(error="Local capture failed. Reopen Anti-Delete settings to retry. Telegram messages are unaffected.")}}
     @Volatile private var owner = 0L
     private val localRequests = java.util.concurrent.ConcurrentHashMap<String,Long>()
     private val allowedChats = android.util.LruCache<String, Boolean>(1024)
@@ -131,8 +135,10 @@ class AntiDeleteStore @Inject constructor(@ApplicationContext private val contex
             try {
                 val result = io { d ->
                     d.prune(); val a = d.tag("account:$account"); var copies = 0; var bytes = 0L
+                    val options=d.options(account)
+                    if(!options.enabled && d.db.delete("snapshots","account=?",arrayOf(a))>0)changes.tryEmit(ArchiveChange(account))
                     d.db.rawQuery("SELECT COUNT(*),COALESCE(SUM(bytes),0) FROM snapshots WHERE account=? AND deleted=1", arrayOf(a)).use { if (it.moveToFirst()) { copies = it.getInt(0); bytes = it.getLong(1) } }
-                    AntiDeleteState(true, true, d.options(account), copies, bytes)
+                    AntiDeleteState(true, true, options, copies, bytes)
                 }
                 if (owner == account) { mutable.value = result; if (result.options.enabled || result.copies > 0) schedule() }
             } catch (cancelled: CancellationException) { throw cancelled }
@@ -141,7 +147,7 @@ class AntiDeleteStore @Inject constructor(@ApplicationContext private val contex
     }
     internal fun configure(change: (AntiDeleteOptions) -> AntiDeleteOptions) { val account = owner; if (account == 0L) return
         scope.launch {
-            try { io { d -> val next = change(d.options(account)); d.save(account, next); if (!next.enabled) d.db.delete("snapshots", "account=? AND deleted=0", arrayOf(d.tag("account:$account"))); d.prune(); d.quota(d.tag("account:$account"), next.limitMb) }; changes.emit(ArchiveChange(account)); refresh(); schedule() }
+            try { io { d -> val next = change(d.options(account)); d.save(account, next); if (!next.enabled) d.db.delete("snapshots", "account=?", arrayOf(d.tag("account:$account"))); d.prune(); d.quota(d.tag("account:$account"), next.limitMb) }; changes.emit(ArchiveChange(account)); refresh(); schedule() }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutable.update { it.copy(error = "Unable to save Anti-Delete settings.") } }
         }
@@ -207,15 +213,15 @@ class AntiDeleteStore @Inject constructor(@ApplicationContext private val contex
     internal suspend fun process(account: Long, update: JSONObject): List<Message> {
         if (account == 0L) return emptyList()
         val type = update.optString("@type")
-        if (type == "updateNewChat") { update.optJSONObject("chat")?.let { rememberChat(account,it) }; return emptyList() }
-        if (type !in setOf("updateNewMessage","updateMessageContent","updateDeleteMessages","updateFile","updateChatHasProtectedContent")) return emptyList()
+        if (type == "updateNewChat") update.optJSONObject("chat")?.let { rememberChat(account,it) }
+        if (type !in setOf("updateNewChat","updateNewMessage","updateMessageContent","updateDeleteMessages","updateFile","updateChatHasProtectedContent")) return emptyList()
         if (type == "updateChatHasProtectedContent" && update.optBoolean("has_protected_content")) allowedChats.put(chatKey(account,update.optLong("chat_id")),false)
         if (!context.getSharedPreferences("anti_delete_v1",Context.MODE_PRIVATE).getBoolean("has_data",false)) return emptyList()
         return io { d ->
-            if (type in setOf("updateNewMessage","updateFile") && !d.options(account).enabled) return@io emptyList()
+            if (type in setOf("updateNewChat","updateNewMessage","updateFile") && !d.options(account).enabled) return@io emptyList()
             val chat = update.optLong("chat_id"); val a = d.tag("account:$account"); val c = d.tag("chat:$account:$chat")
             when (update.optString("@type")) {
-                "updateNewChat" -> { val raw = update.optJSONObject("chat"); if (raw != null) allowedChats.put(chatKey(account, raw.optLong("id")), !raw.optBoolean("has_protected_content") && raw.optJSONObject("type")?.optString("@type") != "chatTypeSecret" && !restricted(raw)) }
+                "updateNewChat" -> update.optJSONObject("chat")?.optJSONObject("last_message")?.let {save(d,account,it)}
                 "updateChatHasProtectedContent" -> { if (update.optBoolean("has_protected_content")) allowedChats.put(chatKey(account,chat), false); if (update.optBoolean("has_protected_content")) { d.db.delete("snapshots","account=? AND chat=?",arrayOf(a,c)); changes.tryEmit(ArchiveChange(account,chat)) } }
                 "updateNewMessage" -> update.optJSONObject("message")?.let { save(d,account,it) }
                 "updateMessageContent" -> {
@@ -273,7 +279,12 @@ class AntiDeleteStore @Inject constructor(@ApplicationContext private val contex
         } }
         return result
     }
-    internal suspend fun history(account: Long,chat: Long,low: Long,high: Long,limit: Int=400,ascending: Boolean=false) = io { read(it,account,chat,low,high,limit,ascending) }
+    internal suspend fun history(account: Long,chat: Long,low: Long,high: Long,limit: Int=400,ascending: Boolean=false):List<Message> {
+        if(account==0L)return emptyList()
+        val hasData=withContext(Dispatchers.IO){context.getSharedPreferences("anti_delete_v1",Context.MODE_PRIVATE).getBoolean("has_data",false)}
+        if(!hasData)return emptyList()
+        return io {d -> if(!d.options(account).enabled){d.db.delete("snapshots","account=?",arrayOf(d.tag("account:$account")));emptyList()} else read(d,account,chat,low,high,limit,ascending)}
+    }
     internal suspend fun localRequest(account: Long,chat: Long,ids: List<Long>, finished: Boolean?, success: Boolean=false) {
         if(account==0L)return
         ids.forEach { id -> val key="$account:$chat:$id"

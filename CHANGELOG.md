@@ -1,0 +1,16 @@
+# Changelog
+
+## Unreleased
+
+### Added
+
+- DefaultCore foundation inside the existing `:core` module with qualified identities, multi-account-ready routing, a real Telegram adapter, shared streams and incremental message commands; the earlier separate `:defaultcore` module has been consolidated.
+- Architecture, development, performance, contribution and release documentation; GitHub issue/PR templates and Android source-compilation CI.
+- Cross-platform preparation helper for pinned calling Java sources.
+
+### Changed
+
+- Updated repository overview and Git exclusions for local credentials, build packages and profiler output.
+- Added explicit cross-platform text-file line-ending rules.
+
+These entries describe the current working tree and are not a published release. Earlier feature history remains in Git and the existing implementation reports under `docs/`; no release dates or historical versions are inferred here.

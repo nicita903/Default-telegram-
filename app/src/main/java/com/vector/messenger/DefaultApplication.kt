@@ -8,10 +8,14 @@ class DefaultApplication : Application() {
     @javax.inject.Inject lateinit var notifications: com.vector.messenger.notifications.TelegramNotifications
     @javax.inject.Inject lateinit var authentication: com.vector.core.auth.AuthenticationRepository
     @javax.inject.Inject lateinit var calls: com.vector.messenger.calling.TelegramVoiceCalls
+    // Keep the existing single messaging/update collector alive even on a background-only start.
+    @javax.inject.Inject lateinit var chats: com.vector.core.ChatRepository
+    @javax.inject.Inject lateinit var messagingEngine: com.vector.core.messaging.MessagingEngine
     override fun onCreate() {
         super.onCreate()
         com.vector.messenger.notifications.PushDiagnostics.install(this)
         com.vector.messenger.telegram.SessionDiagnostics.install(this)
+        com.vector.messenger.telegram.SessionDiagnostics.attachCore(messagingEngine)
         // Restoration must never depend on notification channels, permission, or Firebase.
         authentication.start()
         calls.start()

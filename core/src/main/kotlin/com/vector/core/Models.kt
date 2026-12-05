@@ -11,6 +11,7 @@ data class Chat(
     val canSendPhotos: Boolean = canSend,
     val canSendDocuments: Boolean = canSend,
     val userId: Long? = null,
+    val lastActivityEpochSeconds: Long? = null,
 ) { override fun toString() = "Chat([redacted])" }
 enum class ChatKind { Contact, Group, Channel }
 enum class Delivery { Received, LocalDemo, Sending, Sent, Read, Failed }
@@ -28,6 +29,7 @@ data class Message(
     val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(),
     val localCopy: Boolean = false, val localHighlight: Boolean = true, val localPhoto: Boolean = false,
     val localMediaUnavailable: String? = null,
+    val providerContentType: String? = null, val editedAtEpochSeconds: Long? = null, val forwarded: Boolean = false,
 ) { override fun toString() = "Message([redacted])" }
 data class GhostPreferences(
     val suppressTyping: Boolean = false, val suppressRecording: Boolean = false,

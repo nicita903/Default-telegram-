@@ -24,15 +24,19 @@ import java.nio.ByteBuffer
 internal fun AntiDeleteSettings(store: AntiDeleteStore) {
     val state by store.state.collectAsStateWithLifecycle()
     var confirmEnable by remember { mutableStateOf(false) }
+    var confirmDisable by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(store) { store.refresh() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=8.dp)) {
         SettingsHeading("Local message retention")
         Text("Only incoming messages received while enabled and available to Default can be retained. Telegram still deletes the originals. The deleting actor may be unknown.",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
         if (!state.authenticated) Text("Sign in to configure Anti-Delete for this account.",color=DefaultDesign.colors.secondary)
-        else if (!state.ready) Text("Loading secure local archive…",color=DefaultDesign.colors.secondary)
+        else if (!state.ready) {
+            Text(if(state.error==null)"Loading secure local archive…" else "Secure archive could not be opened.",color=DefaultDesign.colors.secondary)
+            if(state.error!=null)DefaultAction("Retry opening archive",store::refresh)
+        }
         else {
-            PreferenceToggle("Enable Anti-Delete",state.options.enabled) { if(it) confirmEnable=true else store.configure { p -> p.copy(enabled=false) } }
+            PreferenceToggle("Enable Anti-Delete",state.options.enabled) { if(it) confirmEnable=true else confirmDisable=true }
             PreferenceToggle("Highlight deleted messages",state.options.highlight) { store.configure { p -> p.copy(highlight=it) } }
             val periods=listOf(1,7,30,90)
             SettingsValueSlider("Automatically clear after","${state.options.days} days",periods.indexOf(state.options.days).coerceAtLeast(0),periods.size) { i -> store.configure { it.copy(days=periods[i]) } }
@@ -43,7 +47,7 @@ internal fun AntiDeleteSettings(store: AntiDeleteStore) {
             SettingsHeading("Preserved data")
             Text("${state.copies} deleted copies · ${android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current,state.bytes)}",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
             CompactSettingsRow("Clear preserved messages",icon=Icons.Default.Delete) { confirmClear=true }
-            Text("Disabling stops new capture and preservation. Existing deleted copies remain until cleared or expired. Expired content is hidden immediately on loading; background cleanup may be delayed by Android. Protected, expiring, view-once and Secret Chat content is excluded.",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
+            Text("Disabling stops capture and clears this account's snapshots and preserved copies. Expired content is hidden immediately on loading; background cleanup may be delayed by Android. Protected, expiring, view-once and Secret Chat content is excluded.",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
         }
         state.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     }
@@ -51,6 +55,11 @@ internal fun AntiDeleteSettings(store: AntiDeleteStore) {
         Text("Default will keep encrypted local copies of eligible incoming messages, even after remote deletion. This changes normal deletion expectations. Nothing is recovered retroactively or uploaded elsewhere.",color=DefaultDesign.colors.secondary)
         DefaultAction("Enable Anti-Delete",{confirmEnable=false;store.configure { it.copy(enabled=true) }})
         DefaultAction("Cancel",{confirmEnable=false})
+    }
+    if(confirmDisable) DefaultDialog("Disable and clear Anti-Delete?",{confirmDisable=false}) {
+        Text("This permanently removes this account's local snapshots and preserved media. Telegram messages are unaffected.",color=DefaultDesign.colors.secondary)
+        DefaultAction("Disable and clear",{confirmDisable=false;store.configure {it.copy(enabled=false)}})
+        DefaultAction("Cancel",{confirmDisable=false})
     }
     if(confirmClear) DefaultDialog("Clear Anti-Delete data?",{confirmClear=false}) {
         Text("Permanently remove this account's captured snapshots and preserved photos from Default's local archive. Telegram messages and TDLib session data are unaffected.",color=DefaultDesign.colors.secondary)

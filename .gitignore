@@ -23,3 +23,32 @@ app/google-services.json
 app/src/main/res/values/firebase-config.xml
 
 /google-services.json
+
+# Local secrets and signing material (keep documented examples).
+.env.*
+!.env.example
+!.env.*.example
+*.p12
+*.pfx
+*.key
+*.pem
+key.properties
+signing.properties
+service-account*.json
+*-firebase-adminsdk-*.json
+
+# Local packages, profiler captures and editor/OS temporary files.
+/artifacts/
+*.apk
+*.aab
+*.apks
+*.prof
+*.trace
+*.perfetto-trace
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~

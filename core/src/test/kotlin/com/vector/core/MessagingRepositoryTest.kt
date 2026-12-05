@@ -220,6 +220,18 @@ class MessagingRepositoryTest {
         auth.ready(false);runCurrent()
         assertTrue(repo.messages.value.none { it.localCopy })
     }
+    @Test fun antiDeleteOpeningPageCannotOverwriteAConcurrentPreservedDeletion() = runTest {
+        val auth=Auth();val client=Client();val repo=SessionChatRepository(auth,client,DemoChatRepository(),backgroundScope)
+        auth.ready(true);runCurrent()
+        val record=chat();client.event(ChatUpdate.Snapshot(record.copy(chat=record.chat.copy(unread=0))));runCurrent()
+        client.pages[0]=listOf(message(20),message(10));client.historyGate=CompletableDeferred()
+        repo.openConversation(-100);runCurrent()
+        client.event(ChatUpdate.Upsert(message(20)));runCurrent()
+        client.event(ChatUpdate.Deleted(-100,listOf(20),listOf(message(20).copy(localCopy=true))));runCurrent()
+        client.historyGate!!.complete(Unit);runCurrent()
+        assertEquals(listOf(10L,20L),repo.messages.value.map {it.id})
+        assertTrue(repo.messages.value.single {it.id==20L}.localCopy)
+    }
     companion object {
         private fun message(id: Long, delivery: Delivery = Delivery.Received) = Message(id, -100, "Synthetic fixture", "12:00", delivery)
     }
