@@ -253,7 +253,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                 val outgoing = message.outgoing
                 val previous = newestFirst.getOrNull(index + 1)
                 val next = newestFirst.getOrNull(index - 1)
-                val position = remember(message.id, message.senderId, message.senderIsChat, message.date, message.isService, previous?.id, previous?.date, previous?.senderId, previous?.isService, next?.id, next?.date, next?.senderId, next?.isService) {
+                val position = remember(message.id, message.senderId, message.senderIsChat, message.outgoing, message.date, message.isService,
+                    previous?.id, previous?.date, previous?.senderId, previous?.senderIsChat, previous?.outgoing, previous?.isService,
+                    next?.id, next?.date, next?.senderId, next?.senderIsChat, next?.outgoing, next?.isService) {
                     MessageGrouping.position(previous, message, next)
                 }
                 val grouped = position == MessageGroupPosition.MIDDLE || position == MessageGroupPosition.LAST

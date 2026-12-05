@@ -12,6 +12,8 @@
 
 ### Changed
 
+- DefaultCore 1.2 hardening: consumer-scoped UI projections, cancellation of superseded mappings, fewer single-account list copies, and rate-limited queue diagnostics. Shared appearance/motion/pressure/selection state now lives in `:default`; app-owned persistence and gesture behavior remain. Device performance remains unmeasured.
+
 - Renamed the existing core module to `:defaultcore`; extracted pure Telegram adapters/tests to `:providers:telegram` and shared presentation primitives to `:default`. Platform services and most screens remain app-owned for incremental migration.
 
 - Updated repository overview and Git exclusions for local credentials, build packages and profiler output.

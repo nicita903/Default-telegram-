@@ -59,24 +59,25 @@ class TelegramProvider(
     }.distinctUntilChanged().stateIn(scope, SharingStarted.WhileSubscribed(0, 0), null)
     private fun <S : Any, T> project(source: StateFlow<List<S>>, map: (S, AccountId) -> T): Flow<List<T>> =
         binding.flatMapLatest { binding ->
-            if (binding == null) flowOf(emptyList()) else flow {
-                // Cache by source identity; holds only the current bounded window/list.
+            if (binding == null) flowOf(emptyList()) else {
+                // Only a fully validated snapshot updates this bounded identity cache.
                 val cache = java.util.IdentityHashMap<S, T>()
-                source.collect { rows ->
-                    // Capture on the existing reducer scope, map off Main, then revalidate.
-                    // A logout/window change during mapping must not republish stale or demo rows.
-                    if (currentAccount() != binding.account || repository.status.value.session != binding.session) return@collect
+                source.mapLatest { rows ->
+                    if (currentAccount() != binding.account || repository.status.value.session != binding.session) return@mapLatest null
                     val started = System.nanoTime()
-                    val (next, nextCache) = withContext(projectionDispatcher) {
+                    val (next, nextCache) = try { withContext(projectionDispatcher) {
                         val nextCache = java.util.IdentityHashMap<S, T>(rows.size)
-                        val next = rows.map { row -> (cache[row] ?: map(row, binding.account)).also { nextCache[row] = it } }
+                        val next = rows.mapIndexed { index, row ->
+                            if (index % 64 == 0) currentCoroutineContext().ensureActive()
+                            (cache[row] ?: map(row, binding.account)).also { nextCache[row] = it }
+                        }
                         next to nextCache
-                    }
-                    if (currentAccount() != binding.account || repository.status.value.session != binding.session || source.value !== rows) return@collect
+                    } } catch (canceled: CancellationException) { diagnostics.projectionCanceled(); throw canceled }
+                    if (currentAccount() != binding.account || repository.status.value.session != binding.session || source.value !== rows) return@mapLatest null
                     cache.clear(); cache.putAll(nextCache)
                     diagnostics.projected(started)
-                    emit(next)
-                }
+                    next
+                }.filterNotNull()
             }
         }
     private val chats = project(repository.chats) { chat, account -> chat.toCore(account) }
@@ -86,10 +87,11 @@ class TelegramProvider(
     override val errors = merge(repository.reactionError, repository.history.map { it.error }, repository.status.map { it.error })
         .filterNotNull().map { ProviderError.ProviderFailure }
     override fun observeChats(account: AccountId): Flow<List<CoreChat>> = combine(accountIds, chats) { _, rows ->
-        if (currentAccount() == account) rows.filter { it.accountId == account } else emptyList()
+        if (currentAccount() != account) emptyList() else if (rows.all { it.accountId == account }) rows else rows.filter { it.accountId == account }
     }.distinctUntilChanged()
     override fun observeMessages(chat: CoreChatId): Flow<List<CoreMessage>> = combine(accountIds, messages) { _, rows ->
-        if (currentAccount() == chat.accountId && TelegramIds.remoteChat(chat) != null) rows.filter { it.id.chatId == chat } else emptyList()
+        if (currentAccount() != chat.accountId || TelegramIds.remoteChat(chat) == null) emptyList()
+        else if (rows.all { it.id.chatId == chat }) rows else rows.filter { it.id.chatId == chat }
     }.distinctUntilChanged()
     fun currentAccount(): AccountId? = accountIds.value?.takeIf {
         authentication.state.value.step == AuthStep.Ready && repository.status.value.live
@@ -127,7 +129,8 @@ class TelegramProvider(
     }
     private fun resolve(ref: CoreMessageRef): Message? {
         val id = TelegramIds.remoteMessage(ref.id) ?: return null
-        return repository.messages.value.firstOrNull { it.id == id && it.chatId.toString() == ref.id.chatId.remoteId }?.takeIf {
+        val chatId = TelegramIds.remoteChat(ref.id.chatId) ?: return null
+        return repository.messages.value.firstOrNull { it.id == id && it.chatId == chatId }?.takeIf {
             when (ref.origin) {
                 CoreMessageOrigin.AntiDelete -> it.localCopy
                 CoreMessageOrigin.Provider -> !it.localCopy && it.delivery != Delivery.LocalDemo

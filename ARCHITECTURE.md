@@ -7,7 +7,7 @@ Default is an Android Telegram client with an incremental provider-neutral found
 | Directory | Responsibility |
 | --- | --- |
 | `app/` | Android entry/startup/Hilt, platform TDLib transport, calls, notifications, storage, media and screens still awaiting extraction |
-| `default/` | Android library containing shared VectorIcons, DesignIcon and MessageGrouping used by existing screens |
+| `default/` | Android library containing shared icons/grouping, appearance models, motion, and per-message pressure/selection state |
 | `defaultcore/` | Renamed existing Kotlin/JVM core: identities, accounts, engine/contracts, legacy compatibility models/reducers and existing tests |
 | `providers/telegram/` | Kotlin/JVM Telegram adapter, qualified-ID conversion, mapper, compatibility repository and adapter tests |
 | `native/` | Reviewed source pins, build manifests, JNI bridges and CMake recipes |
@@ -52,3 +52,5 @@ Existing screens still use Telegram-oriented models and adapters where appropria
 ## Further reading
 
 [Development](DEVELOPMENT.md), [performance](PERFORMANCE.md), [TDLib lifecycle](docs/TDLIB_SESSION_LIFECYCLE.md), [messaging](docs/TELEGRAM_MESSAGING.md), [calling](docs/TELEGRAM_CALLING_STATUS.md), [notifications](docs/NOTIFICATIONS.md).
+
+The 1.2 hardening pass makes UI projections consumer-scoped without stopping the authoritative session reducer. Latest-snapshot mapping cancels obsolete projection work; reconnects retain source caches, while logout still isolates sessions. Preferences, haptics, media/rendering lifecycles, calls and notifications remain app-owned. See [development workflow](docs/DEVELOPMENT_WORKFLOW.md); no device performance or production-readiness claim follows from compilation.

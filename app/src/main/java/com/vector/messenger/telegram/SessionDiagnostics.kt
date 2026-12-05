@@ -22,6 +22,9 @@ internal object SessionDiagnostics {
     private var visits = 0L
     private var freshVisit = -1L
     private var created = 0
+    private var lastDispatchLog = -1L
+    private var dispatchDelays = 0L
+    private var maxDispatchWait = 0L
     private var core: (() -> com.vector.core.messaging.MessagingEngine.DiagnosticSnapshot)? = null
     fun attachCore(engine: com.vector.core.messaging.MessagingEngine) { core = engine::diagnosticSnapshot }
     @Synchronized fun mark(context: Context, event: SessionEvent, waitMs: Long = 0) {
@@ -34,14 +37,20 @@ internal object SessionDiagnostics {
         }
         if (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return
         val now = SystemClock.elapsedRealtime()
+        if (event == SessionEvent.DispatchDelayed) {
+            dispatchDelays++
+            maxDispatchWait = maxOf(maxDispatchWait, waitMs)
+            if (lastDispatchLog >= 0 && now - lastDispatchLog < 5_000) return
+            lastDispatchLog = now
+        }
         if (event == SessionEvent.ClientCreated) created++
         if (event == SessionEvent.AppForegrounded) { foregroundAt = now; visits++ }
         if (event == SessionEvent.AppBackgrounded) { backgroundAt = now; visits++ }
         if (event == SessionEvent.FreshMessagesApplied) { if (freshVisit == visits) return; freshVisit = visits }
-        Log.d("DefaultSession", "t=$now pid=${Process.myPid()} event=${event.name} creates=$created fgMs=${if (foregroundAt < 0) -1 else now - foregroundAt} bgMs=${if (backgroundAt < 0) -1 else now - backgroundAt} waitMs=$waitMs")
+        Log.d("DefaultSession", "t=$now pid=${Process.myPid()} event=${event.name} creates=$created fgMs=${if (foregroundAt < 0) -1 else now - foregroundAt} bgMs=${if (backgroundAt < 0) -1 else now - backgroundAt} waitMs=$waitMs dispatchDelays=$dispatchDelays maxDispatchWaitMs=$maxDispatchWait")
         if (event in setOf(SessionEvent.AppForegrounded, SessionEvent.CachedChatsAvailable, SessionEvent.CachedMessagesAvailable,
                 SessionEvent.ConnectionReady, SessionEvent.ConnectionWaiting)) core?.invoke()?.let { snapshot ->
-            Log.d("DefaultCore", "providers=${snapshot.registeredProviders} activeAccounts=${snapshot.activeAccounts} states=${snapshot.connections.values.joinToString()} subscriptions=${snapshot.counters.subscriptions} projections=${snapshot.counters.projections} projectionNs=${snapshot.counters.lastProjectionNanos} routingErrors=${snapshot.counters.routingErrors}")
+            Log.d("DefaultCore", "providers=${snapshot.registeredProviders} activeAccounts=${snapshot.activeAccounts} states=${snapshot.connections.values.joinToString()} subscriptions=${snapshot.counters.subscriptions} projections=${snapshot.counters.projections} projectionNs=${snapshot.counters.lastProjectionNanos} projectionCancels=${snapshot.counters.canceledProjections} routingErrors=${snapshot.counters.routingErrors}")
         }
     }
     fun install(app: Application) {

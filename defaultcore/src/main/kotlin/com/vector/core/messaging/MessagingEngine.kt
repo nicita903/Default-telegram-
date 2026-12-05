@@ -47,7 +47,14 @@ class MessagingEngine(
         registry.providers,
     ) { ids, providers -> ids.mapNotNull { id -> providers[id.providerId]?.let { id to it } } }
         .flatMapLatest { owners ->
-            if (owners.isEmpty()) flowOf(emptyList()) else {
+            if (owners.isEmpty()) flowOf(emptyList()) else if (owners.size == 1) {
+                val (account, provider) = owners.single()
+                provider.observeChats(account).map { rows ->
+                    val seen = HashSet<CoreChatId>(rows.size)
+                    if (rows.all { it.accountId == account && seen.add(it.id) }) rows
+                    else rows.filter { it.accountId == account }.distinctBy { it.id }
+                }
+            } else {
                 var previousKeys = emptyList<OrderKey>()
                 var previousOrder = emptyList<CoreChatId>()
                 combine(owners.map { (id, provider) -> provider.observeChats(id).map { rows -> rows.filter { it.id.accountId == id } } }) { lists ->

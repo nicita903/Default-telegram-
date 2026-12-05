@@ -166,6 +166,8 @@ class DefaultCoreTelegramTest {
     @Test fun existingUiBridgeExercisesCoreStreamsAndCommandsWithoutDuplicatingSends() = runTest {
         val f = Fixture(this)
         val bridge = CoreChatRepository(f.source, f.provider, f.engine, backgroundScope)
+        backgroundScope.launch { bridge.chats.collect() }
+        backgroundScope.launch { bridge.messages.collect() }
         runCurrent()
         assertEquals(f.source.chats.value, bridge.chats.value)
         assertSame(f.source.messages.value.single(), bridge.messages.value.single())
@@ -174,6 +176,45 @@ class DefaultCoreTelegramTest {
         bridge.openConversation(1); bridge.toggleReaction(1, 10, "👍"); runCurrent()
         assertEquals(1, f.source.sends); assertEquals(1, f.source.edits)
         assertEquals(1, f.source.opens); assertEquals(1, f.source.reactions)
+    }
+    @Test fun uiProjectionsStopWithoutConsumersAndResumeFromTheAuthoritativeCache() = runTest {
+        val f = Fixture(this)
+        val bridge = CoreChatRepository(f.source, f.provider, f.engine, backgroundScope)
+        runCurrent()
+        assertEquals(0, f.source.chats.subscriptionCount.value)
+        assertEquals(0, f.source.messages.subscriptionCount.value)
+        val before = f.diagnostics.snapshot().projections
+        f.source.messages.value = f.source.messages.value + f.source.messages.value.single().copy(id = 11)
+        f.source.chats.value = listOf(f.source.chats.value.single().copy(unread = 4))
+        runCurrent(); assertEquals(before, f.diagnostics.snapshot().projections)
+        assertTrue(f.source.status.value.live); assertEquals(2, f.source.messages.value.size)
+        val chats = backgroundScope.launch { bridge.chats.collect() }
+        val messages = backgroundScope.launch { bridge.messages.collect() }
+        runCurrent(); assertEquals(4, bridge.chats.value.single().unread); assertEquals(2, bridge.messages.value.size)
+        f.connection.value = ProfileConnection.WaitingForNetwork
+        runCurrent(); assertEquals(4, bridge.chats.value.single().unread); assertEquals(2, bridge.messages.value.size)
+        chats.cancel(); messages.cancel(); runCurrent()
+        assertEquals(0, f.source.chats.subscriptionCount.value); assertEquals(0, f.source.messages.subscriptionCount.value)
+        assertEquals(0, f.engine.diagnosticSnapshot().counters.subscriptions)
+        f.owner.value = null; runCurrent()
+        assertTrue(bridge.chats.value.isEmpty()); assertTrue(bridge.messages.value.isEmpty())
+    }
+    @Test fun newerSnapshotsCancelQueuedProjectionWorkWithoutLosingLatestRows() = runTest {
+        class PausedDispatcher : CoroutineDispatcher() {
+            val pending = ArrayDeque<Runnable>()
+            override fun dispatch(context: CoroutineContext, block: Runnable) { pending.addLast(block) }
+            fun drain() { while (pending.isNotEmpty()) pending.removeFirst().run() }
+        }
+        val paused = PausedDispatcher()
+        val f = Fixture(this, paused)
+        var rows = emptyList<com.vector.core.model.CoreChat>()
+        backgroundScope.launch { f.provider.observeChats(f.chat.accountId).collect { rows = it } }
+        runCurrent()
+        f.source.chats.value = listOf(f.source.chats.value.single().copy(title = "Latest"))
+        runCurrent()
+        repeat(3) { paused.drain(); runCurrent() }
+        assertEquals("Latest", rows.single().title)
+        assertTrue(f.diagnostics.snapshot().canceledProjections > 0)
     }
     @Test fun logoutDuringProjectionCannotPublishSignedOutDemoRowsAsTelegramChats() = runTest {
         class PausedDispatcher : CoroutineDispatcher() {

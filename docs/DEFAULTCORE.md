@@ -1,6 +1,18 @@
-# DefaultCore 1.1 — messaging integration
+# DefaultCore 1.2 — hardening
 
 The existing Kotlin/JVM core module has been renamed from `:core` to **`:defaultcore`**, preserving its implementation, tests and `com.vector.core` APIs. Pure Telegram adapters now live in `:providers:telegram`. The app still owns TDLib transport/authentication startup, native packaging and Android services. See [the structure refactor](PROJECT_STRUCTURE.md) for the partial presentation/provider extraction. Default currently connects to Telegram only.
+
+## 1.2 changes and limits
+
+- Compatibility chat/message projections now run only while collected and discard their replay on stop. The authoritative session reducer remains process-owned, maintaining cached state, synchronization and notification support. Resubscription reads its current cache; transient connection changes do not clear it.
+- Provider projections use cancellation-aware latest-snapshot mapping, checking cancellation every 64 rows. Obsolete mappings cannot publish or update the validated identity cache. Correctness still comes from the ordered source reducer; this does not drop raw TDLib updates.
+- Single-account chat aggregation avoids intermediate combined/flattened lists. Provider filters return the existing list when every row is already qualified correctly. Message lookup compares parsed numeric chat IDs rather than formatting a string per candidate.
+- Appearance models/contracts, central motion code, per-message selection state and the finite pressure clock moved into `:default`. Preference persistence, rendering tied to app-owned services, gesture dispatch and haptics retain their existing owners.
+- Debug update-queue timing uses the existing dispatch-delay diagnostic, throttled to one delay log per five seconds with aggregate count/max wait. Core diagnostics include canceled projection counts. No payload, account/chat ID, credential or session content is logged.
+
+**1.2 verification:** 67 focused tests passed (34 core/session, 22 provider, 11 presentation). The single final `:app:assembleDebug` succeeded in 1m 52s; all 67 native-library/non-credential asset entries matched the pre-pass APK. App identity/components and the encrypted retention store source were unchanged. Logs: ignored `defaultcore-12-tests.log`, `defaultcore-12-targeted-tests.log`, `defaultcore-12-build.log`.
+
+These are source-level and focused-test improvements, not measured frame-time, battery or reconnection claims. Retention remains serial to preserve capture/deletion ordering; blocking storage/metadata work there still needs device profiling before a safe redesign. Calls, notifications, media decoders, database paths and retention rules were not rewritten. See [DEVELOPMENT_WORKFLOW.md](DEVELOPMENT_WORKFLOW.md).
 
 ## Architecture and inspected ownership
 
@@ -127,7 +139,7 @@ These are implementation properties, not measured device speedups. Device frame-
 
 ## Diagnostics
 
-`MessagingEngine.diagnosticSnapshot()` reports registered-provider count, authorized-account count, connection-state enums, active core forwarding subscriptions, projection count/last projection latency, routing-error count and last typed routing error. Counters are constant-size atomics; account events are bounded and nonpersistent. Projection latency measures local mapping/dispatch, not end-to-end TDLib update delivery.
+`MessagingEngine.diagnosticSnapshot()` reports registered-provider count, authorized-account count, connection-state enums, active core forwarding subscriptions, projection count/last projection latency/cancellation count, routing-error count and last typed routing error. Counters are constant-size atomics; account events are bounded and nonpersistent. Projection latency measures local mapping/dispatch, not end-to-end TDLib update delivery.
 
 Existing debug `SessionDiagnostics` records these aggregate fields at selected lifecycle/readiness markers under `DefaultCore`. There is no timer, content/credential log, private account/message ID log or release log collector. Normal runtime work does not emit per-message telemetry.
 

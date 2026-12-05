@@ -2,6 +2,10 @@
 
 This is a partial, safe extraction into four principal modules. It does not claim that all screens or Android Telegram infrastructure have migrated.
 
+## 1.2 follow-up
+
+The same four modules remain. `:default` now additionally owns appearance models/composition state, `VectorMotionSpec`, `InteractiveOffset`, `MessageSelection` state and the finite `MessagePressureHold` clock. `AppearanceStore`, selection rendering/toolbar, pressure drawing/gesture dispatch and haptics remain app-owned. Package names are preserved; formerly internal state types are public for existing app callers. The moved motion tests and focused pressure/selection tests live alongside these components. Shared code has no reverse app/provider dependency. The original relocation/verification below records the earlier structural pass; current hardening is described in [DEFAULTCORE.md](DEFAULTCORE.md).
+
 ## Original and resulting graph
 
 Previously, `:app` depended on the existing Kotlin/JVM `:core`. All provider adapters, presentation and Android infrastructure lived in the app.

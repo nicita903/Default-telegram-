@@ -29,7 +29,7 @@ These checked-in screenshots are historical design references, not proof of the 
 
 ```text
 app/             Android UI, Hilt, Telegram integration, calls, notifications, storage
-default/         Android presentation library: shared icons and message grouping (initial extraction)
+default/         Android presentation library: shared icons/grouping, appearance, motion and pressure/selection state
 defaultcore/     Existing Kotlin/JVM core, renamed without API changes
 providers/telegram/  Pure Kotlin Telegram adapters and adapter tests
 native/          JNI/CMake sources, reviewed source pins, build manifests and notices

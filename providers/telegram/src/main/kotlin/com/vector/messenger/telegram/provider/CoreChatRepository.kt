@@ -22,7 +22,7 @@ class CoreChatRepository(
     override val chats = source.status.map { it.live }.distinctUntilChanged().flatMapLatest { live ->
         if (!live) source.chats else engine.chats.map { rows -> rows.filter { it.accountId == provider.currentAccount() }
             .mapNotNull { (it.providerData as? TelegramChatData)?.value } }
-    }.stateIn(scope, SharingStarted.Eagerly, source.chats.value)
+    }.stateIn(scope, SharingStarted.WhileSubscribed(0, 0), emptyList())
     // Conversation windows remain bounded and selected by the original lifecycle.
     override val messages = combine(source.status.map { it.live }.distinctUntilChanged(),
         engine.accounts.accounts.map { it.map { it.id } }.distinctUntilChanged(), source.history.map { it.chatId }.distinctUntilChanged()) { live, accounts, chat ->
@@ -33,7 +33,7 @@ class CoreChatRepository(
             account == null || chat == null -> flowOf(emptyList())
             else -> engine.observeMessages(TelegramIds.chat(account, chat)).map { rows -> rows.map { (it.providerData as TelegramMessageData).value } }
         }
-    }.stateIn(scope, SharingStarted.Eagerly, source.messages.value)
+    }.stateIn(scope, SharingStarted.WhileSubscribed(0, 0), emptyList())
 
     private fun chat(id: Long): CoreChatId? = provider.currentAccount()?.takeIf { id != 0L }?.let { TelegramIds.chat(it, id) }
     private fun refs(chat: CoreChatId, targets: List<MessageDeleteTarget>) = targets.map {

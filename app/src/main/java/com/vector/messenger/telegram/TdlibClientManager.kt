@@ -109,11 +109,18 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         }
         actionTargets[chat.optLong("id")] = peer
     }
-    private class MessagingEnvelope(val epoch: Long, val value: JSONObject)
+    private val debugUpdateTiming = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
+    private class MessagingEnvelope(val epoch: Long, val value: JSONObject, val queuedAt: Long)
     // Preserve startup updates before the chat repository subscribes. There is exactly one consumer.
     private val messagingEvents = Channel<MessagingEnvelope>(Channel.UNLIMITED)
     internal val messagingUpdates = messagingEvents.receiveAsFlow()
-        .filter { it.epoch == sessionEpoch && authorized }.map { it.value }
+        .filter { it.epoch == sessionEpoch && authorized }.map { event ->
+            if (event.queuedAt != 0L) {
+                val wait = android.os.SystemClock.elapsedRealtime() - event.queuedAt
+                if (wait >= 100) SessionDiagnostics.mark(context, SessionEvent.DispatchDelayed, wait)
+            }
+            event.value
+        }
     @Volatile private var authorized = false
     @Volatile private var sessionEpoch = 0L
     @Volatile private var profileRevision = 0L
@@ -189,7 +196,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                             if (authorized) notificationEvents.send(NotificationEnvelope(sessionEpoch, json))
                             else if (json.optString("@type") in pushNotificationTypes) restoringNotificationUpdates.addLast(json)
                         }
-                        if (authorized && json.optString("@type") in messagingTypes) messagingEvents.send(MessagingEnvelope(sessionEpoch, json))
+                        if (authorized && json.optString("@type") in messagingTypes) messagingEvents.send(MessagingEnvelope(sessionEpoch, json, if (debugUpdateTiming) android.os.SystemClock.elapsedRealtime() else 0L))
                         if (authorized && json.optString("@type") in mediaTypes) mediaEvents.emit(json)
                         if (authorized && json.optString("@type") in expressionTypes) expressionEvents.emit(AvatarEnvelope(sessionEpoch, json))
                         if (authorized && json.optString("@type") in activityTypes) activityEvents.emit(AvatarEnvelope(sessionEpoch, json))

@@ -14,10 +14,12 @@ class CoreDiagnostics {
     private val nanos = AtomicLong()
     private val errors = AtomicLong()
     private val lastError = AtomicInteger(-1)
+    private val canceledProjections = AtomicLong()
     data class Snapshot(val subscriptions: Int, val projections: Long, val lastProjectionNanos: Long,
-        val routingErrors: Long, val lastError: ProviderError?)
+        val routingErrors: Long, val lastError: ProviderError?, val canceledProjections: Long = 0)
     fun snapshot() = Snapshot(subscriptions.get(), projections.get(), nanos.get(), errors.get(),
-        lastError.get().takeIf { it >= 0 }?.let { ProviderError.entries[it] })
+        lastError.get().takeIf { it >= 0 }?.let { ProviderError.entries[it] }, canceledProjections.get())
+    fun projectionCanceled() { canceledProjections.incrementAndGet() }
     fun projected(started: Long) { nanos.set((System.nanoTime() - started).coerceAtLeast(0)); projections.incrementAndGet() }
     fun error(error: ProviderError) { errors.incrementAndGet(); lastError.set(error.ordinal) }
     fun <T> observe(source: Flow<T>): Flow<T> = flow {
