@@ -1,6 +1,6 @@
 # DefaultCore 1.1 — messaging integration
 
-DefaultCore now lives in the existing **`:core` Kotlin/JVM module**. The earlier separate `:defaultcore` module and its app adapter package were consolidated; there is one foundation. Default currently connects to **Telegram only**, using one existing TDLib session. This pass prepares routing for multiple real accounts; it does not implement another TDLib session, account switching, Signal or WhatsApp.
+The existing Kotlin/JVM core module has been renamed from `:core` to **`:defaultcore`**, preserving its implementation, tests and `com.vector.core` APIs. Pure Telegram adapters now live in `:providers:telegram`. The app still owns TDLib transport/authentication startup, native packaging and Android services. See [the structure refactor](PROJECT_STRUCTURE.md) for the partial presentation/provider extraction. Default currently connects to Telegram only.
 
 ## Architecture and inspected ownership
 
@@ -34,13 +34,13 @@ Inspected `Models.kt`, `Repositories.kt`, `SessionChatRepository`, `SessionEvent
 
 | Package/path | Implemented responsibility |
 | --- | --- |
-| `core/.../identity/CoreIdentity.kt` | ProviderId, AccountId, CoreChatId, CoreMessageId, CoreUserId and typed persistence codec |
-| `core/.../account/` | Account/authentication/connection state, AccountManager aggregation and account lifecycle events |
-| `core/.../provider/` | Provider registry, capability vocabulary, small optional command interfaces, results and error categories |
-| `core/.../model/CoreModels.kt` | Provider-neutral chat/message/content/permission/retention models and typed provider extension marker |
-| `core/.../messaging/MessagingEngine.kt` | Account-aware routing, shared multi-account-ready chat aggregation, command validation and diagnostics snapshot |
-| `core/.../messaging/CoreDiagnostics.kt` | Bounded aggregate counters and projection timings, no payload logging |
-| `app/.../telegram/provider/` | Telegram ID conversion, chat/message mapping, real provider and compatibility repository |
+| `defaultcore/.../identity/CoreIdentity.kt` | ProviderId, AccountId, CoreChatId, CoreMessageId, CoreUserId and typed persistence codec |
+| `defaultcore/.../account/` | Account/authentication/connection state, AccountManager aggregation and account lifecycle events |
+| `defaultcore/.../provider/` | Provider registry, capability vocabulary, small optional command interfaces, results and error categories |
+| `defaultcore/.../model/CoreModels.kt` | Provider-neutral chat/message/content/permission/retention models and typed provider extension marker |
+| `defaultcore/.../messaging/MessagingEngine.kt` | Account-aware routing, shared multi-account-ready chat aggregation, command validation and diagnostics snapshot |
+| `defaultcore/.../messaging/CoreDiagnostics.kt` | Bounded aggregate counters and projection timings, no payload logging |
+| `providers/telegram/src/main/kotlin/com/vector/messenger/telegram/provider/` | Telegram ID conversion, chat/message mapping, real provider and compatibility repository |
 
 Provider-neutral packages do not depend on Android, Compose, TDLib or the legacy Telegram-oriented models. Existing legacy models and repositories remain available. No dependency or native toolchain upgrade is part of this pass.
 
@@ -137,25 +137,25 @@ Focused verification passed **54 tests**: 11 core identity/routing foundation te
 
 The existing session tests exposed opening-history edge cases: unread fixtures with no known last message could stay incorrectly out of the latest window, and updates received during initial loading could be discarded. The reducer now retains update overlays in the same bounded window and excludes distant live arrivals when publishing an older opening page. This preserves stale-page conflict handling without adding a cache. The existing logout-after-issued-send assertion was updated to expect Uncertain, since rejection cannot be guaranteed once the request is issued.
 
-The explicit test init script avoids unrelated older SettingsViewModel fixtures with obsolete constructors. It does not modify production or default test source sets:
+Following the structure refactor, adapter tests use the provider module's normal JVM test source set. The former app-only test init script is removed; unrelated app test fixtures are not part of this focused check:
 
 ```powershell
-.\gradlew.bat -I scripts/defaultcore-tests.init.gradle :core:test --tests 'com.vector.core.DefaultCore*' --tests com.vector.core.MessagingRepositoryTest :app:testDebugUnitTest --tests 'com.vector.messenger.DefaultCore*'
+.\gradlew.bat :defaultcore:test --tests 'com.vector.core.DefaultCore*' --tests com.vector.core.MessagingRepositoryTest :providers:telegram:test :default:testDebugUnitTest --tests com.vector.messenger.design.MessageGroupingTest
 .\gradlew.bat :app:assembleDebug
 ```
 
-Logs: ignored `defaultcore-11-tests.log` and `defaultcore-11-build.log`. **Final APK build: `:app:assembleDebug` succeeded in 26s** (49 actionable tasks: 11 executed, 38 up-to-date). The focused test command succeeded in 1m 14s; all 54 tests passed with no failures, errors or skips. No unrelated test suite or native calling rebuild ran. Kotlin daemon temporary-file access was restricted; Gradle's fallback compiler completed the focused verification.
+Historical 1.1 validation before the structure refactor (current refactor results are in [PROJECT_STRUCTURE.md](PROJECT_STRUCTURE.md)): ignored `defaultcore-11-tests.log` and `defaultcore-11-build.log`. **Final APK build: `:app:assembleDebug` succeeded in 26s** (49 actionable tasks: 11 executed, 38 up-to-date). The focused test command succeeded in 1m 14s; all 54 tests passed with no failures, errors or skips. No unrelated test suite or native calling rebuild ran. Kotlin daemon temporary-file access was restricted; Gradle's fallback compiler completed the focused verification.
 
 These are repository/adapter fixtures, not live Telegram or serialized JNI interoperability tests. Request types were checked against the locally pinned TDLib schema (`.native/td/td/generate/scheme/td_api.tl`), including `forwardMessages`, `getMessageProperties` and formatted-text entities. Device/live-service checks remain unverified: actual forwarding/media delivery, chat-specific permissions across real accounts, background notifications, calls, scroll/animation performance and retained-content behavior. No device performance gain or production readiness is inferred from compilation.
 
-## Files changed in the 1.1 pass
+## Files changed in the 1.1 pass (historical; current relocation inventory is in PROJECT_STRUCTURE.md)
 
-- `core/.../provider/RichMessaging.kt` (new), `ProviderContracts.kt`, `model/CoreModels.kt`, `messaging/MessagingEngine.kt`: optional rich operations, typed history/transfer results, formatting validation and account-aware routing.
-- `core/.../Repositories.kt`, `Models.kt`, `messaging/{TelegramMessaging,SessionChatRepository}.kt`, `media/{PhotoUpload,TelegramExpressions}.kt`: source forwarding, awaited history jobs, entity metadata, typed rejection propagation and prepared-descriptor compatibility.
+- `defaultcore/.../provider/RichMessaging.kt` (new), `ProviderContracts.kt`, `model/CoreModels.kt`, `messaging/MessagingEngine.kt`: optional rich operations, typed history/transfer results, formatting validation and account-aware routing.
+- `defaultcore/.../Repositories.kt`, `Models.kt`, `messaging/{TelegramMessaging,SessionChatRepository}.kt`, `media/{PhotoUpload,TelegramExpressions}.kt`: source forwarding, awaited history jobs, entity metadata, typed rejection propagation and prepared-descriptor compatibility.
 - `app/.../telegram/TelegramFormattedText.kt` (new), `TdlibMessagingMapping.kt`, `TdlibMessagingClient.kt`, `TdlibClientManager.kt`: entity preservation/serialization, native forwarding, error categories and account affinity across suspended request preparation.
 - `app/.../telegram/provider/{TelegramProvider,CoreChatRepository,TelegramCoreMapper}.kt`, `di/RepositoryModule.kt`: actual optional capability adapters, lazy file progress and existing UI routing.
 - `app/.../feature/{ChatsViewModel,ConversationScreen,SelectionForwardDialog,MessageContextMenu}.kt`, `telegram/MessageContextActions.kt`: forwarding callbacks now use the repository/engine, old duplicate direct-forward helpers removed; layout preserved.
-- `core/.../audio/VoiceRecordingController.kt`, `app/.../feature/video/VideoNoteViewModel.kt`: display fixed typed-error descriptions; recording, encoding, playback and ownership unchanged.
+- `defaultcore/.../audio/VoiceRecordingController.kt`, `app/.../feature/video/VideoNoteViewModel.kt`: display fixed typed-error descriptions; recording, encoding, playback and ownership unchanged.
 - Added `DefaultCoreRichRepositoryTest.kt` and `DefaultCoreRichTelegramTest.kt`; extended existing adapter fixtures and the relevant issued-send/logout assertion.
 - Updated this guide, README and ARCHITECTURE messaging status.
 

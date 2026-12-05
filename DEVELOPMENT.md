@@ -79,7 +79,9 @@ An existing installation must use the same signing key. Do not uninstall or clea
 
 ## Checks and CI
 
-Run checks appropriate to a change; common optional commands are `:core:test`, `:app:testDebugUnitTest`, `:app:lintDebug` and `:app:connectedDebugAndroidTest`. Device tests need a suitable device and native prerequisites. Do not run broad or destructive account tests casually against a daily-use installation.
+The original `:core` project is now `:defaultcore`; package names remain unchanged. Adapter tests moved from the app-only custom test source set into `providers/telegram/src/test/kotlin` and run with `:providers:telegram:test`, without an init script. Shared presentation code is in the `:default` Android library. All native/configuration generation remains in `:app`, so the documented native preparation paths and final APK path are unchanged. See [module structure](docs/PROJECT_STRUCTURE.md).
+
+Run checks appropriate to a change; common optional commands are `:defaultcore:test`, `:providers:telegram:test`, `:default:testDebugUnitTest`, `:app:testDebugUnitTest`, `:app:lintDebug` and `:app:connectedDebugAndroidTest`. Device tests need a suitable device and native prerequisites. Do not run broad or destructive account tests casually against a daily-use installation.
 
 `.github/workflows/android.yml` triggers on PRs and pushes to `main`, uses the wrapper/JDK 21/SDK packages above, prepares pinned Java sources and runs the compilation command. Gradle cache writes are disabled on PRs. It needs no secrets, native toolchain rebuild, signing key or upload step. It does **not** certify native ABI/linking, APK assembly or runtime behavior. The first remote run remains necessary to validate the hosted-runner environment.
 

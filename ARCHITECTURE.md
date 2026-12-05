@@ -6,15 +6,19 @@ Default is an Android Telegram client with an incremental provider-neutral found
 
 | Directory | Responsibility |
 | --- | --- |
-| `app/` | Android lifecycle, Compose, Hilt wiring, Telegram adapters, media, calling, notifications and protected local storage |
-| `core/` | Existing Kotlin/JVM repositories/session reducers plus provider-neutral DefaultCore identities, accounts, models, capabilities, registry and routing |
+| `app/` | Android entry/startup/Hilt, platform TDLib transport, calls, notifications, storage, media and screens still awaiting extraction |
+| `default/` | Android library containing shared VectorIcons, DesignIcon and MessageGrouping used by existing screens |
+| `defaultcore/` | Renamed existing Kotlin/JVM core: identities, accounts, engine/contracts, legacy compatibility models/reducers and existing tests |
+| `providers/telegram/` | Kotlin/JVM Telegram adapter, qualified-ID conversion, mapper, compatibility repository and adapter tests |
 | `native/` | Reviewed source pins, build manifests, JNI bridges and CMake recipes |
 | `scripts/` | Explicit source-preparation and native build tools; no automatic native rebuild on Gradle invocation |
 | `docs/` | Feature implementation reports, screenshots, historical audits and measurement evidence |
 
-`app` depends on the existing `core` Kotlin/JVM module. Provider-neutral packages inside `core` have no Android, Compose, TDLib or legacy model dependency. Keep Telegram-specific semantics in the existing integration rather than expanding generic contracts for every feature. No additional feature modules are needed for this maintenance pass.
+`app` depends on `:default`, `:defaultcore` and `:providers:telegram`. Both extracted libraries depend only on `:defaultcore` as a project dependency; neither depends on `:app` or on each other. The provider module is currently Kotlin/JVM because the extracted adapters need only borrowed flows/contracts. The core retains existing `com.vector.core` packages and legacy compatibility types; it has no Android/TDLib binary dependency. No class/package rename, new runtime instance or conversion layer was introduced. See [the structure report](docs/PROJECT_STRUCTURE.md) for what remains in the app and why.
 
 ## Application and TDLib lifecycle
+
+The manager, native Java sources/JNI libraries, app resources and generated assets remain app-owned. Only the pure Telegram provider adapters moved; this extraction does not claim that all Telegram integration or presentation has migrated.
 
 `DefaultApplication` initializes authentication, calls and notifications. `MainActivity` hosts Compose. Hilt's `TelegramModule` provides one process-owned `TdlibClientManager` and a Main-immediate coroutine scope. The manager owns the official JSON JNI client, a blocking receive loop off Main, request correlation and ordered update dispatch. `DefaultAuthenticationRepository` consumes authorization state. Existing session files and the Keystore-wrapped database key stay in application-private storage.
 

@@ -29,14 +29,16 @@ These checked-in screenshots are historical design references, not proof of the 
 
 ```text
 app/             Android UI, Hilt, Telegram integration, calls, notifications, storage
-core/            Existing repositories plus provider-neutral DefaultCore identities, accounts, models and routing
+default/         Android presentation library: shared icons and message grouping (initial extraction)
+defaultcore/     Existing Kotlin/JVM core, renamed without API changes
+providers/telegram/  Pure Kotlin Telegram adapters and adapter tests
 native/          JNI/CMake sources, reviewed source pins, build manifests and notices
 scripts/         Native build recipes and source-preparation tools
 docs/            Feature reports, screenshots and performance evidence
 .github/         Android compilation workflow and contribution templates
 ```
 
-The existing session repository remains authoritative. DefaultCore lives inside `:core` and routes the unified chat stream, loaded message window, text/reply sending, editing, deletion, reaction submission, visibility reads and conversation paging through a Telegram adapter over that repository. Existing Compose rendering is preserved. DefaultCore 1.1 also routes native Telegram forwarding, photos/albums/original files, stickers/GIFs/inline results, formatted/custom-emoji text, voice, video notes and upload cancellation. History results await the existing page job. Regular video-file sending and cross-provider forwarding remain unsupported. Next steps are device validation and focused capability extensions; future providers require separate research and implementation.
+The existing session repository remains authoritative. See [module boundaries and remaining extraction](docs/PROJECT_STRUCTURE.md); most screens and platform services intentionally still live in `:app`. DefaultCore lives inside `:defaultcore` and routes the unified chat stream, loaded message window, text/reply sending, editing, deletion, reaction submission, visibility reads and conversation paging through a Telegram adapter over that repository. Existing Compose rendering is preserved. DefaultCore 1.1 also routes native Telegram forwarding, photos/albums/original files, stickers/GIFs/inline results, formatted/custom-emoji text, voice, video notes and upload cancellation. History results await the existing page job. Regular video-file sending and cross-provider forwarding remain unsupported. Next steps are device validation and focused capability extensions; future providers require separate research and implementation.
 
 ## Build and install
 
