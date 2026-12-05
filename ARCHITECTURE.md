@@ -30,7 +30,7 @@ Compose / existing ChatRepository consumers
         -> TdlibMessagingClient -> existing TdlibClientManager
 ```
 
-The unified chat stream, loaded message window, plain-text sends/replies, editing, permission-aware deletion, reaction submission, visibility reads and conversation open/close/paging use this route. The bridge returns original typed Telegram chat/message objects, preserving rich UI data. Media/expression sends and other unmigrated methods delegate to the same session repository. Forwarding is explicitly unsupported by the current core adapter. Rendering has not been rewritten.
+The unified chat stream, loaded message window, plain-text sends/replies, editing, permission-aware deletion, reaction submission, visibility reads and conversation open/close/paging use this route. The bridge returns original typed Telegram chat/message objects, preserving rich UI data. DefaultCore 1.1 also routes photos/files, expressions/formatted text, voice, video notes, upload cancellation and native Telegram forwarding through that repository. Awaited history results reuse its existing page jobs. Calls and other unmigrated methods remain on their existing paths. Regular video files and cross-provider forwarding are not implemented. Rendering has not been rewritten.
 
 IDs qualify provider, actual account identity, chat and message remote IDs. Core retains structured text/custom emoji and attachment metadata; typed provider data preserves legacy details. Capabilities describe integrated core operations, while per-chat/message authorization still comes from Telegram. Local-retention origin is explicit. No existing local data is migrated. See [DefaultCore](docs/DEFAULTCORE.md) for precise limitations and extension points.
 

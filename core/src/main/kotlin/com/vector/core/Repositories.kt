@@ -7,6 +7,11 @@ data class MessageDeletePermissions(val forMe: Boolean = false, val forEveryone:
 data class MessageDeleteResult(val removed: Set<Long> = emptySet(), val error: String? = null)
 
 interface ChatRepository {
+    suspend fun canForward(chatId: Long, ids: List<Long>): com.vector.core.provider.CoreResult<Boolean> = com.vector.core.provider.CoreResult.Failure(com.vector.core.provider.ProviderError.UnsupportedOperation)
+    suspend fun forwardMessages(from: Long, ids: List<Long>, destination: Long): SendResult = SendResult.Unsupported
+    suspend fun historyOperation(chatId: Long, command: com.vector.core.provider.HistoryCommand,
+        loading: suspend () -> Unit = {}): RepositoryHistoryResult = RepositoryHistoryResult(com.vector.core.provider.CoreHistoryStage.Failed, history.value,
+            error = com.vector.core.provider.ProviderError.UnsupportedOperation)
     suspend fun deletionPermissions(chatId: Long, targets: List<MessageDeleteTarget>): MessageDeletePermissions = MessageDeletePermissions(error = "Deletion is unavailable in this mode.")
     suspend fun deleteMessages(chatId: Long, targets: List<MessageDeleteTarget>, forEveryone: Boolean): MessageDeleteResult = MessageDeleteResult(error = "Deletion is unavailable in this mode.")
     suspend fun sendExpression(chatId: Long, content: com.vector.core.media.ExpressionMessage, replyTo: Long?): SendResult = SendResult.Unsupported
@@ -40,13 +45,15 @@ interface ChatRepository {
     fun avatar(chatId: Long) {}
     fun latest(chatId: Long) {}
 }
+data class RepositoryHistoryResult(val stage: com.vector.core.provider.CoreHistoryStage, val state: HistoryState,
+    val oldest: Long? = null, val newest: Long? = null, val error: com.vector.core.provider.ProviderError? = null)
 
 data class ChatStatus(val live: Boolean = false, val session: Long = 0, val loading: Boolean = false,
     val mainMore: Boolean = false, val archiveMore: Boolean = false, val error: String? = null,
     val connection: com.vector.core.profile.ProfileConnection = com.vector.core.profile.ProfileConnection.Connecting)
 data class HistoryState(val chatId: Long? = null, val loading: Boolean = false, val hasMore: Boolean = true, val error: String? = null, val atLatest: Boolean = true,
     val initializing: Boolean = false, val initialMessageId: Long? = null, val unreadMessageId: Long? = null,
-    val initialUnreadCount: Int = 0, val hasNewer: Boolean = false)
+    val initialUnreadCount: Int = 0, val hasNewer: Boolean = false, val errorCode: com.vector.core.provider.ProviderError? = null)
 private object DefaultChatState {
     val reactionError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
     val status = kotlinx.coroutines.flow.MutableStateFlow(ChatStatus())

@@ -5,6 +5,8 @@ import com.vector.core.identity.*
 import com.vector.core.model.*
 import com.vector.core.messaging.MessagingEngine
 import com.vector.core.provider.*
+import com.vector.core.media.*
+import com.vector.core.audio.VoiceClip
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -46,7 +48,8 @@ class CoreChatRepository(
             ProviderError.PermissionDenied -> SendResult.Forbidden
             ProviderError.UnsupportedOperation -> SendResult.Unsupported
             ProviderError.OutcomeUnknown -> SendResult.Uncertain
-            else -> SendResult.Failed
+            ProviderError.ProviderFailure -> SendResult.Failed
+            else -> SendResult.Rejected(result.error)
         }
     }
     override suspend fun send(chatId: Long, text: String, replyTo: Long?, attachment: Attachment?): SendResult {
@@ -60,6 +63,55 @@ class CoreChatRepository(
         val chat = chat(chatId) ?: return SendResult.Failed
         if (messageId == 0L) return SendResult.MissingChat
         return sendResult(engine.edit(CoreMessageRef(TelegramIds.message(chat, messageId)), text))
+    }
+    private fun reply(chat: CoreChatId, id: Long?) = id?.takeIf { it != 0L }?.let { TelegramIds.message(chat, it) }
+    override suspend fun canForward(chatId: Long, ids: List<Long>): CoreResult<Boolean> {
+        val chat = chat(chatId) ?: return CoreResult.Failure(ProviderError.AccountUnavailable)
+        if (ids.any { it == 0L }) return CoreResult.Failure(ProviderError.InvalidIdentity)
+        return engine.canForward(ids.map { CoreMessageRef(TelegramIds.message(chat, it)) })
+    }
+    override suspend fun forwardMessages(from: Long, ids: List<Long>, destination: Long): SendResult {
+        val source = chat(from) ?: return SendResult.MissingChat
+        val target = chat(destination) ?: return SendResult.MissingChat
+        if (ids.any { it == 0L }) return SendResult.MissingChat
+        return sendResult(engine.forward(target, ids.map { CoreMessageRef(TelegramIds.message(source, it)) }))
+    }
+    override suspend fun sendExpression(chatId: Long, content: ExpressionMessage, replyTo: Long?): SendResult {
+        val chat = chat(chatId) ?: return SendResult.Failed
+        val expression = when (content) {
+            is ExpressionMessage.Sticker -> CoreExpression.Sticker(content.fileId.toString(), content.width, content.height, content.emoji)
+            is ExpressionMessage.Animation -> CoreExpression.Animation(content.fileId.toString(), content.width, content.height, content.duration)
+            is ExpressionMessage.Inline -> CoreExpression.Inline(content.queryId.toString(), content.resultId)
+            is ExpressionMessage.Text -> CoreExpression.Text(CoreText(content.text, (content.entities + content.emoji.map {
+                CoreTextEntity(it.offset, it.length, "customEmoji", it.id.toString()) }).distinct()), content.editId?.let { TelegramIds.message(chat, it) })
+        }
+        return sendResult(engine.sendExpression(chat, expression, reply(chat, replyTo)))
+    }
+    private fun submission(result: CoreResult<CoreMediaSubmission>): Pair<Int, SendResult> = when (result) {
+        is CoreResult.Failure -> 0 to sendResult(result)
+        is CoreResult.Success -> result.value.accepted to (result.value.error?.let { sendResult(CoreResult.Failure(it)) } ?: SendResult.Sent)
+    }
+    override suspend fun sendPhotos(chatId: Long, photos: List<UploadPhoto>, caption: String, album: Boolean, replyTo: Long?): PhotoSendResult {
+        val chat = chat(chatId) ?: return PhotoSendResult(result = SendResult.Failed)
+        val entities = (photos.firstOrNull()?.captionEntities.orEmpty() + photos.firstOrNull()?.customEmoji.orEmpty().map {
+            CoreTextEntity(it.offset, it.length, "customEmoji", it.id.toString()) }).distinct()
+        val (accepted, result) = submission(engine.sendPhotos(chat, photos, CoreText(caption, entities), album, reply(chat, replyTo)))
+        return PhotoSendResult(accepted, result)
+    }
+    override suspend fun sendVoice(chatId: Long, clip: VoiceClip, replyTo: Long?): SendResult {
+        val chat = chat(chatId) ?: return SendResult.Failed
+        return sendResult(engine.sendVoice(chat, clip, reply(chat, replyTo)))
+    }
+    override suspend fun sendVideoNote(chatId: Long, clip: VideoNoteClip, replyTo: Long?): VideoNoteSubmission {
+        val chat = chat(chatId) ?: return VideoNoteSubmission(SendResult.Failed)
+        val result = engine.sendVideoNote(chat, clip, reply(chat, replyTo))
+        val (_, legacy) = submission(result)
+        val sent = (result as? CoreResult.Success)?.value
+        return VideoNoteSubmission(legacy, sent?.messageId?.let(TelegramIds::remoteMessage) ?: 0L, sent?.remoteFileId?.toIntOrNull() ?: 0)
+    }
+    override fun cancelPhotoSend(chatId: Long, messageId: Long) {
+        if (messageId == 0L) return
+        dispatch(chatId, { source.cancelPhotoSend(chatId, messageId) }) { engine.cancelUpload(CoreMessageRef(TelegramIds.message(it, messageId))) }
     }
     override suspend fun deletionPermissions(chatId: Long, targets: List<MessageDeleteTarget>): MessageDeletePermissions {
         if (!source.status.value.live) return source.deletionPermissions(chatId, targets)
@@ -94,7 +146,17 @@ class CoreChatRepository(
         if (messageId == 0L) return
         dispatch(chatId, { source.toggleReaction(chatId, messageId, reaction) }) { engine.react(CoreMessageRef(TelegramIds.message(it, messageId)), reaction) }
     }
-    private fun history(chatId: Long, command: HistoryCommand, fallback: () -> Unit) = dispatch(chatId, fallback) { engine.history(it, command) }
+    private fun history(chatId: Long, command: HistoryCommand, fallback: () -> Unit) {
+        val chat = chat(chatId)
+        if (chat == null) { fallback(); return }
+        routingError.value = null
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            engine.loadHistory(chat, command).collect { result ->
+                if (result.stage == CoreHistoryStage.Failed && result.error != ProviderError.Busy)
+                    routingError.value = "History could not be loaded. Check this conversation and retry."
+            }
+        }
+    }
     override fun openConversation(chatId: Long) = history(chatId, HistoryCommand.Open) { source.openConversation(chatId) }
     override fun closeConversation(chatId: Long) = history(chatId, HistoryCommand.Close) { source.closeConversation(chatId) }
     override fun loadOlder(chatId: Long) = history(chatId, HistoryCommand.Older) { source.loadOlder(chatId) }

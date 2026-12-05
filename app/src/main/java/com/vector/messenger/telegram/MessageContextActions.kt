@@ -59,22 +59,6 @@ internal suspend fun TdlibExpressionClient.contextReact(account: Long, chat: Lon
     else scopedMessageRequest(account,"addMessageReaction","chat_id" to chat,"message_id" to id,
         "reaction_type" to reaction.type(),"is_big" to false,"update_recent_reactions" to true)
 }
-internal suspend fun TdlibExpressionClient.contextForward(account: Long, from: Long, id: Long, destination: Long) {
-    contextForwardSelection(account,from,listOf(id),destination)
-}
-internal suspend fun TdlibExpressionClient.contextCanForward(account:Long,from:Long,ids:List<Long>):Boolean {
-    require(ids.isNotEmpty() && ids.size<=100 && ids.distinct().size==ids.size)
-    return ids.chunked(8).all {batch -> coroutineScope {batch.map {id -> async {
-        scopedMessageRequest(account,"getMessageProperties","chat_id" to from,"message_id" to id).optBoolean("can_be_forwarded")
-    }}.map {it.await()}.all {it}}}
-}
-internal suspend fun TdlibExpressionClient.contextForwardSelection(account:Long,from:Long,ids:List<Long>,destination:Long) {
-    if(!contextCanForward(account,from,ids))throw ExpressionFailure("The entire selection cannot be forwarded. Nothing was sent.")
-    val result = scopedMessageRequest(account,"forwardMessages","chat_id" to destination,"topic_id" to null,"from_chat_id" to from,
-        "message_ids" to JSONArray(ids.sorted()),"options" to null,"send_copy" to false,"remove_caption" to false)
-    val accepted=result.optJSONArray("messages")?.objects()?.count {it.optJSONObject("sending_state")?.optString("@type")!="messageSendingStateFailed"} ?: 0
-    if(accepted!=ids.size)throw ExpressionFailure("Telegram accepted $accepted of ${ids.size} messages. Check the destination before retrying; accepted messages must not be sent twice.")
-}
 internal suspend fun TdlibExpressionClient.contextPin(account: Long, chat: Long, id: Long, pinned: Boolean) {
     val p = scopedMessageRequest(account,"getMessageProperties","chat_id" to chat,"message_id" to id)
     if (!p.optBoolean("can_be_pinned")) throw ExpressionFailure("Pinning is no longer permitted for this message.")

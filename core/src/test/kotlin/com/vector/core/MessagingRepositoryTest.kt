@@ -156,7 +156,8 @@ class MessagingRepositoryTest {
         client.sendGate = CompletableDeferred(); val result = async { repo.send(-100, "Synthetic") }; runCurrent()
         val session = repo.status.value.session
         auth.ready(false); runCurrent(); client.sendGate!!.complete(Unit); runCurrent()
-        assertEquals(SendResult.MissingChat, result.await()); assertTrue(repo.status.value.session > session)
+        // The request was already issued before logout; rejection/delivery cannot be assumed.
+        assertEquals(SendResult.Uncertain, result.await()); assertTrue(repo.status.value.session > session)
         assertTrue(repo.messages.value.none { it.chatId == -100L })
     }
     @Test fun validationAndUnknownSendOutcomeNeverCreateDeliveredMessages() = runTest {

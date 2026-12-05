@@ -19,12 +19,12 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultCoreTelegramTest {
-    private class Auth : AuthenticationRepository {
+    internal class Auth : AuthenticationRepository {
         override val state = MutableStateFlow(AuthState(AuthStep.Ready))
         override fun start() = error("Provider must never start authentication")
         override suspend fun submit(action: AuthAction) = error("Provider must never submit authentication")
     }
-    private class Source : ChatRepository {
+    internal class Source : ChatRepository {
         override val chats = MutableStateFlow(listOf(Chat(1, "Test", "Preview", "12:00", unread = 3, order = 100, lastActivityEpochSeconds = 123)))
         override val messages = MutableStateFlow(listOf(Message(10, 1, "text", "12:00", Delivery.Sent)))
         override val status = MutableStateFlow(ChatStatus(live = true, session = 1))
@@ -33,6 +33,28 @@ class DefaultCoreTelegramTest {
         var sends = 0; var edits = 0; var reactions = 0; var reads = 0; var opens = 0
         var serverDeletes = 0; var localDeletes = 0
         var sendResult: SendResult = SendResult.Sent
+        var photoCalls = 0; var voiceCalls = 0; var videoCalls = 0; var expressionCalls = 0; var forwardCalls = 0; var cancelCalls = 0
+        var photos = emptyList<UploadPhoto>(); var caption = ""; var album = false; var reply: Long? = null
+        var voice: com.vector.core.audio.VoiceClip? = null; var video: VideoNoteClip? = null; var expression: ExpressionMessage? = null
+        var forwardedIds = emptyList<Long>(); var forwardedDestination = 0L; var forwardAllowed = true
+        override suspend fun canForward(chatId: Long, ids: List<Long>): CoreResult<Boolean> = CoreResult.Success(forwardAllowed)
+        override suspend fun forwardMessages(from: Long, ids: List<Long>, destination: Long): SendResult {
+            forwardCalls++; forwardedIds = ids; forwardedDestination = destination; return sendResult
+        }
+        override suspend fun sendPhotos(chatId: Long, photos: List<UploadPhoto>, caption: String, album: Boolean, replyTo: Long?): PhotoSendResult {
+            photoCalls++; this.photos = photos; this.caption = caption; this.album = album; reply = replyTo
+            return PhotoSendResult(if (sendResult == SendResult.Sent) photos.size else 0, sendResult)
+        }
+        override suspend fun sendExpression(chatId: Long, content: ExpressionMessage, replyTo: Long?): SendResult {
+            expressionCalls++; expression = content; reply = replyTo; return sendResult
+        }
+        override suspend fun sendVoice(chatId: Long, clip: com.vector.core.audio.VoiceClip, replyTo: Long?): SendResult {
+            voiceCalls++; voice = clip; reply = replyTo; return sendResult
+        }
+        override suspend fun sendVideoNote(chatId: Long, clip: VideoNoteClip, replyTo: Long?): VideoNoteSubmission {
+            videoCalls++; video = clip; reply = replyTo; return VideoNoteSubmission(sendResult, 100, 200)
+        }
+        override fun cancelPhotoSend(chatId: Long, messageId: Long) { cancelCalls++ }
         override suspend fun send(chatId: Long, text: String, replyTo: Long?, attachment: Attachment?): SendResult { sends++; return sendResult }
         override suspend fun editText(chatId: Long, messageId: Long, text: String): SendResult { edits++; return SendResult.Sent }
         override suspend fun deletionPermissions(chatId: Long, targets: List<MessageDeleteTarget>) = MessageDeletePermissions(true, targets.any { !it.localCopy })
@@ -46,15 +68,20 @@ class DefaultCoreTelegramTest {
         override fun togglePin(chatId: Long) = Unit
         override fun viewMessages(chatId: Long, messageIds: List<Long>) { reads++ }
         override fun openConversation(chatId: Long) { opens++ }
+        override suspend fun historyOperation(chatId: Long, command: HistoryCommand, loading: suspend () -> Unit): RepositoryHistoryResult {
+            if (command == HistoryCommand.Open) openConversation(chatId)
+            return RepositoryHistoryResult(CoreHistoryStage.PageLoaded, history.value, 10, 10)
+        }
     }
-    private class Fixture(scope: TestScope, projectionDispatcher: CoroutineDispatcher = StandardTestDispatcher(scope.testScheduler)) {
+    internal class Fixture(scope: TestScope, projectionDispatcher: CoroutineDispatcher = StandardTestDispatcher(scope.testScheduler),
+        mediaState: (() -> StateFlow<MediaState>)? = null) {
         val source = Source(); val auth = Auth()
         val owner = MutableStateFlow<Long?>(7)
         val connection = MutableStateFlow(ProfileConnection.Ready)
         val profile = MutableStateFlow(ProfileState(authenticated = true))
         val diagnostics = CoreDiagnostics()
         val provider = TelegramProvider(source, auth, owner, connection, profile, scope.backgroundScope, diagnostics,
-            StandardTestDispatcher(scope.testScheduler), projectionDispatcher)
+            StandardTestDispatcher(scope.testScheduler), projectionDispatcher, mediaState)
         val registry = ProviderRegistry(listOf(provider))
         val accounts = AccountManager(registry, scope.backgroundScope, diagnostics)
         val engine = MessagingEngine(registry, accounts, diagnostics, scope.backgroundScope)

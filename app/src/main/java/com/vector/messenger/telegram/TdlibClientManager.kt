@@ -336,12 +336,12 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     }
 
     internal suspend fun messagingRequest(payload: JSONObject, expectedAccount: Long? = null): JSONObject = withContext(Dispatchers.IO) {
-        if (expectedAccount != null && selfId != expectedAccount) throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable)
-        if (!authorized || clientId == 0) throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable)
+        if (expectedAccount != null && selfId != expectedAccount) throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable, com.vector.core.provider.ProviderError.AccountUnavailable, false)
+        if (!authorized || clientId == 0) throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable, com.vector.core.provider.ProviderError.AuthenticationRequired, false)
         val epoch = sessionEpoch
         val result = try { send(payload) }
         catch (_: TimeoutCancellationException) { throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Network) }
-        if (epoch != sessionEpoch || !authorized) throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable)
+        if (epoch != sessionEpoch || !authorized) throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable, com.vector.core.provider.ProviderError.AccountUnavailable, true)
         result
     }
     internal fun messagingPhoto(file: JSONObject) = mapProfileFile(file, files, database)

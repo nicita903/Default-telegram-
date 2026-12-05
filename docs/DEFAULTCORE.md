@@ -1,4 +1,4 @@
-# DefaultCore foundation
+# DefaultCore 1.1 — messaging integration
 
 DefaultCore now lives in the existing **`:core` Kotlin/JVM module**. The earlier separate `:defaultcore` module and its app adapter package were consolidated; there is one foundation. Default currently connects to **Telegram only**, using one existing TDLib session. This pass prepares routing for multiple real accounts; it does not implement another TDLib session, account switching, Signal or WhatsApp.
 
@@ -75,13 +75,13 @@ Chats retain qualified account association, type, title, avatar reference, previ
 
 Messages represent structured text/custom-emoji spans; photo, video, audio, voice, video-note, sticker, animation/GIF, animated emoji and file metadata; service and unsupported content. Replies, reactions, album grouping, timestamps, delivery state, sender kind, known forwarded/edited metadata and local-retention origin are preserved. Existing content/edit updates refresh metadata through the same authoritative reducer.
 
-`TelegramChatData` and `TelegramMessageData` reference the original rich objects, including existing media metadata; the bridge returns those exact objects to the existing UI. No bitmap/frame/file decoding occurs here and media payloads are not deeply copied. The legacy model does not expose every original TDLib formatted-text entity or full forwarding origin. Those details are not invented or used to replace existing rendering; enriching them further is future work.
+`TelegramChatData` and `TelegramMessageData` reference the original rich objects, including existing media metadata; the bridge returns those exact objects to the existing UI. No bitmap/frame/file decoding occurs here and media payloads are not deeply copied. The model now retains complete formatted text/entity metadata, including provider extensions for unknown native entity fields. Full forwarding-origin details still remain a future extension. Existing rendering is not replaced; spoiler-masked display text remains masked, with the original formatted payload available in the typed Telegram extension.
 
 Origins distinguish Provider, LocalOnly and AntiDelete. Status independently distinguishes pending, failed, received, sent, read and local-only messages. A retained copy is never a live Telegram target for editing, reactions or read receipts. Local deletion refs are checked against the actual repository window; spoofing their origin fails.
 
 ## Working command contracts and UI integration
 
-The provider contract contains identity/accounts/connection/capabilities/observations and deferred error observation. Commands are split into optional TextMessaging, MessageEditing, MessageDeletion, MessageReactions, ConversationCommands and MessageForwarding interfaces. The engine resolves the provider and actual account, checks integrated account/provider capability, validates identity/selection, preserves cancellation and returns typed failures for normal unsupported or unavailable cases.
+The provider contract contains identity/accounts/connection/capabilities/observations and deferred error observation. Commands are split into optional TextMessaging, MessageEditing, MessageDeletion, MessageReactions, ConversationCommands, MessageForwarding, PhotoMessaging, ExpressionMessaging, VoiceMessaging, VideoNoteMessaging, UploadOperations and HistoryOperations interfaces. The engine resolves the provider and actual account, checks integrated account/provider capability, validates identity/selection, preserves cancellation and returns typed failures for normal unsupported or unavailable cases.
 
 | Operation | Current Telegram implementation and receipt |
 | --- | --- |
@@ -92,12 +92,16 @@ The provider contract contains identity/accounts/connection/capabilities/observa
 | Deletion permission | Existing current selection + Telegram per-message permission requests |
 | Delete for me/everyone | Existing repository revalidation; mixed local/server targets stay separate; partial removal/error retained in the outcome |
 | Reactions | Existing asynchronous toggle; Accepted means queued, with later failures on the existing error stream and provider error observation |
-| Open/close / older/newer/latest history | Existing repository lifecycle/paging; Accepted means queued, not history successfully fetched |
+| Open/close / older/newer/latest history | UI uses loadHistory events that await the existing page job; the older history() receipt API remains queued-only for compatibility |
 | Visibility-based mark read | Existing per-message filtering/request; retained copies excluded; Accepted is not a confirmed read receipt |
-| Forward | Explicit UnsupportedOperation; no fake implementation or duplicate TDLib request path |
-| Media, stickers, custom-emoji expression sends, voice, calls, stories, pinning | Existing app paths remain; no new generic implementation/capability claim |
+| Forward / selection eligibility | Native Telegram forwardMessages through the session repository, ordered single-source-chat batches up to 100; real message properties and destination permissions rechecked |
+| Photos/albums/original files | Existing prepared photo/document uploader; Standard/HD preparation remains outside core; caption entities and partial submission counts preserved |
+| Stickers / GIFs / inline results / formatted text | Existing ExpressionMessage and TDLib types, now routed through the engine; includes static/TGS/WEBM stickers and actual custom emoji permission checks |
+| Voice / video notes | Existing prepared voice/video-note senders, preserving reply, duration, waveform and temporary message/file identity |
+| Upload cancellation / observation | Existing cancellation request path; active loaded-window transfer observation borrows existing media file progress lazily |
+| Regular video files, calls, stories, pinning | No new generic sender/capability claim; existing separate app functionality remains |
 
-The production `ChatRepository` binding is the compatibility bridge over the same singleton session repository. Main Chats consumes the engine's shared stream. Conversation messages and the listed commands route through the engine, while original rows, gestures, selections, animation, composer and rich rendering stay intact. Rich/other methods delegate to the source repository. During initial identity handoff, void conversation lifecycle operations retain their original fallback rather than silently dropping UI intent. Signed-out data remains the existing explicitly separate demo path.
+The production `ChatRepository` binding is the compatibility bridge over the same singleton session repository. Main Chats consumes the engine's shared stream. Conversation messages and the listed commands route through the engine, while original rows, gestures, selections, animation, composer and rich rendering stay intact. Photos, expression sends, voice, video notes and upload cancellation now also route through the engine; remaining methods delegate to the source repository. During initial identity handoff, void conversation lifecycle operations retain their original fallback rather than silently dropping UI intent. Signed-out data remains the existing explicitly separate demo path.
 
 The bridge intentionally exposes only the current Telegram account to the legacy Long-ID UI. Future multi-account UI must carry qualified IDs before displaying multiple accounts with potentially colliding remote IDs. Core aggregation itself already supports multiple real account IDs; no account-switching UI was added.
 
@@ -105,7 +109,7 @@ The bridge intentionally exposes only the current Telegram account to the legacy
 
 The capability vocabulary includes text/media/stickers/custom emoji/animations/reactions/editing/forwarding/deletion/revocation/voice/calls/video/stories/pinning/history/read receipts. Telegram advertises only the **implemented core operations**, not every feature available through older app integrations. Account authorization is checked separately. Chat permission flags update with existing permission updates; message candidates either deny an operation or require provider validation. Deletion obtains actual per-message Telegram permissions at action time. Provider-wide support never authorizes a particular message operation.
 
-Core errors include network, authentication, permission, unsupported operation, missing message/chat/account/provider, rate limit, invalid identity/selection, provider failure, text validation and uncertain outcome. Existing lower-layer SendResult/deletion results sometimes collapse Telegram errors; the adapter preserves available distinctions and uses ProviderFailure when a finer classification is unavailable. RateLimited is contract vocabulary, not a claim that every existing Telegram path exposes that detail. Sanitized legacy deletion explanations are retained; raw Telegram payloads/errors/credentials are never logged. A send with uncertain outcome remains OutcomeUnknown and is not automatically retried.
+Core errors include network, authentication, permission, unsupported operation, missing message/chat/account/provider, rate limit, invalid identity/selection, provider failure, text validation and uncertain outcome. The TDLib messaging boundary now preserves identifiable rate limits, authentication, permission, missing chat/message/file, unsupported-media, upload and network errors through typed SendResult.Rejected values. Explicit error responses are distinct from timed-out requests. Some legacy paths can still collapse information into ProviderFailure; no finer category is invented. Sanitized legacy deletion explanations are retained; raw Telegram payloads/errors/credentials are never logged. A send with uncertain outcome remains OutcomeUnknown and is not automatically retried.
 
 Deferred history/reaction failures remain visible through the original UI flows and provider `errors`; `MessagingEngine.observeErrors(account)` exposes sanitized categories. Cancellation is rethrown, not converted to failure.
 
@@ -117,7 +121,7 @@ Deferred history/reaction failures remain visible through the original UI flows 
 - Immutable unchanged source entries retain the same mapped core objects. Projection caches retain only the current source chat list/window; no additional full conversation history is accumulated. The existing message window remains bounded by SessionChatRepository (400 entries).
 - Projection captures and publication validate the existing reducer session. Mapping runs on Dispatchers.Default; after mapping, stale source versions/account transitions are rejected. A canceled logout projection cannot publish signed-out demonstration rows as Telegram data.
 - For one account, the engine preserves provider list order exactly. Across multiple accounts, it deduplicates qualified IDs and orders by archive/pin/last activity with deterministic source-order ties. It reuses ordering when ordering keys are unchanged; unrelated account metadata/connection updates do not restart chat subscriptions.
-- No media decoding, invisible-media processing, redundant native work or reconnection policy was introduced.
+- No media decoding, invisible-media processing, redundant native work or reconnection policy was introduced. The media repository is borrowed through a lazy provider and is not initialized merely by registering DefaultCore.
 
 These are implementation properties, not measured device speedups. Device frame-time, recomposition, battery, memory and background delivery validation remain necessary.
 
@@ -129,30 +133,36 @@ Existing debug `SessionDiagnostics` records these aggregate fields at selected l
 
 ## Verification
 
-Focused tests cover identity codec isolation/malformed inputs, duplicate registration, account/provider routing, unsupported commands, cancellation/errors, shared subscriptions, same-remote-ID multi-account aggregation, offline authorization, local-retention guards, Telegram conversion/content mapping, compatibility command/stream use, existing single update consumer and logout during projection. Final result: **20 tests passed** (11 core and 9 Telegram adapter fixtures), no failures/skips. Focused test build succeeded in 34s; the one final `:app:assembleDebug` succeeded in 27s (49 actionable tasks, 10 executed and 39 up-to-date). Logs: ignored `defaultcore-focused-tests.log` and `defaultcore-foundation-build.log`. Kotlin daemon temporary-file access was restricted; Gradle used its successful fallback compiler during focused verification.
+Focused verification passed **54 tests**: 11 core identity/routing foundation tests, 9 rich repository tests, 14 existing session regression tests, 9 Telegram foundation adapter tests and 11 rich adapter tests. Coverage includes single/batch forwarding, protected and archived selections, ordering, prepared photo/file routing, stickers/GIFs/inline types, voice/video-note descriptors, UTF-16 formatting, unsupported capabilities, account/reply validation, typed errors, uncertain outcomes, completion/boundary/cancellation of history, lazy progress subscriptions and single sends per UI action.
 
-The standard app unit-test source set has older SettingsViewModel fixtures with obsolete constructors. The explicit `scripts/defaultcore-tests.init.gradle` compiles only the new adapter fixture without modifying production/default test source sets or repairing unrelated tests:
+The existing session tests exposed opening-history edge cases: unread fixtures with no known last message could stay incorrectly out of the latest window, and updates received during initial loading could be discarded. The reducer now retains update overlays in the same bounded window and excludes distant live arrivals when publishing an older opening page. This preserves stale-page conflict handling without adding a cache. The existing logout-after-issued-send assertion was updated to expect Uncertain, since rejection cannot be guaranteed once the request is issued.
+
+The explicit test init script avoids unrelated older SettingsViewModel fixtures with obsolete constructors. It does not modify production or default test source sets:
 
 ```powershell
-.\gradlew.bat -I scripts/defaultcore-tests.init.gradle :core:test --tests com.vector.core.DefaultCoreFoundationTest :app:testDebugUnitTest --tests com.vector.messenger.DefaultCoreTelegramTest
+.\gradlew.bat -I scripts/defaultcore-tests.init.gradle :core:test --tests 'com.vector.core.DefaultCore*' --tests com.vector.core.MessagingRepositoryTest :app:testDebugUnitTest --tests 'com.vector.messenger.DefaultCore*'
 .\gradlew.bat :app:assembleDebug
 ```
 
-No unrelated test suite or native calling rebuild is required. Runtime/device checks remain unverified: actual logged-in account restoration, live chat/history updates, real send/edit/delete/reaction requests, duplicate avoidance across reconnects, native calls, FCM/background delivery, animations/selections/Anti-Delete behavior and scrolling performance. Source reuse and fixture tests do not establish those runtime results.
+Logs: ignored `defaultcore-11-tests.log` and `defaultcore-11-build.log`. **Final APK build: `:app:assembleDebug` succeeded in 26s** (49 actionable tasks: 11 executed, 38 up-to-date). The focused test command succeeded in 1m 14s; all 54 tests passed with no failures, errors or skips. No unrelated test suite or native calling rebuild ran. Kotlin daemon temporary-file access was restricted; Gradle's fallback compiler completed the focused verification.
 
-## Files changed in this pass
+These are repository/adapter fixtures, not live Telegram or serialized JNI interoperability tests. Request types were checked against the locally pinned TDLib schema (`.native/td/td/generate/scheme/td_api.tl`), including `forwardMessages`, `getMessageProperties` and formatted-text entities. Device/live-service checks remain unverified: actual forwarding/media delivery, chat-specific permissions across real accounts, background notifications, calls, scroll/animation performance and retained-content behavior. No device performance gain or production readiness is inferred from compilation.
 
-- Consolidated/removed the earlier `defaultcore/build.gradle.kts` and `com/defaultcore` sources; removed the module registration/app dependency. Existing `:core` build dependencies are unchanged.
-- Added `core/.../{identity,account,provider,model}/` and `messaging/{MessagingEngine,CoreDiagnostics}.kt`.
-- Replaced the earlier app `defaultcore/` adapter package with `telegram/provider/{TelegramIds,TelegramCoreMapper,TelegramProvider,CoreChatRepository}.kt`.
-- Updated `RepositoryModule.kt` for the registry/account-manager/diagnostics/engine graph, preserving existing singleton ownership.
-- Updated `Models.kt`, `TelegramMessaging.kt`, `SessionChatRepository.kt`, `TdlibMessagingMapping.kt` and the manager's update-type allowlist to retain activity/content/edit/forward metadata through the same reducer.
-- Connected aggregate diagnostics in `DefaultApplication.kt` and `SessionDiagnostics.kt`.
-- Added `DefaultCoreFoundationTest.kt`, the isolated `src/defaultCoreTest/.../DefaultCoreTelegramTest.kt` and `scripts/defaultcore-tests.init.gradle`.
-- Updated this guide, README, ARCHITECTURE, DEVELOPMENT, CHANGELOG and the historical repository audit's supersession note.
+## Files changed in the 1.1 pass
 
-Pre-existing Anti-Delete, application/session lifecycle, test, Gradle-property and repository-maintenance edits were preserved. Existing encrypted stores, credentials, database directories, native binaries/build recipes, notification logic and calling implementation were not migrated or replaced.
+- `core/.../provider/RichMessaging.kt` (new), `ProviderContracts.kt`, `model/CoreModels.kt`, `messaging/MessagingEngine.kt`: optional rich operations, typed history/transfer results, formatting validation and account-aware routing.
+- `core/.../Repositories.kt`, `Models.kt`, `messaging/{TelegramMessaging,SessionChatRepository}.kt`, `media/{PhotoUpload,TelegramExpressions}.kt`: source forwarding, awaited history jobs, entity metadata, typed rejection propagation and prepared-descriptor compatibility.
+- `app/.../telegram/TelegramFormattedText.kt` (new), `TdlibMessagingMapping.kt`, `TdlibMessagingClient.kt`, `TdlibClientManager.kt`: entity preservation/serialization, native forwarding, error categories and account affinity across suspended request preparation.
+- `app/.../telegram/provider/{TelegramProvider,CoreChatRepository,TelegramCoreMapper}.kt`, `di/RepositoryModule.kt`: actual optional capability adapters, lazy file progress and existing UI routing.
+- `app/.../feature/{ChatsViewModel,ConversationScreen,SelectionForwardDialog,MessageContextMenu}.kt`, `telegram/MessageContextActions.kt`: forwarding callbacks now use the repository/engine, old duplicate direct-forward helpers removed; layout preserved.
+- `core/.../audio/VoiceRecordingController.kt`, `app/.../feature/video/VideoNoteViewModel.kt`: display fixed typed-error descriptions; recording, encoding, playback and ownership unchanged.
+- Added `DefaultCoreRichRepositoryTest.kt` and `DefaultCoreRichTelegramTest.kt`; extended existing adapter fixtures and the relevant issued-send/logout assertion.
+- Updated this guide, README and ARCHITECTURE messaging status.
 
-## Remaining work toward 1.0
+No Gradle dependency/toolchain upgrade, extra module, TDLib client, authentication flow, native rebuild, notification rewrite or Anti-Delete storage migration was introduced.
 
-Add focused forwarding/media/expression/voice capability adapters only with real operations and permission tests. Extend formatted text/forwarding detail upstream without changing rendering semantics. Add a provider-neutral history completion/error model before promising synchronous page completion. Preserve more typed Telegram errors at their original request boundaries. Add multi-account UI only after separate real session ownership is implemented. Review any durable storage migration independently. Validate actual accounts/devices and profile weaker devices before claiming production readiness or performance gains. New networks require independent supported-API research; none is implemented here.
+## Remaining work toward production readiness
+
+Validate the actual operations on authorized test accounts/devices. Regular video-file sending is not implemented; only the existing video-note path is advertised. Forwarding is native Telegram-to-Telegram, one source chat and account per batch; copy/remove-caption/topic/scheduling options are intentionally not exposed. Cross-provider forwarding/content transfer is unsupported. Upload progress covers messages in the existing loaded window and available existing file metadata, not a new persistent global upload queue. Cancellation is an accepted request with later source updates/errors, not guaranteed server cancellation.
+
+Core full entities are preserved, but the existing composer/rendering exposes its prior formatting controls; no new formatting editor is claimed. Provider-specific unknown entity payloads can round-trip only in the Telegram adapter; unsupported new entities without usable data fail explicitly. Full forwarding-origin modeling remains future work. Some legacy operational errors still lack a finer native category. Additional sessions, account-switching UI, durable storage migrations and future networks require separate implementations and validation.

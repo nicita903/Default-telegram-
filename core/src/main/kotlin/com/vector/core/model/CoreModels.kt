@@ -14,9 +14,16 @@ data class CoreChat(
     val permissions: CoreChatPermissions, val providerData: ProviderData? = null,
 ) { val accountId get() = id.accountId; override fun toString() = "CoreChat([redacted])" }
 
-data class CoreTextEntity(val offset: Int, val length: Int, val type: String, val remoteId: String? = null)
+data class CoreTextEntity(val offset: Int, val length: Int, val type: String, val remoteId: String? = null,
+    val data: String? = null, val providerData: ProviderData? = null)
 data class CoreText(val text: String, val entities: List<CoreTextEntity> = emptyList()) {
     override fun toString() = "CoreText([redacted])"
+}
+/** Kotlin string indexes are UTF-16. Never permit a span boundary inside a surrogate pair. */
+fun CoreText.hasValidEntities(): Boolean {
+    fun boundary(index: Int) = index == 0 || index == text.length || !(text[index].isLowSurrogate() && text[index - 1].isHighSurrogate())
+    return entities.size <= 100 && entities.all { it.offset >= 0 && it.length > 0 && it.offset <= text.length &&
+        it.length <= text.length - it.offset && boundary(it.offset) && boundary(it.offset + it.length) }
 }
 enum class CoreMediaType { Photo, Video, Audio, Voice, VideoNote, Sticker, Animation, File, AnimatedEmoji }
 data class CoreAttachment(

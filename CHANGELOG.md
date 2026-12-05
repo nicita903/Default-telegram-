@@ -4,6 +4,8 @@
 
 ### Added
 
+- DefaultCore 1.1 routing for native Telegram forwarding, prepared photo/file uploads, expressions/formatted text, voice, video notes and upload cancellation/progress, plus awaited history results and typed messaging errors. Existing UI rendering and the single TDLib session are retained; live-device validation remains separate.
+
 - DefaultCore foundation inside the existing `:core` module with qualified identities, multi-account-ready routing, a real Telegram adapter, shared streams and incremental message commands; the earlier separate `:defaultcore` module has been consolidated.
 - Architecture, development, performance, contribution and release documentation; GitHub issue/PR templates and Android source-compilation CI.
 - Cross-platform preparation helper for pinned calling Java sources.

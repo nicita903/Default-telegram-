@@ -1,4 +1,5 @@
 package com.vector.core.audio
+import com.vector.core.provider.description
 
 import com.vector.core.*
 import kotlinx.coroutines.*
@@ -89,6 +90,8 @@ class VoiceRecordingController(private val recorder: VoiceCapture, private val c
                 when (result) {
                     SendResult.Sent -> { acceptedEvents.tryEmit(VoiceAccepted(chatId, reply)); clip = null; mutable.value = RecordingState() }
                     SendResult.Uncertain -> { clip = null; mutable.update { it.copy(phase = RecordingPhase.Uncertain, error = "Telegram's response was not confirmed. Check the conversation before recording again. No automatic resend.") } }
+                    is SendResult.Rejected -> mutable.update { it.copy(phase = RecordingPhase.Failed,
+                        error = result.error.description(), retryAvailable = true) }
                     else -> mutable.update { it.copy(phase = RecordingPhase.Failed, error = "Voice message was not accepted. Retry or cancel.", retryAvailable = true) }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }

@@ -1,4 +1,5 @@
 package com.vector.messenger.feature.video
+import com.vector.core.provider.description
 
 import android.Manifest
 import android.content.Context
@@ -199,13 +200,14 @@ class VideoNoteViewModel @Inject constructor(@ApplicationContext private val con
                 save(note, pending = true)
                 val result = chats.sendVideoNote(chat, note, replyTo)
                 if (account != owner) return@launch
-                when (result.result) {
+                when (val submission = result.result) {
                     SendResult.Sent -> {
                         sentFiles[result.fileId] = note
                         if (results[result.fileId] in listOf(Delivery.Sent, Delivery.Read)) { sentFiles.remove(result.fileId); discard(note) }
                         clip = null; encoded = null; mutable.value = VideoNoteState(); acceptedEvents.tryEmit(chat to replyTo)
                     }
                     SendResult.Uncertain -> mutable.update { it.copy(phase = VideoNotePhase.Uncertain, error = "Send status unknown. Check the conversation. No automatic retry.") }
+                    is SendResult.Rejected -> { save(note); mutable.update { it.copy(phase = VideoNotePhase.Failed, error = submission.error.description()) } }
                     else -> { save(note); mutable.update { it.copy(phase = VideoNotePhase.Failed, error = "Telegram did not accept this video note. Retry or discard.") } }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }

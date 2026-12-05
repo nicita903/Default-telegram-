@@ -43,6 +43,7 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
     client: TdlibExpressionClient?, canCompose: Boolean, loadMore: () -> Unit,
     sourceBounds: () -> Rect?, onReleased: () -> Unit,
     onDismiss: () -> Unit, onReply: (Message) -> Unit, onEdit: (Message) -> Unit,
+    forward: suspend (Long,List<Long>,Long) -> SendResult,
     onSelect: (Message) -> Unit, onDelete: (Message) -> Unit, onSelectText: (Message) -> Unit,
     onRetry: (Message) -> Unit, onLocalPhoto: (Message) -> Unit, onDemoReaction: (Message,String) -> Unit,
     onDownload: ((Message) -> Unit)?, onOpenMedia: ((Message) -> Unit)?,
@@ -211,7 +212,14 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                                 LazyColumn(Modifier.height(220.dp)) {
                                     items(destinations,key={it.id}) {chat -> MenuAction(chat.title,VectorIcons.Chat,enabled=!working){
                                         val owner=actions?.account ?: return@MenuAction
-                                        act {client?.contextForward(owner,selected.chatId,selected.id,chat.id) ?: throw IllegalStateException()}
+                                        if(!working && message!=null){working=true;error=null;scope.launch {
+                                            try {val result=if(client?.messageAccount!=owner)SendResult.Rejected(com.vector.core.provider.ProviderError.AccountUnavailable)
+                                                else forward(selected.chatId,listOf(selected.id),chat.id)
+                                                if(result==SendResult.Sent)closeMenu()else error=forwardingError(result)}
+                                            catch(cancelled:CancellationException){throw cancelled}
+                                            catch(_:Exception){error="Forwarding was not confirmed. Check the destination before retrying."}
+                                            finally {working=false}
+                                        }}
                                     } }
                                     if(destinations.isEmpty())item {Text("No matching loaded conversations",Modifier.padding(16.dp),color=colors.secondary,style=MaterialTheme.typography.bodySmall)}
                                 }

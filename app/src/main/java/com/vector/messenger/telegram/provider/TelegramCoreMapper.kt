@@ -17,7 +17,7 @@ internal fun Chat.toCore(account: AccountId) = CoreChat(
 
 internal fun Message.toCore(account: AccountId): CoreMessage {
     val chat = TelegramIds.chat(account, chatId)
-    val text = CoreText(this.text, customEmoji.map { CoreTextEntity(it.offset, it.length, "customEmoji", it.id.toString()) })
+    val text = formattedText?.takeIf { it.text == this.text } ?: CoreText(this.text, customEmoji.map { CoreTextEntity(it.offset, it.length, "customEmoji", it.id.toString()) })
     val content = when {
         restricted -> CoreMessageContent.Unsupported("restricted")
         isService -> CoreMessageContent.Service(providerContentType ?: "telegramService")
@@ -55,7 +55,7 @@ internal fun Message.toCore(account: AccountId): CoreMessage {
         CoreMessagePermissions(
             if (actionable && outgoing && media == null && attachment == null) check else deny,
             if (delivery != Delivery.LocalDemo) check else deny,
-            if (actionable) check else deny, deny,
+            if (actionable) check else deny, if (actionable) check else deny,
         ), editedAtEpochSeconds, forwarded, TelegramMessageData(this),
     )
 }

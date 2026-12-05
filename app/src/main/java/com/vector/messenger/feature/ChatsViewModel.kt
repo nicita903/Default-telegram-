@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import com.vector.core.media.*
+import com.vector.core.provider.description
 import com.vector.messenger.feature.media.PhotoUploadStore
 
 data class ConversationSelectionHeader(val chatId:Long,val session:Long,val count:Int)
@@ -71,6 +72,13 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     fun enter(id: Long) = repository.openConversation(id)
     fun leave(id: Long) { stopTyping(id); repository.closeConversation(id) }
     fun deleteLocalCopy(chatId: Long, messageId: Long) = repository.deleteLocalCopy(chatId,messageId)
+    suspend fun canForward(chatId: Long, ids: List<Long>, session: Long): Boolean {
+        if (status.value.session != session || !status.value.live) return false
+        return (repository.canForward(chatId, ids) as? com.vector.core.provider.CoreResult.Success)?.value == true && status.value.session == session
+    }
+    suspend fun forward(from: Long, ids: List<Long>, destination: Long, session: Long): SendResult =
+        if (status.value.session != session || !status.value.live) SendResult.Rejected(com.vector.core.provider.ProviderError.AccountUnavailable)
+        else repository.forwardMessages(from, ids, destination)
     suspend fun deletionPermissions(chatId: Long, targets: List<MessageDeleteTarget>) = repository.deletionPermissions(chatId,targets)
     suspend fun deleteMessages(chatId: Long, targets: List<MessageDeleteTarget>, forEveryone: Boolean) = repository.deleteMessages(chatId,targets,forEveryone)
     fun newer(id: Long) = repository.loadNewer(id)
@@ -122,7 +130,8 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
                 // An ambiguous native send may still be uploading. Retain its source and block
                 // automatic resubmission; only definitely rejected inputs can be discarded.
                 if (result.result != SendResult.Uncertain) store.discard(prepared.drop(result.accepted))
-                photoErrorState.value = when (result.result) {
+                photoErrorState.value = when (val submission = result.result) {
+                    is SendResult.Rejected -> submission.error.description()
                     SendResult.Sent -> null
                     SendResult.Uncertain -> "Send status is unknown. Check the conversation before sending these photos again."
                     SendResult.Forbidden -> "Telegram does not allow these photos or caption entities. Custom emoji may require Premium."
@@ -168,7 +177,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
         errorState.value = null
         viewModelScope.launch {
             try {
-                when (operation()) {
+                when (val result = operation()) {
                     SendResult.Sent -> { errorState.value = null; if (!editing) requestLatest(id); onSuccess() }
                     SendResult.Empty -> errorState.value = "Write a message first."
                     SendResult.TooLong -> errorState.value = "Use 4,096 characters or fewer."
@@ -177,6 +186,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
                     SendResult.Unsupported -> errorState.value = "This action requires a signed-in Telegram account."
                     SendResult.Forbidden -> errorState.value = "Telegram does not allow this action. Custom emoji may require Premium; check the chat's posting permissions."
                     SendResult.Uncertain -> errorState.value = "Send status is unknown. Check the conversation before sending again."
+                    is SendResult.Rejected -> errorState.value = result.error.description()
                 }
             } finally { pending.value -= id }
         }

@@ -8,6 +8,8 @@ import com.vector.core.model.*
 import com.vector.core.messaging.CoreDiagnostics
 import com.vector.core.profile.*
 import com.vector.core.provider.*
+import com.vector.core.media.*
+import com.vector.core.audio.VoiceClip
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -21,10 +23,14 @@ class TelegramProvider(
     profile: StateFlow<ProfileState>, scope: CoroutineScope, private val diagnostics: CoreDiagnostics,
     private val reducerDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val projectionDispatcher: CoroutineDispatcher = Dispatchers.Default,
-) : MessagingProvider, TextMessaging, MessageEditing, MessageDeletion, MessageReactions, ConversationCommands {
+    private val mediaState: (() -> StateFlow<MediaState>)? = null,
+) : MessagingProvider, TextMessaging, MessageEditing, MessageDeletion, MessageReactions, ConversationCommands,
+    MessageForwarding, PhotoMessaging, ExpressionMessaging, VoiceMessaging, VideoNoteMessaging, UploadOperations, HistoryOperations {
     override val providerId = TelegramIds.provider
     override val capabilities = ProviderCapabilities(setOf(CoreCapability.Text, CoreCapability.Editing,
-        CoreCapability.Deletion, CoreCapability.DeleteForEveryone, CoreCapability.Reactions, CoreCapability.History, CoreCapability.ReadReceipts))
+        CoreCapability.Deletion, CoreCapability.DeleteForEveryone, CoreCapability.Reactions, CoreCapability.History, CoreCapability.ReadReceipts,
+        CoreCapability.Forwarding, CoreCapability.Photos, CoreCapability.Stickers, CoreCapability.Animations, CoreCapability.CustomEmoji,
+        CoreCapability.FormattedText, CoreCapability.InlineResults, CoreCapability.VoiceMessages, CoreCapability.VideoNotes, CoreCapability.UploadCancellation))
     override val connection = combine(authentication.state, transportConnection) { auth, connection ->
         when {
             auth.step is AuthStep.SetupRequired || auth.step is AuthStep.Unsupported -> ProviderConnectionState.Unavailable
@@ -95,11 +101,17 @@ class TelegramProvider(
         val session = repository.status.value.session
         val result = try { block(remote) }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { CoreResult.Failure(ProviderError.ProviderFailure) }
-        if (session != repository.status.value.session || currentAccount() != chat.accountId)
-            CoreResult.Failure(ProviderError.AccountUnavailable) else result
+        catch (failure: Exception) { CoreResult.Failure((failure as? com.vector.core.messaging.MessagingException)?.let {
+            if (it.outcomeUnknown) ProviderError.OutcomeUnknown else it.error } ?: ProviderError.ProviderFailure) }
+        if (session != repository.status.value.session || currentAccount() != chat.accountId) {
+            if (result is CoreResult.Failure && result.error == ProviderError.OutcomeUnknown) result
+            else if (result is CoreResult.Success && (result.value == CommandReceipt.Submitted || (result.value as? CoreMediaSubmission)?.accepted?.let { it > 0 } == true))
+                CoreResult.Failure(ProviderError.OutcomeUnknown)
+            else CoreResult.Failure(ProviderError.AccountUnavailable)
+        } else result
     }
     private fun sendResult(result: SendResult): CoreResult<CommandReceipt> = when (result) {
+        is SendResult.Rejected -> CoreResult.Failure(result.error)
         SendResult.Sent -> CoreResult.Success(CommandReceipt.Submitted)
         SendResult.Empty -> CoreResult.Failure(ProviderError.EmptyText)
         SendResult.TooLong -> CoreResult.Failure(ProviderError.TextTooLong)
@@ -170,6 +182,99 @@ class TelegramProvider(
             HistoryCommand.Latest -> repository.latest(remote)
         }
         CoreResult.Success(CommandReceipt.Accepted)
+    }
+    override fun loadHistory(chat: CoreChatId, command: HistoryCommand): Flow<CoreHistoryEvent> = flow {
+        val remote = TelegramIds.remoteChat(chat)
+        if (currentAccount() != chat.accountId || remote == null) {
+            emit(CoreHistoryEvent(chat, command, CoreHistoryStage.Failed, error = ProviderError.AccountUnavailable)); return@flow
+        }
+        emit(CoreHistoryEvent(chat, command, CoreHistoryStage.Accepted))
+        val result = repository.historyOperation(remote, command) { emit(CoreHistoryEvent(chat, command, CoreHistoryStage.Loading)) }
+        if (currentAccount() != chat.accountId) { emit(CoreHistoryEvent(chat, command, CoreHistoryStage.Canceled)); return@flow }
+        fun id(value: Long?) = value?.takeIf { it != 0L }?.let { TelegramIds.message(chat, it) }
+        emit(CoreHistoryEvent(chat, command, result.stage, id(result.oldest), id(result.newest),
+            id(result.state.unreadMessageId.takeIf { result.state.chatId == remote }), result.state.hasMore, result.state.hasNewer, result.error))
+    }.flowOn(reducerDispatcher)
+    override suspend fun canForward(messages: List<CoreMessageRef>): CoreResult<Boolean> {
+        val chat = messages.firstOrNull()?.id?.chatId ?: return CoreResult.Failure(ProviderError.InvalidSelection)
+        return guarded(chat) { remote ->
+            if (messages.size !in 1..100 || messages.any { it.id.chatId != chat || it.origin != CoreMessageOrigin.Provider || resolve(it) == null })
+                CoreResult.Failure(ProviderError.InvalidSelection)
+            else repository.canForward(remote, messages.map { TelegramIds.remoteMessage(it.id)!! })
+        }
+    }
+    override suspend fun forward(target: CoreChatId, messages: List<CoreMessageRef>) = guarded(target) { destination ->
+        val source = messages.firstOrNull()?.id?.chatId
+        if (source == null || source.accountId != target.accountId || messages.size !in 1..100 || messages.map { it.id }.distinct().size != messages.size ||
+            messages.any { it.id.chatId != source || it.origin != CoreMessageOrigin.Provider || resolve(it) == null }) CoreResult.Failure(ProviderError.InvalidSelection)
+        else sendResult(repository.forwardMessages(TelegramIds.remoteChat(source)!!, messages.map { TelegramIds.remoteMessage(it.id)!! }, destination))
+    }
+    private fun reply(chat: CoreChatId, reply: CoreMessageId?): Boolean = reply == null || (reply.chatId == chat && TelegramIds.remoteMessage(reply) != null)
+    override suspend fun sendPhotos(chat: CoreChatId, photos: List<UploadPhoto>, caption: CoreText, album: Boolean, replyTo: CoreMessageId?) = guarded(chat) { remote ->
+        if (!reply(chat, replyTo)) CoreResult.Failure(ProviderError.InvalidIdentity)
+        else if (!caption.hasValidEntities()) CoreResult.Failure(ProviderError.InvalidFormatting)
+        else {
+            val prepared = photos.mapIndexed { index, photo -> photo.copy(customEmoji = emptyList(), captionEntities = if (index == 0) caption.entities else emptyList()) }
+            val result = repository.sendPhotos(remote, prepared, caption.text, album, replyTo?.let(TelegramIds::remoteMessage))
+            val status = sendResult(result.result)
+            CoreResult.Success(CoreMediaSubmission(result.accepted, error = (status as? CoreResult.Failure)?.error))
+        }
+    }
+    override suspend fun sendExpression(chat: CoreChatId, expression: CoreExpression, replyTo: CoreMessageId?) = guarded(chat) { remote ->
+        if (!reply(chat, replyTo)) return@guarded CoreResult.Failure(ProviderError.InvalidIdentity)
+        fun file(value: String) = value.toIntOrNull()?.takeIf { it > 0 && it.toString() == value }
+        val content = when (expression) {
+            is CoreExpression.Sticker -> ExpressionMessage.Sticker(file(expression.remoteFileId) ?: return@guarded CoreResult.Failure(ProviderError.FileUnavailable), expression.width, expression.height, expression.emoji)
+            is CoreExpression.Animation -> ExpressionMessage.Animation(file(expression.remoteFileId) ?: return@guarded CoreResult.Failure(ProviderError.FileUnavailable), expression.width, expression.height, expression.duration)
+            is CoreExpression.Inline -> ExpressionMessage.Inline(expression.queryId.toLongOrNull() ?: return@guarded CoreResult.Failure(ProviderError.InvalidIdentity), expression.resultId)
+            is CoreExpression.Text -> {
+                if (!expression.content.hasValidEntities()) return@guarded CoreResult.Failure(ProviderError.InvalidFormatting)
+                val editId = expression.editId
+                if (editId != null && (editId.chatId != chat || resolve(CoreMessageRef(editId)) == null))
+                    return@guarded CoreResult.Failure(ProviderError.MessageNotFound)
+                ExpressionMessage.Text(expression.content.text, emptyList(), expression.editId?.let(TelegramIds::remoteMessage), expression.content.entities)
+            }
+        }
+        sendResult(repository.sendExpression(remote, content, replyTo?.let(TelegramIds::remoteMessage)))
+    }
+    override suspend fun sendVoice(chat: CoreChatId, clip: VoiceClip, replyTo: CoreMessageId?) = guarded(chat) { remote ->
+        if (!reply(chat, replyTo)) CoreResult.Failure(ProviderError.InvalidIdentity)
+        else sendResult(repository.sendVoice(remote, clip, replyTo?.let(TelegramIds::remoteMessage)))
+    }
+    override suspend fun sendVideoNote(chat: CoreChatId, clip: VideoNoteClip, replyTo: CoreMessageId?) = guarded(chat) { remote ->
+        if (!reply(chat, replyTo)) CoreResult.Failure(ProviderError.InvalidIdentity) else {
+            val result = repository.sendVideoNote(remote, clip, replyTo?.let(TelegramIds::remoteMessage))
+            val error = (sendResult(result.result) as? CoreResult.Failure)?.error
+            CoreResult.Success(CoreMediaSubmission(if (result.result == SendResult.Sent) 1 else 0, error = error,
+                messageId = result.messageId.takeIf { it != 0L }?.let { TelegramIds.message(chat, it) }, remoteFileId = result.fileId.takeIf { it > 0 }?.toString()))
+        }
+    }
+    override suspend fun cancelUpload(message: CoreMessageRef) = guarded(message.id.chatId) { remote ->
+        val source = resolve(message)
+        if (message.origin != CoreMessageOrigin.Provider || source == null || source.delivery !in listOf(Delivery.Sending, Delivery.Failed) ||
+            source.media?.kind !in listOf(MediaKind.Photo, MediaKind.Document, MediaKind.VideoNote, MediaKind.Sticker, MediaKind.Animation)) CoreResult.Failure(ProviderError.PermissionDenied)
+        else { repository.cancelPhotoSend(remote, source.id); CoreResult.Success(CommandReceipt.Accepted) }
+    }
+    override fun observeTransfers(chat: CoreChatId): Flow<CoreTransferUpdate> = flow {
+        val previous = mutableMapOf<com.vector.core.identity.CoreMessageId, CoreTransferUpdate>()
+        combine(repository.messages, mediaState?.invoke() ?: flowOf(MediaState())) { messages, media -> messages to media }.collect { (messages, media) ->
+            if (currentAccount() != chat.accountId) { previous.clear(); return@collect }
+            val visible = messages.filter { it.chatId.toString() == chat.remoteId && it.outgoing && !it.localCopy && it.media != null }
+            val retained = mutableSetOf<com.vector.core.identity.CoreMessageId>()
+            for (message in visible) {
+                val file = media.files[message.media!!.file.id]?.takeIf { media.authenticated } ?: message.media!!.file
+                val id = TelegramIds.message(chat, message.id); retained += id
+                val stage = when {
+                    message.delivery == Delivery.Failed -> CoreTransferStage.Failed
+                    message.delivery in listOf(Delivery.Sent, Delivery.Read) -> CoreTransferStage.Sent
+                    file.uploading -> CoreTransferStage.Uploading
+                    else -> CoreTransferStage.Sending
+                }
+                val update = CoreTransferUpdate(id, stage, file.uploaded, file.size)
+                if (previous[id] != update) { previous[id] = update; emit(update) }
+            }
+            previous.keys.retainAll(retained)
+        }
     }
     override suspend fun markRead(chat: CoreChatId, messages: List<CoreMessageRef>) = guarded(chat) { remote ->
         if (messages.size !in 1..100 || messages.any { it.id.chatId != chat || it.origin != CoreMessageOrigin.Provider || resolve(it) == null })

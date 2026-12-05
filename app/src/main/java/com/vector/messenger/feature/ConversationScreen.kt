@@ -401,9 +401,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         })
     }
 
-    forwardIds?.let {ids -> viewModel.expressions?.let {client ->
-        SelectionForwardDialog(chatId,ids,chats,client,viewModel::moreChats,onAccepted={selection.clear()},onDismiss={forwardIds=null})
-    }}
+    forwardIds?.let {ids ->
+        SelectionForwardDialog(chatId,ids,chats,status.session,viewModel::canForward,viewModel::forward,viewModel::moreChats,onAccepted={selection.clear()},onDismiss={forwardIds=null})
+    }
     if (galleryOpen) PhotoGalleryPanel(viewModel, selectedPhotos, photoQuality, busy, photoUncertain,
         photoAccessError ?: photoError,
         onSelection = { selectedPhotos = ArrayList(it); if (it.isEmpty()) previewOpen = false },
@@ -456,6 +456,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         sourceBounds={if(liftedMessage in byId)actionSource?.invoke() else null},
         onReleased={liftedMessage=null;actionSource=null},
         loadMore=viewModel::moreChats,onDismiss={actionsFor=null},
+        forward={from,ids,destination -> viewModel.forward(from,ids,destination,status.session)},
         onReply={selected -> editId=null;replyTo=selected.id},
         onEdit={selected -> editId=selected.id;editDraft=TextFieldValue(annotatedEmoji(selected.text,selected.customEmoji),TextRange(selected.text.length))},
         onSelect={selected -> enterSelection(selected.id)},

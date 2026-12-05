@@ -21,7 +21,8 @@ sealed interface ChatUpdate {
     data class Protection(val id: Long, val protected: Boolean) : ChatUpdate
     data class Upsert(val message: Message, val oldId: Long? = null, val isNew: Boolean = false) : ChatUpdate
     data class Content(val chatId: Long, val messageId: Long, val text: String, val media: com.vector.core.media.TelegramMedia? = null,
-        val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(), val providerContentType: String? = null) : ChatUpdate
+        val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(), val providerContentType: String? = null,
+        val formattedText: com.vector.core.model.CoreText? = null) : ChatUpdate
     data class Edited(val chatId: Long, val messageId: Long, val date: Long?) : ChatUpdate
     data class Deleted(val chatId: Long, val ids: List<Long>, val preserved: List<Message> = emptyList()) : ChatUpdate
     data class LocalCopiesChanged(val chatId: Long? = null) : ChatUpdate
@@ -31,9 +32,26 @@ sealed interface ChatUpdate {
         val canSendPhotosOverride: Boolean? = canSendOverride) : ChatUpdate
 }
 enum class MessagingFailure { Network, Unavailable, Forbidden }
-class MessagingException(val failure: MessagingFailure) : Exception("Telegram request failed")
+class MessagingException(val failure: MessagingFailure,
+    val error: com.vector.core.provider.ProviderError = when (failure) {
+        MessagingFailure.Network -> com.vector.core.provider.ProviderError.NetworkUnavailable
+        MessagingFailure.Forbidden -> com.vector.core.provider.ProviderError.PermissionDenied
+        MessagingFailure.Unavailable -> com.vector.core.provider.ProviderError.ProviderFailure
+    }, val outcomeUnknown: Boolean = failure == MessagingFailure.Network) : Exception("Telegram request failed")
+
+fun messagingSendFailure(failure: Exception): SendResult {
+    val error = failure as? MessagingException ?: return SendResult.Failed
+    return when {
+        error.outcomeUnknown -> SendResult.Uncertain
+        error.error == com.vector.core.provider.ProviderError.PermissionDenied -> SendResult.Forbidden
+        error.error == com.vector.core.provider.ProviderError.ProviderFailure -> SendResult.Failed
+        else -> SendResult.Rejected(error.error)
+    }
+}
 
 interface TelegramMessagingClient {
+    suspend fun canForward(chatId: Long, ids: List<Long>): Boolean = throw MessagingException(MessagingFailure.Unavailable)
+    suspend fun forwardMessages(chatId: Long, ids: List<Long>, destination: Long): List<Message> = throw MessagingException(MessagingFailure.Unavailable)
     suspend fun deletionPermission(chatId: Long, messageId: Long): MessageDeletePermissions = throw MessagingException(MessagingFailure.Unavailable)
     suspend fun deleteMessages(chatId: Long, ids: List<Long>, revoke: Boolean) { throw MessagingException(MessagingFailure.Unavailable) }
     suspend fun sendExpression(chatId: Long, content: com.vector.core.media.ExpressionMessage, replyTo: Long?): Message = throw MessagingException(MessagingFailure.Unavailable)

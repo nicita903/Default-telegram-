@@ -36,7 +36,7 @@ docs/            Feature reports, screenshots and performance evidence
 .github/         Android compilation workflow and contribution templates
 ```
 
-The existing session repository remains authoritative. DefaultCore lives inside `:core` and routes the unified chat stream, loaded message window, text/reply sending, editing, deletion, reaction submission, visibility reads and conversation paging through a Telegram adapter over that repository. Existing Compose rendering and rich-media operations retain their current implementations. Forwarding and other unintegrated core commands return unsupported. Next steps are focused capability adapters and gradual consumer migration; future providers require separate research and implementation.
+The existing session repository remains authoritative. DefaultCore lives inside `:core` and routes the unified chat stream, loaded message window, text/reply sending, editing, deletion, reaction submission, visibility reads and conversation paging through a Telegram adapter over that repository. Existing Compose rendering is preserved. DefaultCore 1.1 also routes native Telegram forwarding, photos/albums/original files, stickers/GIFs/inline results, formatted/custom-emoji text, voice, video notes and upload cancellation. History results await the existing page job. Regular video-file sending and cross-provider forwarding remain unsupported. Next steps are device validation and focused capability extensions; future providers require separate research and implementation.
 
 ## Build and install
 

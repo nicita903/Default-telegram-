@@ -7,7 +7,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
 
 enum class CoreCapability { Text, Media, Stickers, CustomEmoji, Animations, Reactions, Editing, Forwarding,
-    Deletion, DeleteForEveryone, VoiceMessages, VoiceCalls, VideoCalls, Stories, MessagePinning, History, ReadReceipts }
+    Deletion, DeleteForEveryone, VoiceMessages, VoiceCalls, VideoCalls, Stories, MessagePinning, History, ReadReceipts,
+    Photos, Videos, VideoNotes, FormattedText, InlineResults, UploadCancellation }
 data class ProviderCapabilities(val supported: Set<CoreCapability>) {
     operator fun contains(capability: CoreCapability) = capability in supported
 }
@@ -15,7 +16,25 @@ enum class ProviderConnectionState { Disconnected, Connecting, Connected, Reconn
 enum class ProviderLifecycle { BorrowedApplicationSession }
 enum class ProviderError { NetworkUnavailable, AuthenticationRequired, PermissionDenied, UnsupportedOperation,
     MessageNotFound, ChatNotFound, AccountUnavailable, ProviderUnavailable, RateLimited, ProviderFailure,
-    InvalidIdentity, InvalidSelection, EmptyText, TextTooLong, OutcomeUnknown }
+    InvalidIdentity, InvalidSelection, EmptyText, TextTooLong, OutcomeUnknown, InvalidFormatting, UnsupportedMedia,
+    FileUnavailable, UploadFailed, Busy }
+/** Fixed UI descriptions; never native error text or message/file contents. */
+fun ProviderError.description(): String = when (this) {
+    ProviderError.NetworkUnavailable -> "The network is unavailable. Check your connection."
+    ProviderError.AuthenticationRequired, ProviderError.AccountUnavailable -> "This account is unavailable. Reopen the conversation after signing in."
+    ProviderError.PermissionDenied -> "Telegram does not permit this operation. Check message and chat permissions."
+    ProviderError.RateLimited -> "Telegram has limited this operation. Wait before trying again."
+    ProviderError.FileUnavailable -> "The prepared file is unavailable. Select or record it again."
+    ProviderError.UploadFailed -> "The upload failed. Check its current state before retrying."
+    ProviderError.UnsupportedMedia -> "This media type is not supported by this sender."
+    ProviderError.UnsupportedOperation -> "This operation is not supported by this provider."
+    ProviderError.OutcomeUnknown -> "The outcome is unknown. Check the destination before retrying; messages may already have been accepted."
+    ProviderError.InvalidFormatting -> "The text formatting is invalid. Edit the text and try again."
+    ProviderError.MessageNotFound -> "The message is no longer available."
+    ProviderError.ChatNotFound -> "This conversation is unavailable."
+    ProviderError.Busy -> "Another operation is in progress."
+    else -> "The operation was not confirmed. Check the conversation and permissions before retrying."
+}
 sealed interface CoreResult<out T> {
     data class Success<T>(val value: T) : CoreResult<T>
     data class Failure(val error: ProviderError, val publicMessage: String? = null) : CoreResult<Nothing>
@@ -51,6 +70,7 @@ interface MessageReactions {
     suspend fun react(message: CoreMessageRef, reaction: String): CoreResult<CommandReceipt>
 }
 interface MessageForwarding {
+    suspend fun canForward(messages: List<CoreMessageRef>): CoreResult<Boolean>
     suspend fun forward(target: CoreChatId, messages: List<CoreMessageRef>): CoreResult<CommandReceipt>
 }
 interface ConversationCommands {

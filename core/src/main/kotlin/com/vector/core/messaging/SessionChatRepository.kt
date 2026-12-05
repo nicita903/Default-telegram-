@@ -2,6 +2,7 @@ package com.vector.core.messaging
 
 import com.vector.core.*
 import com.vector.core.auth.*
+import com.vector.core.provider.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 
@@ -160,7 +161,9 @@ class SessionChatRepository(
             atLatest = false
             historyState.update { it.copy(atLatest = false) }
         }
-        if (event && !atLatest && newNewest) return
+        // While the opening page is in flight, retain update overlays in this same
+        // bounded window so a stale fetched snapshot cannot erase edits/deletions.
+        if (event && !atLatest && newNewest && !history.value.initializing) return
         val record = records[message.chatId]
         if (record != null && access[record.peerId to record.supergroup]?.restricted == true) return
         if (event) { revision++; versions[message.id] = revision }
@@ -231,7 +234,7 @@ class SessionChatRepository(
                     })) }
                 if (retainedChat == update.chatId) {
                     revision++; versions[update.messageId] = revision
-                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji, providerContentType = update.providerContentType ?: it.providerContentType) }; publishMessages()
+                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji, providerContentType = update.providerContentType ?: it.providerContentType, formattedText = update.formattedText) }; publishMessages()
                 }
             }
             is ChatUpdate.Edited -> if (retainedChat == update.chatId) {
@@ -335,6 +338,73 @@ class SessionChatRepository(
         historyState.update { it.copy(loading = false) }
         sessionScope?.launch { try { client.closeChat(chatId) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
+    /** Await the existing job, never fetch a second page or cache. Cancellation of this
+     * observer does not take ownership of the session job; explicit Close still cancels it. */
+    override suspend fun historyOperation(chatId: Long, command: HistoryCommand, loading: suspend () -> Unit): RepositoryHistoryResult {
+        val session = epoch
+        fun result(stage: CoreHistoryStage, error: ProviderError? = null): RepositoryHistoryResult {
+            val same = retainedChat == chatId && session == epoch
+            return RepositoryHistoryResult(stage, history.value.takeIf { same && it.chatId == chatId } ?: HistoryState(chatId),
+                window.keys.minOrNull().takeIf { same }, window.keys.maxOrNull().takeIf { same }, error)
+        }
+        if (!live) return result(CoreHistoryStage.Failed, ProviderError.AuthenticationRequired)
+        if (command == HistoryCommand.Close) { closeConversation(chatId); return result(CoreHistoryStage.Canceled) }
+        if (command in listOf(HistoryCommand.Older, HistoryCommand.Newer) && active != chatId)
+            return result(CoreHistoryStage.Failed, ProviderError.ChatNotFound)
+        if (command in listOf(HistoryCommand.Older, HistoryCommand.Newer) && historyJob?.isActive == true)
+            return result(CoreHistoryStage.Failed, ProviderError.Busy)
+        if ((command == HistoryCommand.Older && !history.value.hasMore) || (command == HistoryCommand.Newer && !history.value.hasNewer))
+            return result(CoreHistoryStage.Boundary)
+        when (command) {
+            HistoryCommand.Open -> openConversation(chatId)
+            HistoryCommand.Older -> loadOlder(chatId)
+            HistoryCommand.Newer -> loadNewer(chatId)
+            HistoryCommand.Latest -> latest(chatId)
+            HistoryCommand.Close -> Unit
+        }
+        val job = historyJob
+        if (job?.isActive == true) { loading(); job.join() }
+        currentCoroutineContext().ensureActive()
+        if (session != epoch || active != chatId || historyJob !== job)
+            return result(CoreHistoryStage.Canceled)
+        if (history.value.error != null) return result(CoreHistoryStage.Failed, history.value.errorCode ?: ProviderError.ProviderFailure)
+        if (job?.isCancelled == true) return result(CoreHistoryStage.Canceled)
+        val boundary = when (command) {
+            HistoryCommand.Older -> !history.value.hasMore
+            HistoryCommand.Newer -> !history.value.hasNewer
+            else -> window.isEmpty()
+        }
+        return result(if (boundary) CoreHistoryStage.Boundary else CoreHistoryStage.PageLoaded)
+    }
+    private fun forwardSelection(chatId: Long, ids: List<Long>): Boolean = live && retainedChat == chatId &&
+        ids.size in 1..100 && ids.distinct().size == ids.size && records[chatId]?.chat?.protectedContent != true &&
+        ids.all { id -> window[id]?.let { it.chatId == chatId && !it.localCopy && !it.restricted &&
+            it.delivery in listOf(Delivery.Received, Delivery.Sent, Delivery.Read) } == true }
+    override suspend fun canForward(chatId: Long, ids: List<Long>): CoreResult<Boolean> {
+        if (!forwardSelection(chatId, ids)) return CoreResult.Failure(ProviderError.PermissionDenied)
+        val session = epoch
+        return try {
+            val allowed = client.canForward(chatId, ids)
+            if (session != epoch || !forwardSelection(chatId, ids)) CoreResult.Failure(ProviderError.AccountUnavailable)
+            else CoreResult.Success(allowed)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { CoreResult.Failure((failure as? MessagingException)?.error ?: ProviderError.ProviderFailure) }
+    }
+    override suspend fun forwardMessages(from: Long, ids: List<Long>, destination: Long): SendResult {
+        if (!forwardSelection(from, ids)) return SendResult.Forbidden
+        if (!sends.add(destination)) return SendResult.Rejected(ProviderError.Busy)
+        val session = epoch
+        return try {
+            val sent = client.forwardMessages(from, ids.sorted(), destination)
+            currentCoroutineContext().ensureActive()
+            if (session != epoch || !live) return SendResult.Uncertain
+            sent.forEach { put(it); outgoingEvents.tryEmit(it) }; publishMessages()
+            sent.firstOrNull()?.let(::accepted)
+            if (sent.size != ids.size || sent.any { it.delivery == Delivery.Failed }) SendResult.Uncertain else SendResult.Sent
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { messagingSendFailure(failure) }
+        finally { if (session == epoch) sends.remove(destination) }
+    }
     private fun loadInitial(chatId: Long, latest: Boolean) {
         if (records[chatId]?.let { access[it.peerId to it.supergroup]?.restricted } == true) {
             historyState.value = HistoryState(chatId, hasMore = false, error = "Content unavailable in this client.")
@@ -374,7 +444,11 @@ class SessionChatRepository(
                 }
                 if (opening.isEmpty()) client.history(chatId, 0, PAGE).forEach { opening[it.id] = it }
                 ensureActive(); if (generation != historyGeneration || active != chatId) return@launch
-                atLatest = unread == 0 || (record?.lastMessageId ?: 0L).let { it > 0 && opening.containsKey(it) }
+                atLatest = unread == 0 || (opening.isEmpty() && (record?.lastMessageId ?: 0L) == 0L) ||
+                    (record?.lastMessageId ?: 0L).let { it > 0 && opening.containsKey(it) }
+                // Do not stitch distant live arrivals onto an older unread page. Only
+                // overlays for IDs present in that page participate in its publication.
+                if (!atLatest) window.keys.retainAll(opening.keys)
                 // A fetched page may predate a deletion/content update delivered while awaiting it.
                 opening.values.forEach {if((versions[it.id] ?: 0)<=startedAt)put(it,event=false)}
                 publishMessages()
@@ -382,9 +456,9 @@ class SessionChatRepository(
                     initialMessageId = target ?: if (unread > 0) opening.keys.minOrNull() else null,
                     unreadMessageId = target, initialUnreadCount = if (target != null) unread else 0, hasNewer = !atLatest)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (failure: Exception) {
                 if (generation == historyGeneration) historyState.value = HistoryState(chatId,
-                    error = "Unable to load the opening position. Tap to retry.", initializing = false, atLatest = false)
+                    error = "Unable to load the opening position. Tap to retry.", initializing = false, atLatest = false, errorCode = (failure as? MessagingException)?.error ?: ProviderError.ProviderFailure)
             }
         }
     }
@@ -411,7 +485,7 @@ class SessionChatRepository(
                 publishMessages(newer = true)
                 historyState.update { it.copy(loading = false, hasMore = true, hasNewer = !atLatest, atLatest = atLatest) }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (generation == historyGeneration) historyState.update { it.copy(loading = false, error = "Unable to load newer messages. Tap to retry.") } }
+            catch (failure: Exception) { if (generation == historyGeneration) historyState.update { it.copy(loading = false, error = "Unable to load newer messages. Tap to retry.", errorCode = (failure as? MessagingException)?.error ?: ProviderError.ProviderFailure) } }
         }
     }
     override fun loadOlder(chatId: Long) {
@@ -445,7 +519,7 @@ class SessionChatRepository(
                 publishMessages(older = from != 0L)
                 historyState.update { it.copy(chatId = chatId, loading = false, hasMore = newIds, atLatest = atLatest, hasNewer = !atLatest) }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (generation == historyGeneration) historyState.update { it.copy(chatId = chatId, loading = false, error = "Unable to load messages. Tap to retry.", atLatest = atLatest) } }
+            catch (failure: Exception) { if (generation == historyGeneration) historyState.update { it.copy(chatId = chatId, loading = false, error = "Unable to load messages. Tap to retry.", atLatest = atLatest, errorCode = (failure as? MessagingException)?.error ?: ProviderError.ProviderFailure) } }
         }
     }
     override suspend fun sendExpression(chatId: Long, content: com.vector.core.media.ExpressionMessage, replyTo: Long?): SendResult {
@@ -457,14 +531,10 @@ class SessionChatRepository(
         return try {
             val message = client.sendExpression(chatId, content, replyTo)
             currentCoroutineContext().ensureActive()
-            if (!live || session != epoch) SendResult.MissingChat
+            if (!live || session != epoch) SendResult.Uncertain
             else { put(message); publishMessages(); accepted(message); SendResult.Sent }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { when ((failure as? MessagingException)?.failure) {
-            MessagingFailure.Network -> SendResult.Uncertain
-            MessagingFailure.Forbidden -> SendResult.Forbidden
-            else -> SendResult.Failed
-        } } finally { if (session == epoch) sends.remove(chatId) }
+        catch (failure: Exception) { messagingSendFailure(failure) } finally { if (session == epoch) sends.remove(chatId) }
     }
 
     override suspend fun send(chatId: Long, text: String, replyTo: Long?, attachment: Attachment?): SendResult {
@@ -479,10 +549,10 @@ class SessionChatRepository(
         return try {
             val message = client.sendText(chatId, text, replyTo)
             currentCoroutineContext().ensureActive()
-            if (!live || session != epoch) SendResult.MissingChat
+            if (!live || session != epoch) SendResult.Uncertain
             else { put(message); publishMessages(); accepted(message); SendResult.Sent }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { if ((failure as? MessagingException)?.failure == MessagingFailure.Network) SendResult.Uncertain else SendResult.Failed }
+        catch (failure: Exception) { messagingSendFailure(failure) }
         finally { if (session == epoch) sends.remove(chatId) }
     }
     override suspend fun sendPhotos(chatId: Long, photos: List<com.vector.core.media.UploadPhoto>, caption: String, album: Boolean, replyTo: Long?): com.vector.core.media.PhotoSendResult {
@@ -501,21 +571,17 @@ class SessionChatRepository(
             for (batch in batches) {
                 currentCoroutineContext().ensureActive()
                 if (!live || session != epoch) return result(SendResult.MissingChat, accepted)
-                val sent = client.sendPhotos(chatId, if (accepted == 0) batch else batch.map { it.copy(customEmoji = emptyList()) },
+                val sent = client.sendPhotos(chatId, if (accepted == 0) batch else batch.map { it.copy(customEmoji = emptyList(), captionEntities = emptyList()) },
                     if (accepted == 0) caption else "", if (accepted == 0) replyTo else null)
                 currentCoroutineContext().ensureActive()
-                if (!live || session != epoch) return result(SendResult.MissingChat, accepted)
+                if (!live || session != epoch) return result(SendResult.Uncertain, accepted)
                 sent.forEach { put(it) }; publishMessages()
                 if (accepted == 0) sent.firstOrNull()?.let { this.accepted(it) }
                 accepted += batch.size
             }
             result(SendResult.Sent, accepted)
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { result(when ((failure as? MessagingException)?.failure) {
-            MessagingFailure.Network -> SendResult.Uncertain
-            MessagingFailure.Forbidden -> SendResult.Forbidden
-            else -> SendResult.Failed
-        }, accepted) }
+        catch (failure: Exception) { result(messagingSendFailure(failure), accepted) }
         finally { if (session == epoch) sends.remove(chatId) }
     }
     override fun cancelPhotoSend(chatId: Long, messageId: Long) {
@@ -555,10 +621,10 @@ class SessionChatRepository(
         return try {
             val message = client.editText(chatId, messageId, text)
             currentCoroutineContext().ensureActive()
-            if (!live || session != epoch) SendResult.MissingChat
+            if (!live || session != epoch) SendResult.Uncertain
             else { put(message); publishMessages(); confirmation(chatId); SendResult.Sent }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { if ((failure as? MessagingException)?.failure == MessagingFailure.Forbidden) SendResult.Forbidden else SendResult.Failed }
+        catch (failure: Exception) { messagingSendFailure(failure) }
         finally { if (session == epoch) sends.remove(chatId) }
     }
     override suspend fun sendVideoNote(chatId: Long, clip: com.vector.core.media.VideoNoteClip, replyTo: Long?): com.vector.core.media.VideoNoteSubmission {
@@ -570,12 +636,11 @@ class SessionChatRepository(
         return try {
             val message = client.sendVideoNote(chatId, clip, replyTo)
             currentCoroutineContext().ensureActive()
-            if (!live || session != epoch) result(SendResult.MissingChat)
+            if (!live || session != epoch) result(SendResult.Uncertain)
             else { put(message); publishMessages(); accepted(message); outgoingEvents.tryEmit(message)
                 com.vector.core.media.VideoNoteSubmission(SendResult.Sent, message.id, message.media?.file?.id ?: 0) }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { result(when ((failure as? MessagingException)?.failure) {
-            MessagingFailure.Network -> SendResult.Uncertain; MessagingFailure.Forbidden -> SendResult.Forbidden; else -> SendResult.Failed }) }
+        catch (failure: Exception) { result(messagingSendFailure(failure)) }
         finally { if (session == epoch) sends.remove(chatId) }
     }
     override suspend fun sendVoice(chatId: Long, clip: com.vector.core.audio.VoiceClip, replyTo: Long?): SendResult {
@@ -588,10 +653,10 @@ class SessionChatRepository(
         return try {
             val message = client.sendVoice(chatId, clip, replyTo)
             currentCoroutineContext().ensureActive()
-            if (!live || session != epoch) SendResult.MissingChat
+            if (!live || session != epoch) SendResult.Uncertain
             else { put(message); publishMessages(); accepted(message); SendResult.Sent }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { if ((failure as? MessagingException)?.failure == MessagingFailure.Network) SendResult.Uncertain else SendResult.Failed }
+        catch (failure: Exception) { messagingSendFailure(failure) }
         finally { if (session == epoch) sends.remove(chatId) }
     }
     override fun retry(chatId: Long, messageId: Long) {

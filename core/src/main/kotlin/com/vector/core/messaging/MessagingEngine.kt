@@ -101,12 +101,76 @@ class MessagingEngine(
         }
     }
     suspend fun forward(target: CoreChatId, messages: List<CoreMessageRef>): CoreResult<CommandReceipt> {
-        if (messages.isEmpty() || messages.any { it.id.chatId.accountId != target.accountId || it.origin != CoreMessageOrigin.Provider })
+        if (messages.isEmpty() || !validSelection(messages.first().id.chatId, messages) || messages.any { it.id.chatId.accountId != target.accountId || it.origin != CoreMessageOrigin.Provider })
             return failure(ProviderError.InvalidSelection)
         return route(target.accountId, CoreCapability.Forwarding) {
             (it as? MessageForwarding)?.forward(target, messages) ?: CoreResult.Failure(ProviderError.UnsupportedOperation)
         }
     }
+    suspend fun canForward(messages: List<CoreMessageRef>): CoreResult<Boolean> {
+        if (messages.isEmpty() || !validSelection(messages.first().id.chatId, messages) || messages.any { it.origin != CoreMessageOrigin.Provider }) return failure(ProviderError.InvalidSelection)
+        return route(messages.first().id.chatId.accountId, CoreCapability.Forwarding) {
+            (it as? MessageForwarding)?.canForward(messages) ?: CoreResult.Failure(ProviderError.UnsupportedOperation)
+        }
+    }
+    private fun validReply(chat: CoreChatId, reply: CoreMessageId?) = reply == null || reply.chatId == chat
+    suspend fun sendPhotos(chat: CoreChatId, photos: List<com.vector.core.media.UploadPhoto>, caption: CoreText,
+        album: Boolean, replyTo: CoreMessageId? = null): CoreResult<CoreMediaSubmission> {
+        if (!validReply(chat, replyTo)) return failure(ProviderError.InvalidIdentity)
+        if (!caption.hasValidEntities()) return failure(ProviderError.InvalidFormatting)
+        return route(chat.accountId, CoreCapability.Photos) {
+            (it as? PhotoMessaging)?.sendPhotos(chat, photos, caption, album, replyTo) ?: CoreResult.Failure(ProviderError.UnsupportedOperation)
+        }
+    }
+    suspend fun sendExpression(chat: CoreChatId, expression: CoreExpression, replyTo: CoreMessageId? = null): CoreResult<CommandReceipt> {
+        if (!validReply(chat, replyTo)) return failure(ProviderError.InvalidIdentity)
+        val capability = when (expression) {
+            is CoreExpression.Sticker -> CoreCapability.Stickers
+            is CoreExpression.Animation -> CoreCapability.Animations
+            is CoreExpression.Inline -> CoreCapability.InlineResults
+            is CoreExpression.Text -> {
+                if (!expression.content.hasValidEntities()) return failure(ProviderError.InvalidFormatting)
+                if (expression.editId != null && expression.editId.chatId != chat) return failure(ProviderError.InvalidIdentity)
+                if (expression.content.entities.any { it.type == "customEmoji" }) CoreCapability.CustomEmoji else CoreCapability.FormattedText
+            }
+        }
+        return route(chat.accountId, capability) {
+            (it as? ExpressionMessaging)?.sendExpression(chat, expression, replyTo) ?: CoreResult.Failure(ProviderError.UnsupportedOperation)
+        }
+    }
+    suspend fun sendVoice(chat: CoreChatId, clip: com.vector.core.audio.VoiceClip, replyTo: CoreMessageId? = null): CoreResult<CommandReceipt> {
+        if (!validReply(chat, replyTo)) return failure(ProviderError.InvalidIdentity)
+        return route(chat.accountId, CoreCapability.VoiceMessages) {
+            (it as? VoiceMessaging)?.sendVoice(chat, clip, replyTo) ?: CoreResult.Failure(ProviderError.UnsupportedOperation)
+        }
+    }
+    suspend fun sendVideoNote(chat: CoreChatId, clip: com.vector.core.media.VideoNoteClip, replyTo: CoreMessageId? = null): CoreResult<CoreMediaSubmission> {
+        if (!validReply(chat, replyTo)) return failure(ProviderError.InvalidIdentity)
+        return route(chat.accountId, CoreCapability.VideoNotes) {
+            (it as? VideoNoteMessaging)?.sendVideoNote(chat, clip, replyTo) ?: CoreResult.Failure(ProviderError.UnsupportedOperation)
+        }
+    }
+    suspend fun cancelUpload(message: CoreMessageRef): CoreResult<CommandReceipt> {
+        if (message.origin != CoreMessageOrigin.Provider) return failure(ProviderError.PermissionDenied)
+        return route(message.id.chatId.accountId, CoreCapability.UploadCancellation) {
+            (it as? UploadOperations)?.cancelUpload(message) ?: CoreResult.Failure(ProviderError.UnsupportedOperation)
+        }
+    }
+    fun observeTransfers(chat: CoreChatId): Flow<CoreTransferUpdate> = registry.providers.flatMapLatest { providers ->
+        (providers[chat.accountId.providerId] as? UploadOperations)?.observeTransfers(chat) ?: emptyFlow()
+    }.let(diagnostics::observe)
+    fun loadHistory(chat: CoreChatId, command: HistoryCommand): Flow<CoreHistoryEvent> = flow {
+        when (val provider = route(chat.accountId, CoreCapability.History) {
+            if (it is HistoryOperations) CoreResult.Success(it) else CoreResult.Failure(ProviderError.UnsupportedOperation)
+        }) {
+            is CoreResult.Failure -> emit(CoreHistoryEvent(chat, command, CoreHistoryStage.Failed, error = provider.error))
+            is CoreResult.Success -> emitAll(provider.value.loadHistory(chat, command).catch { failure ->
+                if (failure is CancellationException) throw failure
+                diagnostics.error(ProviderError.ProviderFailure)
+                emit(CoreHistoryEvent(chat, command, CoreHistoryStage.Failed, error = ProviderError.ProviderFailure))
+            })
+        }
+    }.let(diagnostics::observe)
     suspend fun history(chat: CoreChatId, command: HistoryCommand): CoreResult<CommandReceipt> = route(chat.accountId, CoreCapability.History) {
         (it as? ConversationCommands)?.history(chat, command) ?: CoreResult.Failure(ProviderError.UnsupportedOperation)
     }

@@ -30,6 +30,7 @@ data class Message(
     val localCopy: Boolean = false, val localHighlight: Boolean = true, val localPhoto: Boolean = false,
     val localMediaUnavailable: String? = null,
     val providerContentType: String? = null, val editedAtEpochSeconds: Long? = null, val forwarded: Boolean = false,
+    val formattedText: com.vector.core.model.CoreText? = null,
 ) { override fun toString() = "Message([redacted])" }
 data class GhostPreferences(
     val suppressTyping: Boolean = false, val suppressRecording: Boolean = false,
@@ -51,6 +52,7 @@ fun filterChats(chats: List<Chat>, query: String, filter: ChatFilter): List<Chat
 }
 
 sealed interface SendResult {
+    data class Rejected(val error: com.vector.core.provider.ProviderError) : SendResult
     data object Sent : SendResult
     data object Empty : SendResult
     data object TooLong : SendResult

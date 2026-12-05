@@ -97,6 +97,7 @@ internal fun mapTelegramMessage(json: JSONObject): Message {
         media = if (blocked) null else mapTelegramMedia(content),
         mediaAlbumId = json.exactLong("media_album_id"),
         customEmoji = if (blocked) emptyList() else mapCustomEmoji(content),
+        formattedText = if (blocked) null else mapFormattedText(content),
         reactions = if (blocked) emptyList() else mapMessageReactions(json.optJSONObject("interaction_info")),
         senderIsChat = json.optJSONObject("sender_id")?.optString("@type") == "messageSenderChat",
         providerContentType = content.optString("@type").takeIf { it.isNotBlank() },
@@ -163,7 +164,7 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
         "updateChatHasProtectedContent" -> ChatUpdate.Protection(id, json.optBoolean("has_protected_content"))
         "updateNewMessage" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), isNew = true)
         "updateMessageSendSucceeded", "updateMessageSendFailed" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), json.optLong("old_message_id"))
-        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it), it.optString("@type").takeIf(String::isNotBlank)) }
+        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it), it.optString("@type").takeIf(String::isNotBlank), mapFormattedText(it)) }
         "updateMessageEdited" -> ChatUpdate.Edited(id, json.optLong("message_id"), json.optLong("edit_date").takeIf { it > 0 })
         "updateMessageInteractionInfo" -> ChatUpdate.Reactions(id, json.optLong("message_id"), mapMessageReactions(json.optJSONObject("interaction_info")))
         "updateDeleteMessages" -> if (json.optBoolean("is_permanent") && !json.optBoolean("from_cache")) ChatUpdate.Deleted(id,
