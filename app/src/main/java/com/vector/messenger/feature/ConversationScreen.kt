@@ -89,6 +89,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     var attachmentUri by rememberSaveable(chatId, status.session) { mutableStateOf<String?>(null) }
     var attachmentName by rememberSaveable(chatId, status.session) { mutableStateOf<String?>(null) }
     var attachmentMime by rememberSaveable(chatId, status.session) { mutableStateOf<String?>(null) }
+    var documentPickerOwner by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }
     var fileError by remember(status.session) { mutableStateOf<String?>(null) }
     var actionsFor by remember(status.session) { mutableStateOf<Long?>(null) }
     var actionAnchor by remember(chatId,status.session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
@@ -170,6 +171,32 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         viewModel.consumeChatTool(request)
     }
     val scope = rememberCoroutineScope()
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val owner = documentPickerOwner
+            documentPickerOwner = null
+            if (owner == null || viewModel.status.value.session != owner) return@rememberLauncherForActivityResult
+            scope.launch {
+                try {
+                    val metadata = withContext(Dispatchers.IO) {
+                        // Some providers offer only a temporary grant; it is still usable now.
+                        try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                        catch (_: SecurityException) { }
+                        val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
+                        } ?: "Document"
+                        name to (context.contentResolver.getType(uri) ?: "application/octet-stream")
+                    }
+                    if (viewModel.status.value.session == owner) {
+                        attachmentUri?.takeIf { it != uri.toString() }?.let { viewModel.releasePhotoSelection(listOf(it)) }
+                        attachmentUri = uri.toString(); attachmentName = metadata.first; attachmentMime = metadata.second
+                        fileError = null
+                    } else viewModel.releasePhotoSelection(listOf(uri.toString()))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                catch (_: Exception) { if (viewModel.status.value.session == owner) fileError = "Unable to read this document. Select it again." }
+            }
+        }
+    }
     val colors = DefaultDesign.colors
     val selectionHaptic=LocalHapticFeedback.current
     val selectionAppearance=LocalAppearance.current
@@ -359,7 +386,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
             contextText = if (editId != null) "" else reply?.let { it.text.ifEmpty { it.attachment?.name ?: it.media?.name.orEmpty() } }.orEmpty(),
             onCancelContext = { if (editId != null) { editId = null; editDraft = TextFieldValue() } else replyTo = null },
             attachmentName = attachmentName,
-            onRemoveAttachment = { attachmentUri = null; attachmentName = null; attachmentMime = null },
+            onRemoveAttachment = { attachmentUri?.let { viewModel.releasePhotoSelection(listOf(it)) }; attachmentUri = null; attachmentName = null; attachmentMime = null },
             error = fileError ?: error,
             onAttach = {
                 attachmentKeyboard?.hide()
@@ -392,11 +419,14 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                         // Preserve any draft/context entered while TDLib accepts the submission.
                         if (draft.text == submittedDraft) draft = TextFieldValue()
                         if (replyTo == submittedReply) replyTo = null
-                        if (attachmentUri == submittedUri) { attachmentUri = null; attachmentName = null; attachmentMime = null }
+                        if (attachmentUri == submittedUri) {
+                            submittedUri?.let { viewModel.releasePhotoSelection(listOf(it)) }
+                            attachmentUri = null; attachmentName = null; attachmentMime = null
+                        }
                     }
                     if (draft.customEmoji().isNotEmpty() && attachment == null) viewModel.sendExpression(chatId,
                         ExpressionMessage.Text(submittedDraft, draft.customEmoji()), submittedReply, sent)
-                    else viewModel.send(chatId, submittedDraft, submittedReply, attachment, sent)
+                    else viewModel.send(chatId, submittedDraft, submittedReply, attachment, draft.customEmoji(), sent)
                 }
             },
         )
@@ -410,7 +440,13 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         photoAccessError ?: photoError,
         onSelection = { selectedPhotos = ArrayList(it); if (it.isEmpty()) previewOpen = false },
         onPreview = { previewInitial = it; previewOpen = true }, onSend = ::sendSelectedPhotos,
-        onDismiss = { galleryOpen = false; previewOpen = false; selectedPhotos = arrayListOf(); viewModel.clearPhotoError() })
+        onDismiss = { galleryOpen = false; previewOpen = false; selectedPhotos = arrayListOf(); viewModel.clearPhotoError() },
+        onDocument = if (status.live && chat?.canSendDocuments == true) ({
+            galleryOpen = false; previewOpen = false; selectedPhotos = arrayListOf()
+            documentPickerOwner = status.session
+            try { documentPicker.launch(arrayOf("*/*")) }
+            catch (_: ActivityNotFoundException) { fileError = "No document picker is available on this device." }
+        }) else null)
     if (galleryOpen && previewOpen && selectedPhotos.isNotEmpty()) PhotoSendPreview(selectedPhotos, photoRichCaption, photoAlbum, busy, photoUncertain,
         photoAccessError ?: photoError, viewModel,
         onCaption = { photoRichCaption = it; photoCaption = it.text; viewModel.clearPhotoError() }, onAlbum = { photoAlbum = it },

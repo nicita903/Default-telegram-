@@ -50,9 +50,11 @@ fun AuthenticationDialog(viewModel: AuthenticationViewModel, profile: ProfileVie
 @Composable
 internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Unit, start: () -> Unit, onClose: () -> Unit,
     profileState: ProfileState = ProfileState(authenticated = true, loading = true), refreshProfile: () -> Unit = {}) {
-    val step = state.step
+    var changingNumber by remember { mutableStateOf(false) }
+    LaunchedEffect(state.stepRevision, state.step::class) { changingNumber = false }
+    val step = if (changingNumber) AuthStep.Phone else state.step
     // Authentication input is deliberately not rememberSaveable and never enters a SavedStateHandle.
-    var input by remember(step) { mutableStateOf("") }
+    var input by remember(step::class) { mutableStateOf("") }
     var logoutConfirmation by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -86,26 +88,39 @@ internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Uni
                 )
                 Button(enabled = (if (step is AuthStep.Password) input.isNotEmpty() else input.isNotBlank()) && !state.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), onClick = {
                     val value = input
-                    input = ""
+                    if (step != AuthStep.Phone) input = ""
                     submit(when (step) {
-                        AuthStep.Phone -> AuthAction.Phone(value.replace(" ", "").replace("-", ""))
+                        AuthStep.Phone -> AuthAction.Phone(normalizePhoneNumber(value))
                         is AuthStep.Code -> AuthAction.Code(value.trim())
                         is AuthStep.Password -> AuthAction.Password(value)
                         AuthStep.Email -> AuthAction.Email(value.trim())
                         else -> AuthAction.EmailCode(value.trim())
                     })
-                }) { Text(if (state.busy) "Checking…" else "Continue") }
-                if (step == AuthStep.Phone) TextButton(enabled = !state.busy, onClick = { input = ""; submit(AuthAction.Qr) }) { Text("Sign in with a QR code") }
-                if ((step is AuthStep.Code && step.canResend) || step is AuthStep.EmailCode) {
-                    TextButton(enabled = !state.busy, onClick = { submit(AuthAction.Resend) }) { Text("Request another code") }
-                    Text("Telegram enforces the resend waiting period.", style = MaterialTheme.typography.bodySmall)
+                }) {
+                    if (state.busy) CircularProgressIndicator(Modifier.size(16.dp).padding(end = 4.dp), strokeWidth = 2.dp)
+                    Text(if (state.busy) "Checking…" else "Continue")
                 }
+                // Use the actual TDLib step, including when a local change-number form is open.
+                // Keep displaying it until WaitOtherDeviceConfirmation supplies a native link.
+                if (state.step.canStartQr() && (step == AuthStep.Phone || step is AuthStep.Code))
+                    TextButton(enabled = !state.busy, onClick = { submit(AuthAction.Qr) }) { Text("Sign in with a QR code") }
+                if ((step is AuthStep.Code && step.canResend) || step is AuthStep.EmailCode) {
+                    TextButton(enabled = !state.busy && state.resendSeconds == 0, onClick = { submit(AuthAction.Resend) }) {
+                        Text(if (state.resendSeconds > 0) "Request another code in ${state.resendSeconds}s" else "Request another code")
+                    }
+                    Text((step as? AuthStep.Code)?.nextDelivery?.let { "Next method: $it. Telegram controls its availability." }
+                        ?: "Telegram controls resend availability.", style = MaterialTheme.typography.bodySmall)
+                }
+                if (step is AuthStep.Code && !step.canResend)
+                    Text("Telegram hasn't offered another verification option.", style = MaterialTheme.typography.bodySmall)
+                if (step.canChangeNumber()) TextButton(enabled = !state.busy, onClick = { changingNumber = true }) { Text("Change phone number") }
                 Text("Enter verification details only here. They are not saved or written to logs.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             is AuthStep.Qr -> {
                 Text("Scan to sign in", style = MaterialTheme.typography.headlineSmall)
                 Text("On another signed-in device, open Telegram → Settings → Devices → Link Desktop Device and scan this code.")
                 LoginQr(step.link)
+                Text("Phone verification is available again only if Telegram returns to a supported phone-verification step.", style = MaterialTheme.typography.bodySmall)
                 Text("The code refreshes when Telegram provides a new link. Keep this screen private.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             AuthStep.Ready -> {
@@ -130,12 +145,21 @@ internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Uni
 
 @Composable
 private fun LoginQr(link: String) {
-    val bitmap by produceState<ImageBitmap?>(null, link) {
-        value = withContext(Dispatchers.Default) {
-            val matrix = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 640, 640)
-            val pixels = IntArray(640 * 640) { index -> if (matrix[index % 640, index / 640]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
-            Bitmap.createBitmap(pixels, 640, 640, Bitmap.Config.ARGB_8888).asImageBitmap()
+    // Drop the previous bitmap immediately on a new TDLib link, including on expiry/rotation.
+    key(link) {
+        var failed by remember { mutableStateOf(false) }
+        val bitmap by produceState<ImageBitmap?>(null, link) {
+            try {
+                value = withContext(Dispatchers.Default) {
+                    val matrix = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 640, 640)
+                    val pixels = IntArray(640 * 640) { index -> if (matrix[index % 640, index / 640]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+                    Bitmap.createBitmap(pixels, 640, 640, Bitmap.Config.ARGB_8888).asImageBitmap()
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { failed = true }
         }
+        bitmap?.let { Image(it, "Telegram login QR code", Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp)) }
+            ?: if (failed) Text("Unable to display this QR code. Wait for Telegram to provide an updated link.")
+            else CircularProgressIndicator(Modifier.size(28.dp))
     }
-    bitmap?.let { Image(it, "Telegram login QR code", Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp)) }
 }

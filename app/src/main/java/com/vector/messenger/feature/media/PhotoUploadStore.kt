@@ -78,15 +78,23 @@ class PhotoUploadStore @Inject constructor(@ApplicationContext private val conte
     private suspend fun prepareOriginal(value: String): UploadPhoto {
         val uri = Uri.parse(value)
         require(uri.scheme == "content" && uri.authority == MediaStore.AUTHORITY)
-        val original = MediaStore.setRequireOriginal(uri)
+        return copyDocument(uri, MediaStore.setRequireOriginal(uri))
+    }
+    /** SAF documents are streamed unchanged, never decoded or passed to TDLib as content URIs. */
+    suspend fun prepareDocument(value: String): UploadPhoto = decoders.withPermit { withContext(Dispatchers.IO) {
+        val uri = Uri.parse(value)
+        require(uri.scheme == "content")
+        copyDocument(uri, uri)
+    } }
+    private suspend fun copyDocument(uri: Uri, source: Uri): UploadPhoto {
         val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }?.replace(Regex("[\\p{Cntrl}/\\\\]"), "_")?.takeUnless { it.isBlank() || it == "." || it == ".." }
-            ?: "Image.${android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(context.contentResolver.getType(uri)) ?: "bin"}"
+            ?: "Document.${android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(context.contentResolver.getType(uri)) ?: "bin"}"
         val directory = File(context.noBackupFilesDir, "telegram/files/outgoing_photos/${UUID.randomUUID()}").apply { check(mkdirs()) }
         val output = File(directory, name)
         try {
-            context.contentResolver.openInputStream(original)?.use { input -> output.outputStream().use { target ->
+            context.contentResolver.openInputStream(source)?.use { input -> output.outputStream().use { target ->
                 val buffer = ByteArray(64 * 1024)
                 var total = 0L
                 while (true) {
@@ -99,6 +107,7 @@ class PhotoUploadStore @Inject constructor(@ApplicationContext private val conte
                 }
                 check(total > 0)
             } } ?: error("Original file unavailable")
+            currentCoroutineContext().ensureActive()
             return UploadPhoto(output.path, 0, 0, document = true)
         } catch (failure: Throwable) { output.delete(); directory.delete(); throw failure }
     }

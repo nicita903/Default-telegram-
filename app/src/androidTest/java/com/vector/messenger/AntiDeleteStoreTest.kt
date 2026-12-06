@@ -79,6 +79,30 @@ class AntiDeleteStoreTest {
             assertEquals(listOf(10L),f.reopened().history(77,-100,0,Long.MAX_VALUE).map {it.id})
         }
     }
+    @Test fun removingProtectionRequiresFreshChatPolicyBeforeCaptureResumes()=runBlocking {
+        Fixture().use {f ->
+            f.enable(); f.chat()
+            f.store.process(77,received(message(10)))
+            fun protection(value:Boolean)=JSONObject().put("@type","updateChatHasProtectedContent")
+                .put("chat_id",-100L).put("has_protected_content",value)
+            f.store.process(77,protection(true))
+            assertFalse(f.store.needsChat(77,-100))
+            assertTrue(f.store.process(77,deleted(10)).isEmpty())
+            f.store.process(77,protection(false))
+            assertTrue(f.store.needsChat(77,-100))
+            // Unknown policy is not permission to archive.
+            f.store.process(77,received(message(20)))
+            assertTrue(f.store.process(77,deleted(20)).isEmpty())
+            f.chat(secret=true)
+            f.store.process(77,received(message(30)))
+            assertTrue(f.store.process(77,deleted(30)).isEmpty())
+            f.store.process(77,protection(false))
+            assertTrue(f.store.needsChat(77,-100))
+            f.chat()
+            f.store.process(77,received(message(40)))
+            assertEquals(40L,f.store.process(77,deleted(40)).single().id)
+        }
+    }
     @Test fun captureIsAccountScopedOptInAndExcludesProtectedExpiringAndSecretContent()=runBlocking {
         Fixture().use {f ->
             f.chat();f.store.process(77,received(message(1)))

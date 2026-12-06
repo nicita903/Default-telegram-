@@ -33,8 +33,11 @@ class DefaultCoreRichTelegramTest {
         val result = bridge.sendPhotos(1, photos, "caption", true, 10)
         assertEquals(2, result.accepted); assertEquals(SendResult.Sent, result.result)
         assertEquals(photos.map { it.path }, f.source.photos.map { it.path }); assertTrue(f.source.album); assertEquals(10L, f.source.reply)
-        bridge.sendPhotos(1, listOf(UploadPhoto("private/original.png", 0, 0, document = true)), "", false, null)
+        bridge.sendPhotos(1, listOf(UploadPhoto("private/original.png", 0, 0, document = true,
+            customEmoji = listOf(CustomEmoji(0, 2, 123)))), "😀 file", false, 10)
         assertTrue(f.source.photos.single().document); assertEquals(2, f.source.photoCalls)
+        assertEquals("😀 file", f.source.caption); assertEquals(10L, f.source.reply); assertFalse(f.source.album)
+        assertEquals(CoreTextEntity(0, 2, "customEmoji", "123"), f.source.photos.single().captionEntities.single())
     }
     @Test fun stickerAndGifTypesRemainExpressionsAndSendOncePerAction() = runTest {
         val f = DefaultCoreTelegramTest.Fixture(this); runCurrent()

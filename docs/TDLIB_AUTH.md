@@ -1,6 +1,42 @@
-# Phase 3 — official TDLib and authentication
+# Official TDLib and authentication
 
-DEFAULT now has an official TDLib JNI JSON integration behind the existing Account button. The current chat list, conversations, module stacks, gestures, music, and Ghost Mode foundations are retained. Telegram message synchronization is deliberately outside this phase; signing in does not turn the demonstration chats into real Telegram conversations.
+Default's Account flow uses the existing process-owned TDLib JNI JSON client. Live chat synchronization remains owned by `SessionChatRepository`; this guide covers authentication and storage. Historical Phase 3 results below are not evidence of current live authentication or code delivery.
+
+## Authentication repair
+
+The audit reproduced a client-side submission failure: common international-number formatting containing parentheses survived the UI's partial normalization and failed repository validation before any TDLib request. The UI then erased the input immediately, including on failure. Resend also ignored `code_info.timeout`, and several distinct failures were hidden behind generic messages. This does not establish the cause of an individual account's missing verification code without a live network test.
+
+- Normalize presentation separators at the repository boundary, preserve international prefixes, and retain the phone input until the authorization phase actually advances. No credentials enter saved state.
+- Gate requests against the current TDLib state and an in-flight mutex. Parameter initialization runs once per client; stale initialization failures cannot replace newer states. Existing request correlation, buffered FIFO authorization updates and the single native receive loop remain in place.
+- An `ok` response is not proof of code delivery. Submission stays busy until the RPC finishes and an authorization update arrives, with a bounded 15-second wait after acceptance. Missing updates produce a fixed explanation; no automatic code requests or session resets occur.
+- Display the actual Telegram/SMS/word/phrase/call/missed-call/flash-call/Fragment delivery instruction. Unsupported device-verification methods are identified explicitly. Resend requires TDLib's next method and elapsed timeout, enforced in the repository and client using monotonic clocks. QR and changing the number use the existing pinned TDLib operations.
+- Debug `DefaultAuth` logs contain only fixed request/phase/state labels, durations, numeric error codes and sanitized categories. They distinguish blocked, sent, rejected, accepted and accepted-without-state-change requests. Error 406 text remains uninspected.
+
+Focused local verification:
+
+```powershell
+.\gradlew.bat :defaultcore:test --tests com.vector.core.AuthenticationRepositoryTest
+.\gradlew.bat -I scripts/auth-repair-tests.init.gradle :app:testDebugUnitTest --tests com.vector.messenger.telegram.AuthMappingTest :app:assembleDebugAndroidTest
+.\gradlew.bat :app:assembleDebug
+```
+
+The opt-in test script adds a pinned JSON implementation only to host tests, isolates authentication fixtures from older unrelated tests, and rejects device-operation commands. Android UI fixtures are compiled only. Actual delivery, QR approval and on-device restoration still require authorized manual verification; this repair performs no installation, uninstall, device data clearing or native rebuild.
+
+Repair results: **22 focused tests passed** (18 repository/state-machine, four real JSON adapter fixtures), with zero failures/errors/skips. The updated Android login UI fixtures compiled successfully and were not executed. The device-command guard was checked with a rejected dry run. The single final `:app:assembleDebug` succeeded in **40s**. The APK retains application ID `com.vector.messenger`; its API configuration has valid structure and exactly matches the generated asset, checked without printing values. This does not verify the credentials against Telegram's servers. Logs: ignored `auth-repair-core-tests.log`, `auth-repair-adapter-tests.log`, `auth-repair-device-guard.log`, `auth-repair-build.log`.
+
+Changed implementation: `defaultcore/.../auth/{Authentication,DefaultAuthenticationRepository}.kt`, `app/.../telegram/{TdlibClientManager,TdlibAuthMapping,TelegramModule,AuthDiagnostics}.kt`, and `app/.../feature/AuthenticationScreen.kt`. `AuthenticationViewModel` already delegates to the single repository correctly; `TelegramConfiguration` and build credential loading needed no protocol/configuration changes. Regression sources are `AuthenticationRepositoryTest`, `AuthenticationUiTest`, `authRepairTest/.../AuthMappingTest`, and the local-only init script.
+
+## Verification delivery and QR recovery follow-up
+
+Reaching WaitCode confirms the selected verification step, not receipt of a real code. The debug `DefaultAuth` state line now includes fixed `delivery` and `nextDelivery` enums plus `resendTimeoutSeconds`; no native `code_info` object, phone, delivery-specific payload or QR token is logged. All ten types in the pinned schema are recognized. Firebase device verification is explicitly unsupported; no SMS fallback is invented. Telegram-message instructions direct the user to the verified Telegram service chat. Absent `next_type` produces an explicit no-further-option explanation.
+
+Resend continues to use `resendAuthenticationCode`, requiring a next method and elapsed server timeout. The arbitrary one-day timeout cap was removed, so longer server timeouts cannot enable resend early. No automatic resend occurs. Native no-resend/wrong-step errors, numeric flood-wait suffixes, QR expiry and `AUTH_RESTART` now retain distinct safe categories, including known authentication errors with a 500 status.
+
+The pinned `td_api.tl` and `AuthManager.cpp::request_qr_code_authentication` explicitly permit QR initiation from WaitCode **only with no pending authentication query**. The UI offers that action while the existing request guard is idle and remains on verification until a native WaitOtherDeviceConfirmation update supplies a link. No fake Phone transition or session reset is used. TDLib owns expiry/rotation and completion; a new link immediately replaces the old image state. QR rendering errors have a fixed explanation. The pin does not permit another QR request or phone-number submission while in QR confirmation, so those invalid actions are no longer offered there.
+
+Only authentication code/fixtures are changed in this follow-up. Network delivery and QR approval on a real account remain unverified. Local checks use the same host-only test script above; Android UI fixtures are compiled, not installed or executed.
+
+Follow-up verification: **27 tests passed** (21 state-machine, six JSON adapter), with zero failures/errors/skips. Android UI fixtures compiled successfully without execution. A separate generated compile JAR in the local test script avoids a Windows lock held by another Gradle daemon; the normal APK configuration is unchanged. The final `:app:assembleDebug` succeeded in **21s** and retains `com.vector.messenger`. Logs: ignored `auth-delivery-tests.log`, `auth-delivery-adapter-tests.log`, `auth-delivery-build.log`. No device operation or live code-delivery claim is made.
 
 ## Developer setup
 
@@ -61,8 +97,8 @@ Reference build instructions: [official TDLib Android example](https://github.co
 
 | Responsibility | Implementation |
 |---|---|
-| Auth states/actions/contracts | `core/.../auth/Authentication.kt` |
-| StateFlow, validation, duplicate requests, stale errors | `core/.../auth/DefaultAuthenticationRepository.kt` |
+| Auth states/actions/contracts | `defaultcore/.../auth/Authentication.kt` |
+| StateFlow, validation, duplicate requests, stale errors | `defaultcore/.../auth/DefaultAuthenticationRepository.kt` |
 | JNI ownership, receive loop, correlated requests, initialization | `app/.../telegram/TdlibClientManager.kt` |
 | Official auth API request/update mapping and sanitized errors | `app/.../telegram/TdlibAuthMapping.kt` |
 | API configuration loading | `app/.../telegram/TelegramConfiguration.kt` |
@@ -82,13 +118,13 @@ The existing demo chat repository remains explicitly separate. No Composable cal
 - Missing, corrupted or invalidated key material never causes silent replacement of an existing database key or automatic deletion of existing session files. Recovery requires deliberate developer/user action; lost keys cannot decrypt the old database.
 - The wrapping key does not require biometric confirmation on every use, allowing session restoration. This is storage protection, not an app-lock implementation.
 - TDLib's official database encryption is used. No Telegram crypto, transport, TLS validation, or certificate checks are reimplemented or weakened. Media encryption should not be inferred from database encryption.
-- Native logging is set to an empty stream before any credentials are sent. Application code does not log requests, raw errors, QR links, API hashes, verification codes, passwords, or key bytes. TDLib error 406 is handled without inspecting its message. Other error text is mapped to fixed user-facing descriptions rather than displayed raw.
-- Login inputs are masked as appropriate, kept only in transient Compose memory, excluded from saved state, and cleared before submission. Authentication APIs necessarily receive transient strings in memory; immutable JVM strings cannot be reliably wiped. Database-key byte arrays are cleared after use.
+- Native logging is set to an empty stream before any credentials are sent. Application code does not log request payloads, raw errors, QR links, API hashes, verification codes, passwords, or key bytes. TDLib error 406 is handled without inspecting its message. Other error text is mapped to fixed user-facing descriptions rather than displayed raw.
+- Login inputs are masked as appropriate, kept only in transient Compose memory and excluded from saved state. Phone input survives failed submissions and clears when the authorization phase advances; code/password/email inputs retain their existing clearing on submission. Authentication APIs necessarily receive transient strings in memory; immutable JVM strings cannot be reliably wiped. Database-key byte arrays are cleared after use.
 - The Account dialog uses `FLAG_SECURE`. It does not request camera, SMS, phone, contact, or broad storage permissions. The only new manifest permission is INTERNET; no activity/service/provider was added or exported.
 - Server logout and local key deletion are separate operations. Offline logout may wait for connectivity. Ordinary process recreation does not delete keys or log out.
 - Existing debug test components remain development-only. Review merged release manifests and release signing before distribution. This is not an independent security audit.
 
-## Verification
+## Historical Phase 3 verification
 
 - Official ARM64 native compilation and JNI linking succeeded. Packaged library: 33,270,624 bytes; SHA-256 is recorded in `native/tdlib-manifest.json`.
 - `gradlew.bat :app:assembleDebug --console=plain`: successful with the preserved Gradle 8.13 / AGP 8.13.2 / Kotlin 2.3.20 / JDK 21 toolchain.

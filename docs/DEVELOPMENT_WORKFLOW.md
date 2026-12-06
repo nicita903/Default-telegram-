@@ -27,6 +27,8 @@ Keep one authoritative source of messages. UI projections may stop while hidden;
 
 Run only checks relevant to the change, then one final APK build. Provider tests cover real adapter/engine code with repository fixtures; they are not live Telegram verification. `:app` has older unrelated unit fixtures with obsolete constructors; do not run or repair them incidentally. Linux uses `bash ./gradlew` with the same arguments. Full setup is in [DEVELOPMENT.md](../DEVELOPMENT.md).
 
+For isolated composer-document and Anti-Delete regressions on a connected device, use `.\gradlew.bat -I scripts/messaging-completion-tests.init.gradle :app:connectedDebugAndroidTest --max-workers=1`. This compiles only those fixtures and uses synthetic transport, isolated storage and a separate `com.vector.messenger.messagingcheck` application ID. The normal application ID and installed account data remain intact. It does not send Telegram messages.
+
 ## Native and diagnostics constraints
 
 Keep pinned TDLib/calling/sticker sources, manifests, symbols and `app/build/generated` ownership unchanged unless native work is the explicit task. Avoid `clean` without regenerating required native outputs. Never replace reviewed hashes with arbitrary binaries. Do not print local credentials or upload account-bearing APKs inadvertently.

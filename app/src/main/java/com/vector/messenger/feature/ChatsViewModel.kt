@@ -160,8 +160,35 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     fun archive(id: Long) = repository.toggleArchive(id)
     fun pin(id: Long) = repository.togglePin(id)
     fun react(chatId: Long, messageId: Long, reaction: String) = repository.toggleReaction(chatId, messageId, reaction)
-    fun send(id: Long, text: String, replyTo: Long? = null, attachment: Attachment? = null, onSent: () -> Unit) {
-        submit(id, editing = false, operation = { repository.send(id, text, replyTo, attachment) }, onSuccess = onSent)
+    fun send(id: Long, text: String, replyTo: Long? = null, attachment: Attachment? = null,
+        customEmoji: List<CustomEmoji> = emptyList(), onSent: () -> Unit) {
+        submit(id, editing = false, operation = {
+            if (attachment != null && status.value.live) sendDocument(id, text, replyTo, attachment, customEmoji)
+            else repository.send(id, text, replyTo, attachment)
+        }, onSuccess = onSent, caption = attachment != null)
+    }
+    private suspend fun sendDocument(id: Long, text: String, replyTo: Long?, attachment: Attachment,
+        customEmoji: List<CustomEmoji>): SendResult {
+        if (text.length > 1024) return SendResult.TooLong
+        val store = photoStore ?: return SendResult.Unsupported
+        val session = status.value.session
+        var prepared: UploadPhoto? = null
+        var handedOff = false
+        try {
+            val document = store.prepareDocument(attachment.uri).copy(customEmoji = customEmoji)
+            prepared = document
+            if (status.value.session != session || !status.value.live)
+                return SendResult.Rejected(com.vector.core.provider.ProviderError.AccountUnavailable)
+            handedOff = true
+            val result = repository.sendPhotos(id, listOf(document), text, album = false, replyTo = replyTo)
+            // TDLib may still need the source after an ambiguous response or accepted send.
+            if (result.accepted == 0 && result.result != SendResult.Uncertain) store.discard(listOf(document))
+            return result.result
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { return if (handedOff) SendResult.Uncertain else SendResult.Failed }
+        finally {
+            if (!handedOff) withContext(NonCancellable) { prepared?.let { store.discard(listOf(it)) } }
+        }
     }
     fun edit(id: Long, messageId: Long, text: String, onSaved: () -> Unit) {
         submit(id, editing = true, operation = { repository.editText(id, messageId, text) }, onSuccess = onSaved)
@@ -170,17 +197,21 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
         submit(id, editing = content is ExpressionMessage.Text && content.editId != null,
             operation = { repository.sendExpression(id, content, replyTo) }, onSuccess = onSent)
     }
-    private fun submit(id: Long, editing: Boolean, operation: suspend () -> SendResult, onSuccess: () -> Unit) {
+    private fun submit(id: Long, editing: Boolean, operation: suspend () -> SendResult, onSuccess: () -> Unit, caption: Boolean = false) {
         // Set before launching: two taps in the same frame cannot submit twice.
         if (id in pending.value) return
         pending.value += id
+        val session = status.value.session
         errorState.value = null
         viewModelScope.launch {
             try {
-                when (val result = operation()) {
+                if (status.value.session != session) return@launch
+                val result = operation()
+                if (status.value.session != session) return@launch
+                when (result) {
                     SendResult.Sent -> { errorState.value = null; if (!editing) requestLatest(id); onSuccess() }
                     SendResult.Empty -> errorState.value = "Write a message first."
-                    SendResult.TooLong -> errorState.value = "Use 4,096 characters or fewer."
+                    SendResult.TooLong -> errorState.value = if (caption) "Use a caption of 1,024 characters or fewer." else "Use 4,096 characters or fewer."
                     SendResult.MissingChat -> errorState.value = "This conversation is unavailable."
                     SendResult.Failed -> errorState.value = if (editing) "Telegram could not save this edit. Your changes are retained." else "Telegram could not send this message. Try again."
                     SendResult.Unsupported -> errorState.value = "This action requires a signed-in Telegram account."

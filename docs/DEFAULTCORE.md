@@ -14,6 +14,15 @@ The existing Kotlin/JVM core module has been renamed from `:core` to **`:default
 
 These are source-level and focused-test improvements, not measured frame-time, battery or reconnection claims. Retention remains serial to preserve capture/deletion ordering; blocking storage/metadata work there still needs device profiling before a safe redesign. Calls, notifications, media decoders, database paths and retention rules were not rewritten. See [DEVELOPMENT_WORKFLOW.md](DEVELOPMENT_WORKFLOW.md).
 
+## Messaging completion follow-up
+
+- The attachment panel's Files action opens Android's document picker. Composer documents are streamed unchanged into the existing private upload directory, then sent through the existing DefaultCore photo/document route as `document=true`, preserving caption entities and reply targets. No second uploader/client was added. File copying uses the existing semaphore, a 64 KiB buffer, cancellation checks and the existing 2 GB bound; sources must be nonempty content URIs.
+- Duplicate composer submissions remain guarded. Rejected document sources are discarded, accepted/uncertain sources remain available to TDLib, and old-session completions cannot clear a new-session draft.
+- Anti-Delete invalidates cached policy when protection is removed. Capture resumes only after fresh chat metadata confirms eligibility; Secret Chat, protected and ephemeral exclusions and encrypted opt-in retention remain intact.
+- Isolated device regressions use fake transport/content grants and separate archive databases/preferences. They do not prove delivery to Telegram, notification/call behavior or frame-time improvements. Regular videos can be attached as unchanged documents; native video-message sending remains unfinished.
+
+Follow-up verification: 22 provider tests passed; the 11 Android regression fixtures compiled, but zero device tests executed because installation failed with a signing mismatch. The corrected isolated-package harness passed local Gradle configuration validation only. The final normal-package `:app:assembleDebug` succeeded in 10s. Device/live-service checks remain outstanding. Logs are the ignored `messaging-completion-*.log` files.
+
 ## Architecture and inspected ownership
 
 ```text
@@ -175,6 +184,6 @@ No Gradle dependency/toolchain upgrade, extra module, TDLib client, authenticati
 
 ## Remaining work toward production readiness
 
-Validate the actual operations on authorized test accounts/devices. Regular video-file sending is not implemented; only the existing video-note path is advertised. Forwarding is native Telegram-to-Telegram, one source chat and account per batch; copy/remove-caption/topic/scheduling options are intentionally not exposed. Cross-provider forwarding/content transfer is unsupported. Upload progress covers messages in the existing loaded window and available existing file metadata, not a new persistent global upload queue. Cancellation is an accepted request with later source updates/errors, not guaranteed server cancellation.
+Validate the actual operations on authorized test accounts/devices. Native video-message sending is not implemented; video notes and unchanged document attachments use their existing separate routes. Forwarding is native Telegram-to-Telegram, one source chat and account per batch; copy/remove-caption/topic/scheduling options are intentionally not exposed. Cross-provider forwarding/content transfer is unsupported. Upload progress covers messages in the existing loaded window and available existing file metadata, not a new persistent global upload queue. Cancellation is an accepted request with later source updates/errors, not guaranteed server cancellation.
 
 Core full entities are preserved, but the existing composer/rendering exposes its prior formatting controls; no new formatting editor is claimed. Provider-specific unknown entity payloads can round-trip only in the Telegram adapter; unsupported new entities without usable data fail explicitly. Full forwarding-origin modeling remains future work. Some legacy operational errors still lack a finer native category. Additional sessions, account-switching UI, durable storage migrations and future networks require separate implementations and validation.

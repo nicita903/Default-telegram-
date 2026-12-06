@@ -1,0 +1,34 @@
+// Isolate synthetic messaging regressions from older unrelated Android fixtures.
+if (gradle.startParameter.projectProperties['android.injected.androidTest.leaveApksInstalledAfterRun'] == 'false') {
+    throw new GradleException('Messaging checks require APK retention; automatic device uninstall is forbidden.')
+}
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.plugins.withId('com.android.application') {
+            // Separate sandbox package: never replace/uninstall the user's signed-in app.
+            project.extensions.getByName('androidComponents').finalizeDsl { android ->
+                android.defaultConfig.applicationId = 'com.vector.messenger.messagingcheck'
+                android.defaultConfig.testApplicationId = 'com.vector.messenger.messagingcheck.test'
+            }
+            def components = project.extensions.getByName('androidComponents')
+            components.onVariants(components.selector().all()) { variant ->
+                if (variant.applicationId.get() != 'com.vector.messenger.messagingcheck') {
+                    throw new GradleException('Messaging checks must use the isolated application ID.')
+                }
+            }
+            project.extensions.getByName('android').sourceSets.getByName('androidTest').java.setSrcDirs([
+                new File(project.projectDir, 'src/messagingCompletionTest/java'),
+                new File(project.projectDir, 'src/androidTest/java')
+            ])
+        }
+    }
+}
+gradle.projectsEvaluated {
+    def app = gradle.rootProject.project(':app')
+    app.tasks.matching { it.name == 'compileDebugAndroidTestKotlin' }.configureEach {
+        setSource(app.files(
+            app.fileTree('src/messagingCompletionTest/java') { include '**/*.kt' },
+            app.file('src/androidTest/java/com/vector/messenger/AntiDeleteStoreTest.kt')
+        ))
+    }
+}

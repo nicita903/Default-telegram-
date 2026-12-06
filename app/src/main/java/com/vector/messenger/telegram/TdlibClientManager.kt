@@ -29,6 +29,14 @@ import org.json.JSONObject
 class TdlibClientManager(private val context: Context, private val scope: CoroutineScope) : TelegramAuthClient, TelegramProfileClient {
     private val events = Channel<AuthStep>(Channel.UNLIMITED)
     override val steps = events.receiveAsFlow()
+    private val authGuard = Any()
+    private val authRequests = Mutex()
+    @Volatile private var authStep: AuthStep = AuthStep.Starting
+    private var authRevision = 0L
+    private var resendDeadline = 0L
+    private var initializingClient = 0
+    private var authWatchdog: Job? = null
+    private val authDiagnostics = AuthDiagnostics(context)
     private val lifecycle = Mutex()
     private val ids = AtomicLong()
     private class Pending(val result: CompletableDeferred<JSONObject>, val type: String, val epoch: Long, val profileRevision: Long)
@@ -138,7 +146,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         lifecycle.withLock {
             if (clientId != 0) return@withLock
             val configuration = try { TelegramConfiguration.load(context) } catch (_: Exception) {
-                events.send(AuthStep.SetupRequired("Add your Telegram API ID and hash to the ignored telegram.properties file, then rebuild. See docs/TDLIB_AUTH.md.")); return@withLock
+                publishAuthorization(AuthStep.SetupRequired("Add your Telegram API ID and hash to the ignored telegram.properties file, then rebuild. See docs/TDLIB_AUTH.md.")); return@withLock
             }
             try {
                 // Only synchronous documented functions are used with execute. Suppress native logs before any credentials.
@@ -147,9 +155,11 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                 clientId = JsonClient.createClientId()
                 SessionDiagnostics.mark(context, SessionEvent.ClientCreated)
             } catch (_: LinkageError) {
-                events.send(AuthStep.SetupRequired("The official TDLib native library is unavailable for this device. Build/import the verified Android library described in docs/TDLIB_AUTH.md.")); return@withLock
+                publishAuthorization(AuthStep.SetupRequired("The official TDLib native library is unavailable for this device. Build/import the verified Android library described in docs/TDLIB_AUTH.md.")); return@withLock
             }
             logoutConfirmed = false
+            initializingClient = 0
+            publishAuthorization(AuthStep.Starting)
             val id = clientId
             receiver = scope.launch(Dispatchers.IO) {
                 try {
@@ -222,7 +232,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                             restoringNotificationUpdates.clear()
                         }
                         when (auth.optString("@type")) {
-                            "authorizationStateLoggingOut" -> { logoutConfirmed = true; events.send(AuthStep.LoggingOut) }
+                            "authorizationStateLoggingOut" -> { logoutConfirmed = true; publishAuthorization(AuthStep.LoggingOut) }
                             "authorizationStateReady" -> {
                                 logoutConfirmed = false
                                 SessionDiagnostics.mark(context, SessionEvent.AuthorizationReady)
@@ -230,9 +240,13 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                                 // to the ready session, not intermediate authorization-state epochs.
                                 while (restoringNotificationUpdates.isNotEmpty()) notificationEvents.send(NotificationEnvelope(sessionEpoch, restoringNotificationUpdates.removeFirst()))
                                 while (restoringCallUpdates.isNotEmpty()) callEvents.send(AvatarEnvelope(sessionEpoch, restoringCallUpdates.removeFirst()))
-                                events.send(AuthStep.Ready)
+                                publishAuthorization(AuthStep.Ready)
                             }
-                            "authorizationStateWaitTdlibParameters" -> scope.launch(Dispatchers.IO) { initialize(configuration) }
+                            "authorizationStateWaitTdlibParameters" -> if (initializingClient != id) {
+                                initializingClient = id
+                                val revision = publishAuthorization(AuthStep.Starting)
+                                scope.launch(Dispatchers.IO) { initialize(configuration, id, revision) }
+                            }
                             "authorizationStateClosed" -> {
                                 lifecycle.withLock {
                                     SessionDiagnostics.mark(context, SessionEvent.ClientClosed)
@@ -241,16 +255,16 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                                     pending.values.forEach { it.result.cancel() }; pending.clear()
                                     if (logoutConfirmed) {
                                         try { vault.clearAfterLogout() }
-                                        catch (_: Exception) { events.send(AuthStep.SetupRequired("Logout completed, but local key cleanup failed. Restart the app before signing in again.")); return@launch }
+                                        catch (_: Exception) { publishAuthorization(AuthStep.SetupRequired("Logout completed, but local key cleanup failed. Restart the app before signing in again.")); return@launch }
                                     }
-                                    events.send(AuthStep.Closed)
+                                    publishAuthorization(AuthStep.Closed)
                                 }
                             }
-                            else -> events.send(mapAuthorization(auth))
+                            else -> publishAuthorization(mapAuthorization(auth))
                         }
                     }
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { events.send(AuthStep.SetupRequired("Telegram stopped unexpectedly. Restart the application; existing session data has been preserved.")) }
+                catch (_: Exception) { publishAuthorization(AuthStep.SetupRequired("Telegram stopped unexpectedly. Restart the application; existing session data has been preserved.")) }
                 finally { SessionDiagnostics.mark(context, SessionEvent.ReceiverStopped) }
             }
             // The first asynchronous request starts TDLib update delivery; auth updates remain the source of truth.
@@ -258,7 +272,19 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         }
     }
 
-    private suspend fun initialize(configuration: TelegramConfiguration) {
+    /** An unbounded FIFO keeps early updates even before the repository subscribes. */
+    private fun publishAuthorization(step: AuthStep, expectedRevision: Long? = null): Long = synchronized(authGuard) {
+        if (expectedRevision != null && authRevision != expectedRevision) return@synchronized authRevision
+        authWatchdog?.cancel(); authWatchdog = null
+        authStep = step
+        resendDeadline = android.os.SystemClock.elapsedRealtime() + ((step as? AuthStep.Code)?.resendAfterSeconds ?: 0) * 1000L
+        authRevision++
+        check(events.trySend(step).isSuccess)
+        authDiagnostics.state(step)
+        authRevision
+    }
+
+    private suspend fun initialize(configuration: TelegramConfiguration, client: Int, revision: Long) {
         try {
             val key = vault.loadOrCreate(database)
             try {
@@ -274,12 +300,16 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                     "api_id" to configuration.apiId, "api_hash" to configuration.apiHash,
                     "system_language_code" to Locale.getDefault().toLanguageTag(), "device_model" to Build.MODEL,
                     "system_version" to Build.VERSION.RELEASE, "application_version" to "DEFAULT 0.1.0")
-                val result = send(parameters)
-                if (result.optString("@type") == "error") events.send(AuthStep.SetupRequired("Telegram initialization was rejected. Check the API configuration and original storage key; existing data has been preserved."))
-                else observeNetwork()
+                val result = send(parameters, client)
+                if (result.optString("@type") == "error") {
+                    val failure = mapTdlibFailure(result)
+                    authDiagnostics.result("setTdlibParameters", "rejected", 0, failure, result.optInt("code"))
+                    publishAuthorization(AuthStep.SetupRequired(if (failure == AuthFailure.InvalidConfiguration) failure.description else
+                        "Telegram initialization was rejected. Check the API configuration and original storage key; existing data has been preserved."), revision)
+                } else if (clientId == client) observeNetwork()
             } finally { key.fill(0) }
         } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { events.send(AuthStep.SetupRequired(AuthFailure.Storage.description)) }
+        catch (_: Exception) { publishAuthorization(AuthStep.SetupRequired(AuthFailure.Storage.description), revision) }
     }
 
     private fun observeNetwork() {
@@ -304,15 +334,36 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     }
 
     override suspend fun execute(action: AuthAction): AuthFailure? = withContext(Dispatchers.IO) {
-        if (clientId == 0) return@withContext AuthFailure.Unavailable
+        val type = action.toRequest().optString("@type")
+        if (!authRequests.tryLock()) { authDiagnostics.result(type, "not_sent_busy", 0); return@withContext AuthFailure.Unavailable }
+        val started = android.os.SystemClock.elapsedRealtime()
         try {
+            val revision = synchronized(authGuard) {
+                if (clientId == 0 || !authStep.accepts(action) ||
+                    (action == AuthAction.Resend && authStep is AuthStep.Code && started < resendDeadline)) null else authRevision
+            }
+            if (revision == null) { authDiagnostics.result(type, "not_sent_state", 0); return@withContext AuthFailure.Unavailable }
+            authDiagnostics.result(type, "sent", 0)
             val result = send(action.toRequest())
             if (result.optString("@type") == "error") {
-                mapTdlibFailure(result)
-            } else null
-        } catch (_: TimeoutCancellationException) { AuthFailure.Network }
+                mapTdlibFailure(result).also { authDiagnostics.result(type, "rejected", android.os.SystemClock.elapsedRealtime() - started, it, result.optInt("code")) }
+            } else {
+                authDiagnostics.result(type, "accepted", android.os.SystemClock.elapsedRealtime() - started)
+                synchronized(authGuard) {
+                    if (authRevision == revision) {
+                        authWatchdog?.cancel()
+                        authWatchdog = scope.launch {
+                            delay(15_000)
+                            synchronized(authGuard) { if (authRevision == revision) authDiagnostics.result(type, "accepted_no_state_change", 15_000) }
+                        }
+                    }
+                }
+                null
+            }
+        } catch (_: TimeoutCancellationException) { authDiagnostics.result(type, "timeout", android.os.SystemClock.elapsedRealtime() - started, AuthFailure.Network); AuthFailure.Network }
         catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { AuthFailure.Unavailable }
+        catch (_: Exception) { authDiagnostics.result(type, "failed", android.os.SystemClock.elapsedRealtime() - started, AuthFailure.Unavailable); AuthFailure.Unavailable }
+        finally { authRequests.unlock() }
     }
 
     private suspend fun publishCurrentUser(json: JSONObject) {
@@ -365,7 +416,8 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         catch (_: Exception) { throw ProfileRequestException(ProfileFailure.Unavailable) }
     }
 
-    private suspend fun send(payload: JSONObject): JSONObject {
+    private suspend fun send(payload: JSONObject, expectedClient: Int = clientId): JSONObject {
+        check(expectedClient != 0 && clientId == expectedClient)
         if (payload.optString("@type") == "sendChatAction") {
             val action = payload.optJSONObject("action")?.optString("@type") ?: "chatActionCancel"
             if (!actionPolicy(actionTargets[payload.optLong("chat_id")] ?: -1L, action)) return request("ok", "@default_suppressed" to true)
@@ -374,7 +426,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         val deferred = CompletableDeferred<JSONObject>()
         pending[id] = Pending(deferred, payload.optString("@type"), sessionEpoch, profileRevision)
         return try {
-            JsonClient.send(clientId, payload.put("@extra", id).toString())
+            JsonClient.send(expectedClient, payload.put("@extra", id).toString())
             withTimeout(45_000) { deferred.await() }
         } finally { pending.remove(id) }
     }

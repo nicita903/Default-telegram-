@@ -38,13 +38,14 @@ import com.vector.messenger.feature.ChatsViewModel
 import com.vector.messenger.feature.LocalAppearance
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-/** Native MediaStore only. The permission dialog may limit access; the gallery never opens a provider picker. */
+/** The photo grid uses MediaStore; the optional Files action is owned by the caller. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhotoGalleryPanel(
     viewModel: ChatsViewModel, selected: List<String>, quality: PhotoQuality, busy: Boolean, uncertain: Boolean, error: String?,
     onSelection: (List<String>) -> Unit, onPreview: (String) -> Unit, onSend: () -> Unit, onDismiss: () -> Unit,
     singleSelection: Boolean = false,
+    onDocument: (() -> Unit)? = null,
 ) {
     val library = viewModel.photoGallery ?: return
     val scope = rememberCoroutineScope()
@@ -123,6 +124,7 @@ fun PhotoGalleryPanel(
                                 }
                             }
                         }
+                        if (onDocument != null) DefaultAction("Files", { if (!busy && !closing) onDocument() }, compact = true)
                         DefaultIconControl(Icons.Default.Close, "Close gallery", ::dismiss, enabled = !busy, quiet = true)
                     }
                     if (state.access != GalleryAccess.Full) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {

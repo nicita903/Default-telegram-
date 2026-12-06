@@ -215,7 +215,13 @@ class AntiDeleteStore @Inject constructor(@ApplicationContext private val contex
         val type = update.optString("@type")
         if (type == "updateNewChat") update.optJSONObject("chat")?.let { rememberChat(account,it) }
         if (type !in setOf("updateNewChat","updateNewMessage","updateMessageContent","updateDeleteMessages","updateFile","updateChatHasProtectedContent")) return emptyList()
-        if (type == "updateChatHasProtectedContent" && update.optBoolean("has_protected_content")) allowedChats.put(chatKey(account,update.optLong("chat_id")),false)
+        if (type == "updateChatHasProtectedContent") {
+            val key = chatKey(account,update.optLong("chat_id"))
+            if (update.optBoolean("has_protected_content")) allowedChats.put(key,false)
+            // Removing protection is not proof of eligibility (e.g. Secret Chats).
+            // Invalidate so the next incoming message fetches fresh chat policy first.
+            else allowedChats.remove(key)
+        }
         if (!context.getSharedPreferences("anti_delete_v1",Context.MODE_PRIVATE).getBoolean("has_data",false)) return emptyList()
         return io { d ->
             if (type in setOf("updateNewChat","updateNewMessage","updateFile") && !d.options(account).enabled) return@io emptyList()
