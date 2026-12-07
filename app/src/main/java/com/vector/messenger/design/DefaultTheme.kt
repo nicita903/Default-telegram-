@@ -15,6 +15,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.InterfaceStyle
+import com.vector.messenger.feature.*
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
 
 object Spacing { val small = 8.dp; val medium = 16.dp; val large = 24.dp }
@@ -42,6 +44,14 @@ private val Aurora = DefaultColors(
 )
 private val LocalDefaultColors = staticCompositionLocalOf { Aurora }
 internal val LocalFlatSurfaces = staticCompositionLocalOf { false }
+
+/** Anti-Delete retains its dark semantic highlight even over a light custom app background. */
+@Composable
+fun ArchiveMessagePalette(enabled: Boolean, content: @Composable () -> Unit) {
+    val parent = DefaultDesign.colors
+    val colors = remember(parent, enabled) { if (enabled) parent.copy(text = Aurora.text, secondary = Aurora.secondary) else parent }
+    CompositionLocalProvider(LocalDefaultColors provides colors, content = content)
+}
 
 /** Scoped to the music workspace; playback, artwork and the account accent are unchanged. */
 @Composable
@@ -75,13 +85,48 @@ object DefaultDesign {
     val composerShape: Shape get() = RoundedCornerShape(28.dp)
     val horizontalPadding = 20.dp
     val minimumTarget = 48.dp
-    fun messageShape(position: MessageGroupPosition, outgoing: Boolean): Shape = MessageGrouping.shape(position, outgoing)
+    @Composable fun messageShape(position: MessageGroupPosition, outgoing: Boolean): Shape {
+        val mode = LocalAppearance.current.bubbleCorners
+        if (mode == 1) return MessageGrouping.shape(position, outgoing)
+        val normal = if (mode == 0) 7.dp else 22.dp
+        val connected = if (mode == 0) 3.dp else 7.dp
+        val top = if (position in listOf(MessageGroupPosition.MIDDLE, MessageGroupPosition.LAST)) connected else normal
+        val bottom = if (position in listOf(MessageGroupPosition.MIDDLE, MessageGroupPosition.FIRST)) connected else normal
+        return RoundedCornerShape(if (outgoing) normal else top, if (outgoing) top else normal,
+            if (outgoing) bottom else normal, if (outgoing) normal else bottom)
+    }
 }
 
 /** The accent index selects the field's primary and secondary light; there is no light palette.
  * AMOLED keeps a pure black base while the transparent canvas keeps the colour field alive. */
 private val AuroraAccents = listOf(Color(0xFF7C8CFF), Color(0xFFA78BFA), Color(0xFF48E3C0))
 private val AuroraSecondary = listOf(Color(0xFF48E3C0), Color(0xFFF0A6CA), Color(0xFF7C8CFF))
+
+internal fun personalizationColors(appearance: AppearanceSettings): DefaultColors {
+    val base = when (if (appearance.amoledBlack) AppBackground.Amoled else appearance.appBackground) {
+        AppBackground.Amoled -> Color.Black; AppBackground.Graphite -> Color(0xFF121316)
+        AppBackground.Midnight -> Color(0xFF0B1220); AppBackground.Carbon -> Color(0xFF15181C)
+        AppBackground.Obsidian -> Color(0xFF171514); AppBackground.Custom -> Color(appearance.customBackground)
+        else -> Aurora.base
+    }
+    val default = appearance.appBackground in listOf(AppBackground.Default, AppBackground.Aurora) && !appearance.amoledBlack
+    val light = appearanceContrast(Color.Black, base) >= appearanceContrast(Color.White, base)
+    val text = accentForSurface(if (light) Color(0xFF16181D) else Aurora.text, base)
+    val surfaceDirection = if (light || base.luminance() < .1f) Color.White else Color.Black
+    val panel = if (default) Aurora.panel else lerp(base, surfaceDirection, if (light) .045f else .035f)
+    val raised = if (default) Aurora.raised else lerp(base, surfaceDirection, if (light) .09f else .075f)
+    val requested = appearance.customAccent?.let { Color(it) } ?: Color(AccentPalette[appearance.accent.coerceIn(0, AccentPalette.lastIndex)].argb)
+    val accent = accentForSurface(requested, panel)
+    val secondary = accentForSurface(if (light) Color(0xFF515761) else Aurora.secondary, base)
+    val onAccent = if (appearanceContrast(Color.Black, accent) > appearanceContrast(Color.White, accent)) Color.Black else Color.White
+    val bubble = if (appearance.bubbleTint == 0) raised else if (default && appearance.accent == 0 && appearance.customAccent == null) Aurora.outgoing else
+        (16 downTo 0).map { lerp(panel, accent, it / 100f) }.firstOrNull { appearanceContrast(text, it) >= 4.5f } ?: panel
+    return Aurora.copy(base = base, panel = panel, raised = raised, text = text, secondary = secondary,
+        line = lerp(base, text, .16f), accent = accent, active = accent, onAccent = onAccent,
+        secondaryAccent = accentForSurface(if (default && appearance.customAccent == null && appearance.accent < 3) AuroraSecondary[appearance.accent] else accent, panel),
+        outgoing = bubble,
+        mediaChrome = panel, pressedAccent = lerp(accent, base, .16f))
+}
 
 internal fun auroraColors(accentIndex: Int, amoled: Boolean = false): DefaultColors {
     val index = accentIndex.coerceIn(0, 2)
@@ -96,14 +141,8 @@ internal fun auroraColors(accentIndex: Int, amoled: Boolean = false): DefaultCol
 fun DefaultTheme(content: @Composable () -> Unit) {
     val appearance = LocalAppearance.current
     val density = LocalDensity.current
-    val console = appearance.interfaceStyle == InterfaceStyle.Console
-    val colors = remember(appearance.accent, appearance.amoledBlack, console) {
-        val glass = auroraColors(appearance.accent, appearance.amoledBlack)
-        if (!console) glass else glass.copy(base = if (appearance.amoledBlack) Color.Black else Color(0xFF0B0C0F),
-            panel = if (appearance.amoledBlack) Color.Black else Color(0xFF101114), raised = Color(0xFF181A1F),
-            text = Color(0xFFF5F5F5), secondary = Color(0xFF8B8F98), line = Color(0xFF25272D),
-            secondaryAccent = glass.accent, outgoing = glass.accent.copy(alpha = .16f))
-    }
+    val flat = appearance.transparency == 0 || appearance.interfaceStyle != InterfaceStyle.AuroraGlass
+    val colors = remember(appearance.accent, appearance.customAccent, appearance.appBackground, appearance.customBackground, appearance.amoledBlack, appearance.bubbleTint) { personalizationColors(appearance) }
     val scheme = remember(colors) {
         darkColorScheme().copy(
             // The root canvas stays transparent so the Aurora field is visible through every screen.
@@ -123,12 +162,12 @@ fun DefaultTheme(content: @Composable () -> Unit) {
             inversePrimary = colors.accent, scrim = colors.scrim,
         )
     }
-    CompositionLocalProvider(LocalDefaultColors provides colors, LocalFlatSurfaces provides console,
+    CompositionLocalProvider(LocalDefaultColors provides colors, LocalFlatSurfaces provides flat,
         LocalDensity provides Density(density.density, density.fontScale * appearance.typeScale / 100f)) {
-        MaterialTheme(colorScheme = scheme, typography = if (console) ConsoleTypography else AuroraTypography, shapes = AuroraShapes) {
+        MaterialTheme(colorScheme = scheme, typography = AuroraTypography, shapes = AuroraShapes) {
             FloatingBackdropHost {
             Box(Modifier.fillMaxSize().designCanvas()) {
-                if (!console) AuroraField(Modifier.matchParentSize())
+                if (!appearance.amoledBlack && appearance.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) AuroraField(Modifier.matchParentSize(), static = appearance.appBackground == AppBackground.Aurora)
                 content()
             }
             }
@@ -146,9 +185,3 @@ private val AuroraTypography = Typography().let { base -> base.copy(
 ) }
 private val AuroraShapes = Shapes(extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(16.dp),
     medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp))
-
-private val ConsoleTypography = AuroraTypography.copy(
-    titleLarge = AuroraTypography.titleLarge.copy(fontFamily = FontFamily.Monospace),
-    titleMedium = AuroraTypography.titleMedium.copy(fontFamily = FontFamily.Monospace),
-    labelSmall = AuroraTypography.labelSmall.copy(fontFamily = FontFamily.Monospace),
-)

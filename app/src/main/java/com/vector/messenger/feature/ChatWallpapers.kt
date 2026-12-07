@@ -1,0 +1,146 @@
+package com.vector.messenger.feature
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.util.LruCache
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import com.vector.messenger.design.DefaultDesign
+import java.io.File
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+
+val LocalPersonalization = staticCompositionLocalOf<PreferencesViewModel?> { null }
+
+/** Only this dedicated private directory is read/deleted. No media cache or Telegram files. */
+@Singleton
+class WallpaperFiles @Inject constructor(@ApplicationContext private val context: Context) {
+    private val lock = Mutex()
+    private val directory get() = File(context.filesDir, "appearance_wallpapers").apply { mkdirs() }
+    suspend fun importImage(uri: Uri): String = lock.withLock { withContext(Dispatchers.IO) {
+        val source = ImageDecoder.createSource(context.contentResolver, uri)
+        val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+            val scale = minOf(1f, 1600f / maxOf(info.size.width, info.size.height))
+            decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+        }
+        val name = "wall_${UUID.randomUUID()}.jpg"
+        val file = File(directory, name)
+        try {
+            file.outputStream().use { require(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it)) }
+            require(file.length() in 1..6_000_000)
+            name
+        } catch (error: Exception) { file.delete(); throw error }
+        finally { bitmap.recycle() }
+    } }
+    suspend fun cleanup(settings: AppearanceSettings) = lock.withLock { withContext(Dispatchers.IO) {
+        val used = (settings.chatWallpapers.values + settings.wallpaper).mapNotNull { it.image }.toSet()
+        directory.listFiles().orEmpty().filter { it.isFile && it.name.matches(Regex("wall_[a-f0-9-]+\\.jpg")) && it.name !in used &&
+            System.currentTimeMillis() - it.lastModified() > 86_400_000 }.forEach { it.delete() }
+        WallpaperBitmaps.trim(used)
+    } }
+}
+
+/** Blurred/resized bitmaps are prepared once, not as a runtime effect on messages or controls. */
+private object WallpaperBitmaps {
+    private val mutex = Mutex()
+    private val cache = object : LruCache<String, Bitmap>(16 * 1024 * 1024) { override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount }
+    fun trim(names: Set<String>) { synchronized(cache) { cache.snapshot().keys.filter { it.substringBefore(':') !in names }.forEach(cache::remove) } }
+    suspend fun load(context: Context, name: String, blur: Int): Bitmap? = withContext(Dispatchers.Default) { mutex.withLock {
+        if (!name.matches(Regex("wall_[a-f0-9-]+\\.jpg"))) return@withLock null
+        val key = "$name:$blur"
+        cache.get(key)?.let { return@withLock it }
+        try {
+            val file = File(context.filesDir, "appearance_wallpapers/$name")
+            if (!file.isFile || file.length() > 6_000_000) return@withLock null
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.path, bounds)
+            if (bounds.outWidth !in 1..1600 || bounds.outHeight !in 1..1600) return@withLock null
+            val options = BitmapFactory.Options().apply { inSampleSize = if (blur > 0) 4 else 1 }
+            val bitmap = BitmapFactory.decodeFile(file.path, options) ?: return@withLock null
+            if (blur > 0) {
+                val width = bitmap.width; val height = bitmap.height
+                val pixels = IntArray(width * height); val next = IntArray(pixels.size)
+                bitmap.getPixels(pixels, 0, width, 0, 0, width, height)
+                val radius = (blur / 2).coerceIn(1, 8)
+                // Two separable box passes, O(width*height*radius), on a <=400px image.
+                repeat(2) {
+                    for (y in 0 until height) for (x in 0 until width) {
+                        var r = 0; var g = 0; var b = 0
+                        for (dx in -radius..radius) { val c = pixels[y * width + (x + dx).coerceIn(0, width - 1)]; r += c shr 16 and 255; g += c shr 8 and 255; b += c and 255 }
+                        val n = 2 * radius + 1; next[y * width + x] = (255 shl 24) or (r / n shl 16) or (g / n shl 8) or (b / n)
+                    }
+                    for (y in 0 until height) for (x in 0 until width) {
+                        var r = 0; var g = 0; var b = 0
+                        for (dy in -radius..radius) { val c = next[(y + dy).coerceIn(0, height - 1) * width + x]; r += c shr 16 and 255; g += c shr 8 and 255; b += c and 255 }
+                        val n = 2 * radius + 1; pixels[y * width + x] = (255 shl 24) or (r / n shl 16) or (g / n shl 8) or (b / n)
+                    }
+                }
+                val result = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+                bitmap.recycle(); cache.put(key, result); result
+            } else { cache.put(key, bitmap); bitmap }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { null }
+    } }
+}
+
+@Composable
+internal fun ChatWallpaperSurface(wallpaper: ChatWallpaper, modifier: Modifier = Modifier) {
+    val context = LocalContext.current.applicationContext
+    val bitmap by produceState<Bitmap?>(null, wallpaper.kind, wallpaper.image, wallpaper.blur) {
+        value = if (wallpaper.kind == WallpaperKind.Image) wallpaper.image?.let { WallpaperBitmaps.load(context, it, wallpaper.blur) } else null
+    }
+    val colors = DefaultDesign.colors
+    val kind = wallpaper.kind
+    val first = Color(wallpaper.color); val second = Color(wallpaper.secondColor)
+    val spacing = (32 + wallpaper.blur).dp
+    Box(modifier) {
+        if (kind != WallpaperKind.Default && (kind != WallpaperKind.Image || bitmap != null)) {
+            Box(Modifier.matchParentSize().drawWithCache {
+                val gradient = Brush.linearGradient(listOf(first, second), end = Offset(size.width, size.height))
+                val pattern = colors.text.copy(alpha = .065f / (1 + wallpaper.blur / 4f))
+                val step = spacing.toPx()
+                onDrawBehind {
+                    when (kind) {
+                        WallpaperKind.Black -> drawRect(Color.Black)
+                        WallpaperKind.Gradient -> drawRect(gradient)
+                        else -> drawRect(first)
+                    }
+                    if (kind in listOf(WallpaperKind.Dots, WallpaperKind.Lines, WallpaperKind.Grid)) {
+                        var x = 0f
+                        while (x <= size.width + size.height) {
+                            if (kind == WallpaperKind.Lines) drawLine(pattern, Offset(x, 0f), Offset(x - size.height, size.height), 1.dp.toPx())
+                            else if (kind == WallpaperKind.Grid) drawLine(pattern, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                            var y = 0f
+                            while (y <= size.height) {
+                                if (kind == WallpaperKind.Dots && x <= size.width) drawCircle(pattern, 1.2.dp.toPx(), Offset(x, y))
+                                if (kind == WallpaperKind.Grid && x == 0f) drawLine(pattern, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                                y += step
+                            }
+                            x += step
+                        }
+                    }
+                }
+            })
+            bitmap?.takeIf { kind == WallpaperKind.Image }?.let { image -> Image(remember(image) { image.asImageBitmap() }, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop) }
+            Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = wallpaper.dim / 100f)))
+        }
+    }
+}

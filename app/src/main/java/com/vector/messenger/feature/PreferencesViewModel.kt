@@ -7,6 +7,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 
 /** Appearance persists locally; existing privacy demonstration state remains separate. */
 @HiltViewModel
@@ -20,6 +21,9 @@ class PreferencesViewModel @Inject constructor(
     val telegram: TelegramSettingsRepository,
     val appLock: AppPasscode,
     val antiDelete: com.vector.messenger.feature.antidelete.AntiDeleteStore,
+    val personalization: AppearanceStore,
+    val wallpaperFiles: WallpaperFiles,
+    private val telegramProvider: com.vector.messenger.telegram.provider.TelegramProvider,
 ) : ViewModel() {
     val storage = storageRepository.state
     fun refreshStorage() = storageRepository.refresh()
@@ -27,6 +31,16 @@ class PreferencesViewModel @Inject constructor(
     fun soundPreference(change: (com.vector.messenger.sound.SoundSettings) -> com.vector.messenger.sound.SoundSettings) = soundStore.update(change)
     val appearance = appearanceStore.state
     fun appearance(change: (AppearanceSettings) -> AppearanceSettings) = appearanceStore.update(change)
+    fun chatAppearanceKey(chatId: Long): String? = telegramProvider.currentAccount()?.let {
+        com.vector.core.identity.CoreIdentityCodec.encode(com.vector.messenger.telegram.provider.TelegramIds.chat(it, chatId))
+    }
+    fun saveWallpaper(key: String?, value: ChatWallpaper?) {
+        appearance { if (key == null) it.copy(wallpaper = value ?: ChatWallpaper())
+            else it.copy(chatWallpapers = if (value == null) it.chatWallpapers - key else it.chatWallpapers + (key to value)) }
+        cleanupWallpapers()
+    }
+    fun resetAppearance() { appearance { it.resetPersonalization() }; cleanupWallpapers() }
+    fun cleanupWallpapers() { viewModelScope.launch { wallpaperFiles.cleanup(appearance.value) } }
     val ghostPreferences = ghost.preferences
     val ghostState = ghost.state
     fun ghostEnabled(value: Boolean) = ghost.enabled(value)

@@ -28,6 +28,7 @@ fun ConversationOptions(chat: Chat, viewModel: ChatsViewModel) {
             if (status.live) chat.userId?.let { com.vector.messenger.calling.VoiceCallButton(it) }
             if (status.live && chat.userId != null) DefaultAction("Telegram call history", { choose("calls") }, Modifier.fillMaxWidth())
             DefaultAction("Search in chat", { choose("search") }, Modifier.fillMaxWidth())
+            if (LocalPersonalization.current != null) DefaultAction("Chat background", { choose("wallpaper") }, Modifier.fillMaxWidth())
             if (messages.any { it.chatId == chat.id && it.media != null && !it.restricted })
                 DefaultAction("Shared media", { choose("media") }, Modifier.fillMaxWidth())
             DefaultAction(if (chat.pinned) "Unpin chat" else "Pin chat", { open = false; viewModel.pin(chat.id) }, Modifier.fillMaxWidth())

@@ -10,6 +10,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 
 /** Platform restrictions are effective overrides, never written over the user's preferences. */
 @Composable
@@ -45,4 +48,18 @@ fun accessibleAppearance(settings: AppearanceSettings): AppearanceSettings {
         onDispose { lifecycle.removeObserver(listener); stop() }
     }
     return settings.respectingSystemMotion(animations).copy(haptics = settings.haptics && haptics)
+}
+
+@Composable
+fun personalizedHaptics(settings: AppearanceSettings): HapticFeedback {
+    val platform = LocalHapticFeedback.current
+    val systemEnabled = LocalAppearance.current.haptics
+    return remember(platform, settings.hapticStrength, settings.haptics, systemEnabled) {
+        object : HapticFeedback {
+            override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+                if (!settings.haptics || settings.hapticStrength == 0 || !systemEnabled) return
+                platform.performHapticFeedback(if (settings.hapticStrength == 1) HapticFeedbackType.TextHandleMove else hapticFeedbackType)
+            }
+        }
+    }
 }

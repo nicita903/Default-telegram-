@@ -44,6 +44,7 @@ private const val GlassSolid = .72f
 fun Modifier.glassSurface(shape: Shape = DefaultDesign.panelShape): Modifier {
     val colors = DefaultDesign.colors
     if (LocalFlatSurfaces.current) return clip(shape).background(colors.panel)
+    val solid = if (LocalAppearance.current.transparency == 1) .93f else GlassSolid
     return clip(shape).drawWithCache {
         val light = Brush.linearGradient(listOf(Color.White.copy(alpha = .105f), Color.White.copy(alpha = .028f), Color.Transparent),
             start = androidx.compose.ui.geometry.Offset.Zero,
@@ -51,7 +52,7 @@ fun Modifier.glassSurface(shape: Shape = DefaultDesign.panelShape): Modifier {
         val tint = Brush.radialGradient(listOf(colors.accent.copy(alpha = .07f), Color.Transparent),
             center = androidx.compose.ui.geometry.Offset(size.width * .8f, 0f), radius = size.width * .9f)
         onDrawBehind {
-            drawRect(colors.panel.copy(alpha = GlassSolid * .42f))
+            drawRect(colors.panel.copy(alpha = solid * if (solid > .9f) 1f else .42f))
             drawRect(light); drawRect(tint)
         }
     }.border(.75.dp,

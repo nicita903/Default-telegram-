@@ -10,6 +10,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.luminance
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
@@ -117,12 +118,15 @@ class MainActivity : ComponentActivity() {
             SideEffect {
                 // Aurora owns a single dark canvas; the system bars never switch to light icons.
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = false
-                    isAppearanceLightNavigationBars = false
+                    val background = com.vector.messenger.design.personalizationColors(appearance).base
+                    isAppearanceLightStatusBars = com.vector.messenger.design.appearanceContrast(androidx.compose.ui.graphics.Color.Black, background) >=
+                        com.vector.messenger.design.appearanceContrast(androidx.compose.ui.graphics.Color.White, background)
+                    isAppearanceLightNavigationBars = isAppearanceLightStatusBars
                 }
             }
             var accountOpen by remember { mutableStateOf(false) }
             CompositionLocalProvider(LocalAppearance provides accessibleAppearance(appearance),
+                com.vector.messenger.feature.LocalPersonalization provides preferences,
                 com.vector.messenger.feature.media.LocalMediaViewModel provides media,
                 com.vector.messenger.feature.audio.LocalAudioViewModel provides audio,
                 com.vector.messenger.feature.audio.LocalVoiceViewModel provides voice,
@@ -135,6 +139,7 @@ class MainActivity : ComponentActivity() {
                 com.vector.messenger.feature.avatar.LocalAccountAction provides { accountOpen = true },
                 com.vector.messenger.feature.music.LocalMusicViewModel provides music) {
             DefaultTheme {
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalHapticFeedback provides com.vector.messenger.feature.personalizedHaptics(appearance)) {
                 if (lockState.locked) {
                     com.vector.messenger.feature.AppUnlockScreen(appLock)
                     // Calling remains available over the gate; no chat or account navigation is composed.
@@ -147,6 +152,7 @@ class MainActivity : ComponentActivity() {
                 androidx.compose.runtime.LaunchedEffect(Unit) { if (intent.getBooleanExtra("open_music_player", false)) music.openPlayer() }
                 if (accountOpen) AuthenticationDialog(account, profile, onClose = { accountOpen = false })
                 com.vector.messenger.feature.avatar.AvatarHost(avatars, chats)
+                }
                 }
             }
             }

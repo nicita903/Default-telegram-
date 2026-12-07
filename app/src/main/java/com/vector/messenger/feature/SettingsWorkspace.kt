@@ -135,21 +135,19 @@ fun SettingsScreen(viewModel: PreferencesViewModel, onPrivacy: () -> Unit, onDow
                 add(SettingEntry(id, title, section, if (section == "sounds") VectorIcons.Music else VectorIcons.Clock, keywords,
                     label(value), options = values.map(::label), selected = values.indexOf(value), choose = { change(values[it]) }, home = home))
             }
-            choice("interface", "Interface", "appearance", appearance.interfaceStyle.ordinal, listOf(0,1), names = listOf("Console", "Aurora Glass"), keywords = "theme console glass design") {
-                viewModel.appearance { p -> p.copy(interfaceStyle = InterfaceStyle.entries[it]) }
-            }
-            toggle("amoled", "AMOLED mode", "appearance", appearance.amoledBlack, "black dark background oled", "Appearance") { viewModel.appearance { p -> p.copy(amoledBlack = it) } }
-            choice("accent", "Accent color", "appearance", appearance.accent, listOf(0,1,2), names = listOf("Aurora blue", "Violet", "Teal"), home = "Appearance", keywords = "electric blue colour") { viewModel.appearance { p -> p.copy(accent = it) } }
+            listOf(
+                Triple("accent", "Accent Color", "custom color palette hex blue violet"),
+                Triple("app_background", "Application Background", "AMOLED graphite midnight carbon obsidian aurora solid"),
+                Triple("chat_background", "Chat Background", "wallpaper image photo pattern gradient blur brightness"),
+                Triple("messages", "Message styling", "text size bubble corners tint chat density"),
+                Triple("effects", "Visual Effects", "Aurora Glass interface transparency animation haptic feedback typography"),
+                Triple("reset_appearance", "Reset Appearance", "restore defaults colors backgrounds")
+            ).forEach { (id, title, words) -> add(SettingEntry(id, title, "appearance", SettingsIcons.Palette, words, destination = "appearance", searchOnly = true)) }
             choice("blur", "Blur Intensity", "motion", appearance.glassBlur, listOf(0,1,2,3), names = listOf("Off", "Low", "Medium", "High"), home = "Appearance", keywords = "glass diffusion transparency") { viewModel.appearance { p -> p.copy(glassBlur = it) } }
-            choice("typography", "Text size", "appearance", appearance.typeScale, listOf(85,100,115,130), "%", home = "Appearance", keywords = "typography scale font text size accessibility") { viewModel.appearance { p -> p.copy(typeScale = it) } }
-            choice("density", "Interface density", "appearance", if (appearance.compact) 0 else 1, listOf(0,1), names = listOf("Compact", "Comfortable"), keywords = "spacing layout") { viewModel.appearance { p -> p.copy(compact = it == 0) } }
             choice("speed", "Animation speed", "motion", appearance.speed, listOf(50,75,100,125,150), "%") { viewModel.appearance { p -> p.copy(speed = it) } }
-            choice("intensity", "Animation intensity", "motion", appearance.intensity, listOf(0,25,50,75,100), "%") { viewModel.appearance { p -> p.copy(intensity = it) } }
-            toggle("reduced", "Reduced motion", "motion", appearance.reducedMotion, "accessibility disable animations") { viewModel.appearance { p -> p.copy(reducedMotion = it) } }
             toggle("modules", "Module gestures", "motion", appearance.modules, "swipe hold navigation menu") { viewModel.moduleGestures(it) }
             choice("distance", "Swipe activation distance", "motion", appearance.distance, listOf(20,28,36,48,60), " dp") { viewModel.appearance { p -> p.copy(distance = it) } }
             choice("hold", "Hold duration", "motion", appearance.hold, listOf(120,180,240,320,400), " ms") { viewModel.appearance { p -> p.copy(hold = it) } }
-            toggle("haptic", "Haptic feedback", "motion", appearance.haptics, "vibration touch") { viewModel.appearance { p -> p.copy(haptics = it) } }
             choice("zoom", "Navigation zoom", "motion", appearance.zoom, listOf(0,3,5,8,10), "%") { viewModel.appearance { p -> p.copy(zoom = it) } }
             toggle("pull", "Pull-down search", "motion", appearance.pullSearch, "open search") { viewModel.appearance { p -> p.copy(pullSearch = it) } }
             choice("pull_distance", "Pull-down threshold", "motion", appearance.pullDistance, listOf(48,60,72,96,120), " dp") { viewModel.appearance { p -> p.copy(pullDistance = it) } }
@@ -206,7 +204,7 @@ fun SettingsScreen(viewModel: PreferencesViewModel, onPrivacy: () -> Unit, onDow
             }
             add(SettingEntry("downloads","Downloads","storage",VectorIcons.Download,"files media storage",action = onDownloads, home = "Storage"))
             add(SettingEntry("motion_link", "Motion & Gestures", "appearance", SettingsIcons.Controls, "interface animation blur haptic feedback", destination = "motion"))
-            add(SettingEntry("haptics_link", "Haptics", "sounds", SettingsIcons.Controls, action = { onNavigate(SettingsRoutes.category("motion", "haptic")) }, indexed = false))
+            add(SettingEntry("haptics_link", "Haptics", "sounds", SettingsIcons.Controls, action = { onNavigate(SettingsRoutes.category("appearance", "effects")) }, indexed = false))
             add(SettingEntry("call_sounds_link", "Ringtone & call sounds", "calling", SettingsIcons.Speaker, action = { onNavigate(SettingsRoutes.category("sounds", "ringtone")) }, indexed = false))
             add(SettingEntry("about","About Default","appearance",Icons.Default.Info,"version account encryption",destination = "about"))
             listOf("cache" to "App disk cache", "telegram_media" to "Telegram media", "database" to "Telegram database").forEach { (id,title) ->
@@ -250,7 +248,9 @@ fun SettingsScreen(viewModel: PreferencesViewModel, onPrivacy: () -> Unit, onDow
     }
     val targetTitle = entries.firstOrNull { it.id == highlight }?.title.orEmpty()
     CompositionLocalProvider(LocalSettingsHighlight provides targetTitle) {
-        if (currentPage == "privacy") {
+        if (currentPage == "appearance") {
+            PersonalizationSettings(viewModel, onNavigate, focus)
+        } else if (currentPage == "privacy") {
             TelegramPrivacyIndex(onNavigate)
         } else if (currentPage == "tg_antidelete") {
             com.vector.messenger.feature.antidelete.AntiDeleteSettings(viewModel.antiDelete)

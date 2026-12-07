@@ -267,6 +267,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         } else submitSelectedPhotos()
     }
     LaunchedEffect(recording, editId) { if (recording || editId != null) viewModel.stopTyping(chatId, notify = !recording) }
+    val personalization = LocalPersonalization.current
+    val appearance = LocalAppearance.current
+    val wallpaperKey = if (status.live) personalization?.chatAppearanceKey(chatId) else null
+    Box(Modifier.fillMaxSize()) {
+    ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize())
     Column(Modifier.fillMaxSize().designCanvas(colors.canvas)) {
         Box(Modifier.weight(1f).fillMaxWidth().pointerInput(chatId) {
             awaitEachGesture {
@@ -292,7 +297,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                     Text("${history.initialUnreadCount} unread messages", Modifier.fillMaxWidth().padding(vertical = 6.dp),
                         color = colors.accent, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 }
-                Row(Modifier.fillMaxWidth().padding(top = if (grouped) 2.dp else 8.dp).excludeModuleGestures(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
+                Row(Modifier.fillMaxWidth().padding(top = if (grouped) (if (appearance.chatDensity == 2) 4.dp else 2.dp) else when (appearance.chatDensity) { 0 -> 5.dp; 2 -> 12.dp; else -> 8.dp }).excludeModuleGestures(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
                     if (!outgoing && chat?.kind == ChatKind.Group) { TelegramAvatar(message.senderName ?: chat.title, if (message.senderId != 0L) null else chat.photo, 28.dp, if (message.senderId != 0L) message.senderId else chat.id, user = message.senderId != 0L && !message.senderIsChat); Spacer(Modifier.width(8.dp)) }
                     Column {
                     if (!outgoing && !grouped && chat?.kind == ChatKind.Group) message.senderName?.let { Text(it, color = colors.accent, style = MaterialTheme.typography.labelSmall) }
@@ -315,6 +320,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                             positionInWindow={point -> bubbleCoordinates[0]?.takeIf {it.isAttached}?.localToWindow(point) ?: point},
                             onControl=openControl,onSelect={enterSelection(message.id,feedback=false)})) {
                     Box(Modifier.messagePressureVisual(pressure,DefaultDesign.messageShape(position,outgoing))) {
+                    ArchiveMessagePalette(message.localCopy && message.localHighlight) {
                     MessageBubble(message, byId[message.replyTo], position, statusVisible = statusVisible, videoAutoplay = automaticVideo == message.id,
                         statusTransitions = viewModel.messageStatusTransitions, statusSession = status.session, pressHandled=true, selectionMode=selection.active,
                         onActions = openControl, onReply = { if (!selection.active && !message.localCopy && !busy && !recording) { editId = null; replyTo = message.id } },
@@ -328,6 +334,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                             catch (_: ActivityNotFoundException) { fileError = "No application can open this file." }
                             catch (_: SecurityException) { fileError = "This file is no longer accessible. Choose it again." }
                         })
+                    }
                     if(selection.active)Box(Modifier.matchParentSize().clip(DefaultDesign.messageShape(position,outgoing))) {
                         MessageSelectionHighlight(message.id,selection)
                     }
@@ -432,9 +439,14 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         )
         })
     }
+    }
 
     forwardIds?.let {ids ->
         SelectionForwardDialog(chatId,ids,chats,status.session,viewModel::canForward,viewModel::forward,viewModel::moreChats,onAccepted={selection.clear()},onDismiss={forwardIds=null})
+    }
+    if (chatTool == "wallpaper" && personalization != null) {
+        if (wallpaperKey != null) WallpaperEditor(personalization, wallpaperKey, onDismiss = { chatTool = null })
+        else DefaultDialog("Chat background", { chatTool = null }) { SettingsNote("Sign in to customize an individual conversation. Global backgrounds are available in Appearance.") }
     }
     if (galleryOpen) PhotoGalleryPanel(viewModel, selectedPhotos, photoQuality, busy, photoUncertain,
         photoAccessError ?: photoError,
@@ -548,7 +560,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     val translation = animateFloatAsState(drag, VectorMotionSpec.replyFollow(LocalAppearance.current), label = "Swipe to reply")
     val replyDistance = with(LocalDensity.current) { 48.dp.toPx() }
     val currentReply by rememberUpdatedState(onReply)
-    val shape = remember(position, outgoing) { DefaultDesign.messageShape(position, outgoing) }
+    val shape = DefaultDesign.messageShape(position, outgoing)
     val appearance = LocalAppearance.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -627,7 +639,10 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
             // reply previews above retain their width and existing interactive controls.
             if (!videoCircle) Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                 if (message.text.isNotEmpty()) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = false),
-                    active = statusVisible, color = colors.text, style = MaterialTheme.typography.bodyLarge)
+                    active = statusVisible, color = colors.text, style = MaterialTheme.typography.bodyLarge.let { style ->
+                        val scale = when (appearance.messageTextSize) { 0 -> .9f; 2 -> 1.125f; else -> 1f }
+                        style.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale)
+                    })
                 MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession)
             }
         }
