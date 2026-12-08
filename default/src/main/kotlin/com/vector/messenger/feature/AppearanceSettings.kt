@@ -7,6 +7,28 @@ import kotlinx.coroutines.flow.StateFlow
 enum class InterfaceStyle { Console, AuroraGlass, Standard }
 enum class AppBackground { Default, Amoled, Graphite, Midnight, Carbon, Obsidian, Aurora, Custom }
 enum class WallpaperKind { Default, Black, Solid, Gradient, Dots, Lines, Grid, Image }
+enum class ComposerStyle { Adaptive, Message }
+enum class ComposerPart { Attachment, Emoji, Text, Action, Keyboard }
+val DefaultComposerOrder = listOf(ComposerPart.Attachment, ComposerPart.Emoji, ComposerPart.Text, ComposerPart.Action)
+val DefaultMessageComposerOrder = listOf(ComposerPart.Attachment, ComposerPart.Keyboard, ComposerPart.Emoji, ComposerPart.Action)
+fun validComposerOrder(values: List<ComposerPart>, style: ComposerStyle = ComposerStyle.Adaptive): List<ComposerPart> {
+    val expected = if (style == ComposerStyle.Message) DefaultMessageComposerOrder else DefaultComposerOrder
+    // The old Message layout stored Text where the new keyboard action belongs.
+    val migrated = if (style == ComposerStyle.Message) values.map { if (it == ComposerPart.Text) ComposerPart.Keyboard else it } else values
+    return if (migrated.size == expected.size && migrated.toSet() == expected.toSet()) migrated.toList() else expected
+}
+data class ComposerAppearance(val style: ComposerStyle = ComposerStyle.Adaptive,
+    val adaptiveOrder: List<ComposerPart> = DefaultComposerOrder, val messageOrder: List<ComposerPart> = DefaultMessageComposerOrder,
+    val draftBelow: Boolean = false, val background: Long? = null, val text: Long? = null, val placeholder: Long? = null,
+    val buttons: Long? = null, val primary: Long? = null, val send: Long? = null,
+    val buttonSize: Int = 1, val radius: Int? = null, val opacity: Int? = null) {
+    val order get() = if (style == ComposerStyle.Adaptive) adaptiveOrder else messageOrder
+    fun withOrder(order: List<ComposerPart>) = if (style == ComposerStyle.Adaptive) copy(adaptiveOrder = validComposerOrder(order)) else copy(messageOrder = validComposerOrder(order, style))
+    fun normalized() = copy(adaptiveOrder = validComposerOrder(adaptiveOrder), messageOrder = validComposerOrder(messageOrder, ComposerStyle.Message),
+        buttonSize = buttonSize.coerceIn(0, 2), radius = radius?.coerceIn(6, 28), opacity = opacity?.coerceIn(70, 100),
+        background = background?.or(0xFF000000), text = text?.or(0xFF000000), placeholder = placeholder?.or(0xFF000000),
+        buttons = buttons?.or(0xFF000000), primary = primary?.or(0xFF000000), send = send?.or(0xFF000000))
+}
 data class ChatWallpaper(val kind: WallpaperKind = WallpaperKind.Default, val color: Long = 0xFF101722,
     val secondColor: Long = 0xFF202238, val image: String? = null, val dim: Int = 30, val blur: Int = 0) {
     fun normalized() = copy(color = color or 0xFF000000, secondColor = secondColor or 0xFF000000,
@@ -37,6 +59,8 @@ data class AppearanceSettings(
     val wallpaper: ChatWallpaper = ChatWallpaper(), val chatWallpapers: Map<String, ChatWallpaper> = emptyMap(),
     val messageTextSize: Int = 1, val bubbleCorners: Int = 1, val bubbleTint: Int = 1, val chatDensity: Int = 1,
     val transparency: Int = 2, val hapticStrength: Int = 2,
+    val incomingBubble: Long? = null, val outgoingBubble: Long? = null, val incomingText: Long? = null, val outgoingText: Long? = null,
+    val messageSp: Int? = null, val bubbleOpacity: Int? = null, val composer: ComposerAppearance = ComposerAppearance(),
 )
 
 /** Shared bounds for loading and live updates: malformed configuration cannot disable navigation. */
@@ -49,17 +73,24 @@ fun AppearanceSettings.normalized() = copy(
     interfaceStyle = if (interfaceStyle == InterfaceStyle.Console) InterfaceStyle.Standard else interfaceStyle,
     customAccent = customAccent?.let { it or 0xFF000000 }, customBackground = customBackground or 0xFF000000,
     wallpaper = wallpaper.normalized(), chatWallpapers = chatWallpapers.mapValues { it.value.normalized() },
-    messageTextSize = messageTextSize.coerceIn(0, 2), bubbleCorners = bubbleCorners.coerceIn(0, 2),
+    messageTextSize = messageTextSize.coerceIn(0, 2), bubbleCorners = bubbleCorners.coerceIn(0, 4),
     bubbleTint = bubbleTint.coerceIn(0, 1), chatDensity = chatDensity.coerceIn(0, 2),
     transparency = transparency.coerceIn(0, 2), hapticStrength = hapticStrength.coerceIn(0, 2),
+    messageSp = messageSp?.coerceIn(14, 20), bubbleOpacity = bubbleOpacity?.coerceIn(75, 100), composer = composer.normalized(),
+    incomingBubble = incomingBubble?.or(0xFF000000), outgoingBubble = outgoingBubble?.or(0xFF000000),
+    incomingText = incomingText?.or(0xFF000000), outgoingText = outgoingText?.or(0xFF000000),
 )
+
+fun AppearanceSettings.resetChatAppearance() = copy(wallpaper = ChatWallpaper(), bubbleCorners = 1, incomingBubble = null, outgoingBubble = null,
+    incomingText = null, outgoingText = null, messageTextSize = 1, messageSp = null, bubbleOpacity = null, bubbleTint = 1, chatDensity = 1)
 
 fun AppearanceSettings.wallpaperFor(qualifiedChat: String?) = qualifiedChat?.let(chatWallpapers::get) ?: wallpaper
 /** Reset presentation only: gestures, Pressure Hold configuration and per-chat overrides are retained. */
 fun AppearanceSettings.resetPersonalization() = copy(accent = 0, customAccent = null, appBackground = AppBackground.Default,
     customBackground = 0xFF121316, amoledBlack = false, interfaceStyle = InterfaceStyle.AuroraGlass, wallpaper = ChatWallpaper(),
     messageTextSize = 1, bubbleCorners = 1, bubbleTint = 1, chatDensity = 1, transparency = 2, hapticStrength = 2,
-    typeScale = 100, compact = true, glassBlur = 2, reducedMotion = false, intensity = 100, haptics = true)
+    typeScale = 100, compact = true, glassBlur = 2, reducedMotion = false, intensity = 100, haptics = true,
+    incomingBubble = null, outgoingBubble = null, incomingText = null, outgoingText = null, messageSp = null, bubbleOpacity = null, composer = ComposerAppearance())
 
 fun AppearanceSettings.respectingSystemMotion(animationsEnabled: Boolean) =
     copy(reducedMotion = reducedMotion || !animationsEnabled)

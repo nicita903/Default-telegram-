@@ -79,7 +79,7 @@ fun VideoNoteButton(chat: Long, reply: Long?, enabled: Boolean, composerStyle: B
                     }
                 } finally { if (!completed) vm.cancel() }
             }
-        }, contentAlignment = Alignment.Center) { DesignIcon(VectorIcons.VideoCamera, null, Modifier.size(20.dp), tint = if (composerStyle) buttonColors.text else buttonColors.onAccent) }
+        }, contentAlignment = Alignment.Center) { DesignIcon(VectorIcons.VideoCamera, null, Modifier.size(if (composerStyle) composerRecordingIconSize() else 20.dp), tint = if (composerStyle) composerRecordingTint() else buttonColors.onAccent) }
     if (explanation) AlertDialog(onDismissRequest = { explanation = false }, title = { Text("Record a video note") },
         text = { Text("Camera and microphone access are used only while you record. After allowing access, hold the camera button again.") },
         confirmButton = { TextButton({ explanation = false; permissions.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) }) { Text("Allow access") } },

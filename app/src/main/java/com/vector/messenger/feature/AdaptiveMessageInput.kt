@@ -25,6 +25,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.*
@@ -46,6 +47,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -80,6 +83,8 @@ fun AdaptiveMessageInput(
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val settings = LocalAppearance.current
     val colors = DefaultDesign.colors
+    val sendLift = remember { androidx.compose.animation.core.Animatable(0f) }
+    val sendScope = rememberCoroutineScope()
     val showSend = editing || value.text.isNotEmpty() || attachmentName != null
     val showMic = !showSend || recording
     var emojiOpen by rememberSaveable(chatId, session) { mutableStateOf(false) }
@@ -98,6 +103,19 @@ fun AdaptiveMessageInput(
     val focus = remember { FocusRequester() }
     val density = LocalDensity.current
     val imeVisible = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
+    var editingRequested by remember(chatId, session) { mutableStateOf(false) }
+    var keyboardRequest by remember(chatId, session) { mutableIntStateOf(0) }
+    var wasImeVisible by remember(chatId, session) { mutableStateOf(false) }
+    LaunchedEffect(imeVisible) {
+        if (wasImeVisible && !imeVisible && settings.composer.style == ComposerStyle.Message) { editingRequested = false; focusManager.clearFocus(force = true) }
+        wasImeVisible = imeVisible
+    }
+    LaunchedEffect(keyboardRequest) {
+        if (keyboardRequest > 0 && active && !recording) {
+            // Activate a normal, measured editor before requesting an IME connection.
+            withFrameNanos { }; focus.requestFocus(); keyboard?.show()
+        }
+    }
     val haptics = androidx.compose.ui.platform.LocalHapticFeedback.current
     val latestValue by rememberUpdatedState(value)
     val updateValue by rememberUpdatedState(onValueChange)
@@ -115,7 +133,8 @@ fun AdaptiveMessageInput(
     fun openKeyboard() {
         keyboardHandoff = emojiOpen || returnToEmoji || libraryOpen
         emojiOpen = false; libraryOpen = false
-        focus.requestFocus(); keyboard?.show()
+        if (settings.composer.style == ComposerStyle.Message) { editingRequested = true; keyboardRequest++ }
+        else { focus.requestFocus(); keyboard?.show() }
     }
     fun openLibrary(tab: Int) {
         libraryOrigin = if (emojiOpen) compactBounds else null
@@ -165,11 +184,11 @@ fun AdaptiveMessageInput(
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val density = LocalDensity.current
-            val textStyle = MaterialTheme.typography.bodyLarge.copy(color = colors.text)
+            val textStyle = composerTextStyle()
             val measurer = rememberTextMeasurer(cacheSize = 4)
             // Decide against the compact width even while expanded to avoid wrapping feedback.
             val compactWidth = with(density) { (maxWidth - 148.dp).roundToPx().coerceAtLeast(1) }
-            val expandedWidth = with(density) { (maxWidth - 24.dp).roundToPx().coerceAtLeast(1) }
+            val expandedWidth = with(density) { (if (settings.composer.style == ComposerStyle.Message) minOf(maxWidth - 16.dp, MessageBubbleMetrics.maxWidth) - MessageBubbleMetrics.horizontalPadding * 2 else maxWidth - 24.dp).roundToPx().coerceAtLeast(1) }
             val compactText = remember(value.text, compactWidth, textStyle, measurer) {
                 measurer.measure(AnnotatedString(value.text), textStyle,
                     constraints = Constraints(maxWidth = compactWidth), maxLines = 3)
@@ -178,42 +197,56 @@ fun AdaptiveMessageInput(
                 measurer.measure(AnnotatedString(value.text), textStyle,
                     constraints = Constraints(maxWidth = expandedWidth), maxLines = 6)
             }
-            val needsExpansion = compactText.lineCount >= 3
+            val needsExpansion = settings.composer.style == ComposerStyle.Message || maxWidth < 260.dp || compactText.lineCount >= 3
             var expanded by remember(chatId) { mutableStateOf(needsExpansion) }
             LaunchedEffect(needsExpansion, chatId) {
                 if (!needsExpansion) delay(250)
                 expanded = needsExpansion
             }
-            val morph = animateFloatAsState(if (expanded) 1f else 0f,
+            val morph = animateFloatAsState(if (expanded || settings.composer.style == ComposerStyle.Message) 1f else 0f,
                 tween(VectorMotionSpec.duration(240, settings), easing = FastOutSlowInEasing), label = "Composer morph")
-            val surface = if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = .88f)
-            Layout(modifier = Modifier.fillMaxWidth().onSizeChanged {onCoreHeight(it.height)}.clip(RoundedCornerShape(24.dp)).background(surface), content = {
+            val draftShape = settings.composer.radius?.let { RoundedCornerShape(it.dp) } ?: DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)
+            val messageStyle = settings.composer.style == ComposerStyle.Message
+            val editorVisible = !messageStyle || value.text.isNotEmpty() || imeVisible || editingRequested
+            val keyboardHidden by animateFloatAsState(if (imeVisible) 1f else 0f, tween(VectorMotionSpec.duration(200, settings)), label = "Keyboard action")
+            val draftFill by animateColorAsState(if (value.text.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else composerInputBackground().copy(alpha = settings.composer.opacity?.div(100f) ?: (settings.bubbleOpacity?.div(100f) ?: 1f)),
+                VectorMotionSpec.feedback(settings), label = "Draft reveal")
+            ComposerFrame(
+                compactHeight = maxOf(with(density) { 52.dp.roundToPx() }, compactText.getLineBottom(minOf(compactText.lineCount, 2) - 1).roundToInt() + with(density) { 24.dp.roundToPx() }),
+                expandedTextHeight = expandedText.size.height, progress = { morph.value },
+                draftWidth = if (value.text.isEmpty()) with(density) { 48.dp.roundToPx() } else expandedText.size.width + with(density) { (MessageBubbleMetrics.horizontalPadding * 2).roundToPx() },
+                messageEditorVisible = editorVisible, keyboardHidden = keyboardHidden,
+                modifier = Modifier.fillMaxWidth().onSizeChanged { onCoreHeight(it.height) }, content = {
                 // The editor and actions retain their composition identities throughout the morph.
                 BasicTextField(value, { onValueChange(reconcileEmojiEdit(value, it)) },
-                    modifier = Modifier.testTag("message_composer").focusRequester(focus).pointerInput(chatId) {
+                    modifier = Modifier.then(if (messageStyle) Modifier.clip(draftShape)
+                        .background(draftFill)
+                        .padding(horizontal = if (value.text.isEmpty()) 0.dp else MessageBubbleMetrics.horizontalPadding) else Modifier)
+                        .focusProperties { canFocus = editorVisible && active }
+                        .graphicsLayer { translationY = -8.dp.toPx() * sendLift.value; alpha = 1f - .18f * sendLift.value }.testTag("message_composer").focusRequester(focus).pointerInput(chatId) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             if (emojiOpen) { keyboardHandoff = true; emojiOpen = false; keyboard?.show() }
                         }
                     }.semantics { contentDescription = if (editing) "Edit message" else "Message" },
-                    textStyle = textStyle, cursorBrush = SolidColor(colors.accent), singleLine = false, minLines = 1, maxLines = 6,
+                    textStyle = textStyle, cursorBrush = SolidColor(if (sendLift.value > .01f) androidx.compose.ui.graphics.Color.Transparent else colors.accent), singleLine = false, minLines = 1, maxLines = 6,
                     onTextLayout = { editorLayout = it },
                     visualTransformation = customEmojiTransformation(value, if (mediaVm != null) emojiMedia.keys else emptySet()),
                     readOnly = !enabled || recording || (editing && busy),
                     decorationBox = { editor ->
-                        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp).clipToBounds(), contentAlignment = Alignment.CenterStart) {
-                            if (value.text.isEmpty()) Text(if (contextTitle != null && !editing) "Write a reply…" else "Write a message…",
-                                color = colors.secondary, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Clip)
+                        Box(Modifier.fillMaxWidth().padding(vertical = if (messageStyle) MessageBubbleMetrics.verticalPadding else 12.dp).clipToBounds(), contentAlignment = Alignment.CenterStart) {
+                            if (value.text.isEmpty() && !messageStyle) Text(if (contextTitle != null && !editing) "Write a reply…" else "Write a message…",
+                                color = accentForSurface(settings.composer.placeholder?.let { androidx.compose.ui.graphics.Color(it) } ?: colors.secondary, composerInputBackground().copy(alpha = 1f)), style = textStyle, maxLines = 1, overflow = TextOverflow.Clip)
                             editor()
                             CustomEmojiEditorOverlays(value, editorLayout, emojiMedia)
                         }
                     })
                 ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
-                    enabled = attachmentsEnabled && !editing && !busy && !recording, inset = { 3.dp * (1f - morph.value) })
+                    enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.buttons, inset = { 3.dp * (1f - morph.value) })
                 ComposerControl(VectorIcons.Emoji,
                     if (emojiOpen) "Show keyboard" else "Choose emoji, stickers or GIFs", {
                         if (emojiOpen) openKeyboard() else openEmoji()
-                    }, enabled = enabled && !busy && !recording, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
+                    }, enabled = enabled && !busy && !recording, customColor = settings.composer.buttons, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
                         if (settings.haptics) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         openLibrary(1)
                     })
@@ -228,40 +261,19 @@ fun AdaptiveMessageInput(
                     }
                     if (!showMic) Box(Modifier.fillMaxSize().graphicsLayer { alpha = actionAlpha.value }) {
                         ComposerControl(if (editing) VectorIcons.Check else VectorIcons.Send,
-                            if (editing) "Save message edit" else if (live) "Send message" else "Send demo message", onSubmit,
-                            enabled = enabled && !busy && !recording && (value.text.isNotBlank() || (!editing && attachmentName != null)), emphasized = true)
+                            if (editing) "Save message edit" else if (live) "Send message" else "Send demo message", {
+                                if (settings.composer.style == ComposerStyle.Message && !settings.reducedMotion) sendScope.launch { sendLift.snapTo(0f); sendLift.animateTo(1f, tween(90)); sendLift.animateTo(0f, tween(120)) }
+                                onSubmit()
+                            },
+                            enabled = enabled && !busy && !recording && (value.text.isNotBlank() || (!editing && attachmentName != null)), emphasized = true, customColor = settings.composer.send)
                     }
                 }
-            }) { children, constraints ->
-                val p = morph.value
-                fun blend(from: Int, to: Int) = (from + (to - from) * p).roundToInt()
-                val width = constraints.maxWidth
-                val action = 48.dp.roundToPx()
-                val edge = 4.dp.roundToPx()
-                val gap = 6.dp.roundToPx()
-                val compactButton = 42.dp.roundToPx()
-                val pill = ((width - edge * 2 - action - gap * 2) / 2).coerceAtLeast(1)
-                val left = blend(92.dp.roundToPx(), 12.dp.roundToPx())
-                val right = blend(56.dp.roundToPx(), 12.dp.roundToPx())
-                // The third line triggers the morph instead of first jumping the compact height.
-                val compactTextHeight = compactText.getLineBottom(minOf(compactText.lineCount, 2) - 1).roundToInt()
-                val compactHeight = maxOf(52.dp.roundToPx(), compactTextHeight + 24.dp.roundToPx())
-                val expandedHeight = maxOf(52.dp.roundToPx(), expandedText.size.height + 24.dp.roundToPx()) + action
-                val height = constraints.constrainHeight(blend(compactHeight, expandedHeight))
-                val editorHeight = (height - (action * p).roundToInt()).coerceAtLeast(1)
-                val editor = children[0].measure(Constraints.fixed((width - left - right).coerceAtLeast(1), editorHeight))
-                val buttonWidth = blend(compactButton, pill)
-                val attach = children[1].measure(Constraints.fixed(buttonWidth, action))
-                val emoji = children[2].measure(Constraints.fixed(buttonWidth, action))
-                val send = children[3].measure(Constraints.fixed(action, action))
-                val y = blend((height - action) / 2, height - action - 2.dp.roundToPx())
-                layout(width, height) {
-                    editor.placeRelative(left, 0)
-                    attach.placeRelative(edge, y)
-                    emoji.placeRelative(blend(edge + compactButton, edge + pill + gap), y)
-                    send.placeRelative(width - edge - action, y)
+                Box(Modifier.graphicsLayer { alpha = 1f - keyboardHidden; scaleX = 1f - .08f * keyboardHidden; scaleY = scaleX }
+                    .then(if (!messageStyle || imeVisible) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    ComposerControl(VectorIcons.Keyboard, "Show keyboard", ::openKeyboard,
+                        enabled = messageStyle && !imeVisible && enabled && !recording, customColor = settings.composer.buttons, inset = { 0.dp })
                 }
-            }
+            })
         }
     }
     // Remains a sibling AFTER the one persistent editor, never above or around it.
@@ -287,10 +299,10 @@ private fun InputContext(title: String, preview: String, onCancel: () -> Unit, e
 /** A 36dp material surface inside a taller hit area; the layout supplies the pill width. */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
-private fun ComposerControl(
+internal fun ComposerControl(
     icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean,
     emphasized: Boolean = false, inset: () -> androidx.compose.ui.unit.Dp = { 6.dp },
-    onLongClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null, customColor: Long? = null,
 ) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
@@ -299,19 +311,19 @@ private fun ComposerControl(
     val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.96f, settings) else 1f,
         VectorMotionSpec.press(pressed, settings), label = "Composer press")
     val fill = animateColorAsState(when {
-        emphasized && enabled -> if (pressed) colors.pressedAccent else colors.accent
+        emphasized && enabled -> customColor?.let { androidx.compose.ui.graphics.Color(it) } ?: if (pressed) colors.pressedAccent else colors.accent
         pressed -> colors.text.copy(alpha = .14f)
-        else -> colors.text.copy(alpha = if (settings.amoledBlack) .09f else .065f)
+        else -> customColor?.let { androidx.compose.ui.graphics.Color(it) } ?: colors.text.copy(alpha = if (settings.amoledBlack) .09f else .065f)
     }, VectorMotionSpec.feedback(settings), label = "Composer surface")
     Box(Modifier.fillMaxSize().combinedClickable(interactionSource = interaction, indication = null,
         enabled = enabled, role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = 6.dp)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-            .clip(RoundedCornerShape(50)).background(fill.value), contentAlignment = Alignment.Center) {
-            DesignIcon(icon, description, Modifier.size(20.dp), tint = when {
+            .clip(settings.composer.radius?.let { RoundedCornerShape(it.dp) } ?: RoundedCornerShape(50)).background(fill.value), contentAlignment = Alignment.Center) {
+            DesignIcon(icon, description, Modifier.size(when (settings.composer.buttonSize) { 0 -> 18.dp; 2 -> 22.dp; else -> 20.dp }), tint = when {
                 !enabled -> colors.secondary.copy(alpha = .5f)
-                emphasized -> colors.onAccent
-                else -> colors.text
+                emphasized -> if (customColor == null) colors.onAccent else accentForSurface(colors.onAccent, fill.value)
+                else -> if (customColor == null) colors.text else accentForSurface(colors.text, fill.value)
             })
         }
     }

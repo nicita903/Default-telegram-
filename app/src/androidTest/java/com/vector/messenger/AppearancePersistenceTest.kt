@@ -24,6 +24,7 @@ class AppearancePersistenceTest {
                 compact = false, accent = 2, intensity = 75, reducedMotion = true, typeScale = 115)
             store.update { expected }
             assertEquals(expected, store.state.value)
+            store.flush()
             // Barrier waits for queued apply() writes; subsequent construction uses the persisted file.
             assertTrue(context.getSharedPreferences("appearance_v2", Context.MODE_PRIVATE).edit().commit())
             val persisted = java.io.File(target.applicationInfo.dataDir, "shared_prefs/$name.xml").readText()
@@ -32,6 +33,7 @@ class AppearancePersistenceTest {
             val restored = AppearanceStore(context)
             assertEquals(expected, restored.state.value)
             restored.update { it.copy(speed = 0, distance = 999, accent = -1) }
+            restored.flush()
             assertEquals(50, restored.state.value.speed)
             assertEquals(60, AppearanceStore(context).state.value.distance)
             assertEquals(0, AppearanceStore(context).state.value.accent)
@@ -59,12 +61,40 @@ class AppearancePersistenceTest {
                 .putBoolean("glassEffects", false).putInt("glassOpacity", 40)
                 .putBoolean("glassBorders", false).putBoolean("reducedTransparency", true).commit()
             assertEquals(AppearanceSettings(), AppearanceStore(context).state.value)
-            AppearanceStore(context).update { it.copy(glassBlur = 1) }
+            AppearanceStore(context).also { it.update { it.copy(glassBlur = 1) }; it.flush() }
             assertTrue(context.getSharedPreferences("appearance_v2", Context.MODE_PRIVATE).edit().commit())
             val file = java.io.File(target.applicationInfo.dataDir, "shared_prefs/$name.xml").readText()
             for (removed in listOf("glassEffects", "glassOpacity", "glassBorders", "reducedTransparency"))
                 assertFalse("$removed should be dropped", file.contains(removed))
             assertEquals(1, AppearanceStore(context).state.value.glassBlur)
+        } finally { target.deleteSharedPreferences(name) }
+    }
+
+    @Test fun composerAndChatOverridesRoundTripAndInvalidOrdersRecover() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "interactive_appearance_persistence_test"
+        val context = object : ContextWrapper(target) {
+            override fun getSharedPreferences(ignored: String, mode: Int) = target.getSharedPreferences(name, mode)
+        }
+        target.deleteSharedPreferences(name)
+        try {
+            val store = AppearanceStore(context)
+            val expected = AppearanceSettings(messageSp = 19, bubbleOpacity = 85, incomingBubble = 0xFFEEDDCC,
+                outgoingText = 0xFF112233, composer = ComposerAppearance(style = ComposerStyle.Message,
+                    adaptiveOrder = DefaultComposerOrder.reversed(),
+                    messageOrder = listOf(ComposerPart.Keyboard, ComposerPart.Emoji, ComposerPart.Action, ComposerPart.Attachment),
+                    draftBelow = true, background = 0xFF123456, text = 0xFFFEDCBA, placeholder = 0xFF778899,
+                    buttons = 0xFF998877, primary = 0xFF445566, send = 0xFFABCDEF, buttonSize = 2, radius = 16, opacity = 80))
+            store.update { expected }
+            assertEquals(expected, store.state.value)
+            store.flush()
+            assertEquals(expected, AppearanceStore(context).state.value)
+            store.update { it.copy(composer = ComposerAppearance()) }
+            store.flush()
+            assertEquals(expected.copy(composer = ComposerAppearance()), AppearanceStore(context).state.value)
+            context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().putString("composer.appearance",
+                """{"style":"FutureStyle","adaptive":["Text","Text"],"message":["Unknown"]}""").commit()
+            assertEquals(ComposerAppearance(), AppearanceStore(context).state.value.composer)
         } finally { target.deleteSharedPreferences(name) }
     }
 }

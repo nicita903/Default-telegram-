@@ -1,0 +1,32 @@
+package com.vector.messenger.design
+
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.dp
+import com.vector.messenger.feature.LocalAppearance
+
+object MessageBubbleMetrics {
+    val maxWidth = 310.dp
+    val horizontalPadding = 12.dp
+    val verticalPadding = 8.dp
+}
+
+@Composable fun messageBackground(outgoing: Boolean): Color {
+    val a = LocalAppearance.current
+    val c = DefaultDesign.colors
+    return (if (outgoing) a.outgoingBubble?.let { Color(it) } ?: c.outgoing else a.incomingBubble?.let { Color(it) } ?: c.panel)
+        .copy(alpha = a.bubbleOpacity?.div(100f) ?: if (outgoing) 1f else .78f)
+}
+@Composable fun messageForeground(outgoing: Boolean): Color {
+    val a = LocalAppearance.current
+    return accentForSurface((if (outgoing) a.outgoingText else a.incomingText)?.let { Color(it) } ?: DefaultDesign.colors.text, messageBackground(outgoing).copy(alpha = 1f))
+}
+@Composable fun messageTypography(): TextStyle {
+    val a = LocalAppearance.current
+    val base = MaterialTheme.typography.bodyLarge
+    val size = a.messageSp?.sp ?: base.fontSize * when (a.messageTextSize) { 0 -> .9f; 2 -> 1.125f; else -> 1f }
+    return base.copy(fontSize = size, lineHeight = size * (23f / 16f))
+}

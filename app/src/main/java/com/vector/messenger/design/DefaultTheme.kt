@@ -53,6 +53,18 @@ fun ArchiveMessagePalette(enabled: Boolean, content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDefaultColors provides colors, content = content)
 }
 
+/** Custom light bubbles need readable captions and timestamps as well as body text. */
+@Composable
+fun MessageBodyPalette(background: Color, content: @Composable () -> Unit) {
+    val parent = DefaultDesign.colors
+    val colors = remember(parent, background) { parent.copy(
+        text = accentForSurface(parent.text, background),
+        secondary = accentForSurface(parent.secondary, background),
+        accent = accentForSurface(parent.accent, background),
+    ) }
+    CompositionLocalProvider(LocalDefaultColors provides colors, content = content)
+}
+
 /** Scoped to the music workspace; playback, artwork and the account accent are unchanged. */
 @Composable
 fun MusicPalette(enabled: Boolean = true, content: @Composable () -> Unit) {
@@ -88,7 +100,7 @@ object DefaultDesign {
     @Composable fun messageShape(position: MessageGroupPosition, outgoing: Boolean): Shape {
         val mode = LocalAppearance.current.bubbleCorners
         if (mode == 1) return MessageGrouping.shape(position, outgoing)
-        val normal = if (mode == 0) 7.dp else 22.dp
+        val normal = when (mode) { 0 -> 7.dp; 3 -> 12.dp; 4 -> 26.dp; else -> 22.dp }
         val connected = if (mode == 0) 3.dp else 7.dp
         val top = if (position in listOf(MessageGroupPosition.MIDDLE, MessageGroupPosition.LAST)) connected else normal
         val bottom = if (position in listOf(MessageGroupPosition.MIDDLE, MessageGroupPosition.FIRST)) connected else normal

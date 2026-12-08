@@ -1,0 +1,117 @@
+package com.vector.messenger.feature
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.vector.messenger.design.*
+import kotlin.math.roundToInt
+import androidx.compose.ui.geometry.Rect
+
+/** Shared measure/placement path for real input and the isolated appearance editor. */
+@Composable internal fun ComposerFrame(compactHeight: Int, expandedTextHeight: Int, progress: () -> Float,
+    modifier: Modifier = Modifier, draftWidth: Int? = null, messageEditorVisible: Boolean = true,
+    keyboardHidden: Float = 0f, onGeometry: (Map<ComposerPart, Rect>) -> Unit = {}, content: @Composable () -> Unit) {
+    val a = LocalAppearance.current
+    val c = a.composer
+    val surface = c.background?.let { Color(it) } ?: DefaultDesign.colors.panel
+    val fill = surface.copy(alpha = c.opacity?.div(100f) ?: if (a.amoledBlack) 1f else .88f)
+    Layout(content = content, modifier = modifier.then(if (c.style == ComposerStyle.Message) Modifier else
+        Modifier.clip(RoundedCornerShape((c.radius ?: 24).dp)).background(fill))) { children, constraints ->
+        val p = if (c.style == ComposerStyle.Message || constraints.maxWidth < 260.dp.roundToPx()) 1f else progress()
+        fun blend(from: Int, to: Int) = (from + (to - from) * p).roundToInt()
+        val width = constraints.maxWidth
+        val action = 48.dp.roundToPx()
+        val edge = 4.dp.roundToPx(); val gap = 6.dp.roundToPx()
+        if (c.style == ComposerStyle.Message) {
+            val inset = 8.dp.roundToPx() // Together with the composer's 8dp: real messages' 16dp inset.
+            val maxBubble = minOf(width - inset * 2, MessageBubbleMetrics.maxWidth.roundToPx()).coerceAtLeast(1)
+            val bubbleWidth = (draftWidth ?: maxBubble).coerceIn(1, maxBubble)
+            val editorHeight = if (messageEditorVisible) expandedTextHeight + (MessageBubbleMetrics.verticalPadding * 2).roundToPx() else 0
+            val spacing = if (editorHeight > 0) 8.dp.roundToPx() else 0
+            val height = constraints.constrainHeight(editorHeight + spacing + action)
+            val editor = children[0].measure(Constraints.fixed(bubbleWidth, editorHeight))
+            val visibility = (1f - keyboardHidden).coerceIn(0f, 1f)
+            val flexible = ((width - inset * 2 - action - gap * (2f + visibility)) / (2f + visibility)).coerceAtLeast(1f)
+            val parts = listOf(ComposerPart.Attachment, ComposerPart.Emoji, ComposerPart.Action, ComposerPart.Keyboard)
+            val sizes = parts.associateWith { part -> when (part) {
+                ComposerPart.Action -> action
+                ComposerPart.Keyboard -> (flexible * visibility).roundToInt()
+                else -> flexible.roundToInt()
+            } }
+            val buttons = parts.mapIndexed { i, part -> children[i + 1].measure(Constraints.fixed(sizes.getValue(part), action)) }
+            val positions = mutableMapOf<ComposerPart, Int>()
+            var x = inset
+            c.messageOrder.forEach { part ->
+                positions[part] = x
+                x += sizes.getValue(part) + (gap * if (part == ComposerPart.Keyboard) visibility else 1f).roundToInt()
+            }
+            val editorY = if (c.draftBelow) action + spacing else 0
+            val rowY = if (c.draftBelow) 0 else editorHeight + spacing
+            val editorX = width - inset - bubbleWidth
+            return@Layout layout(width, height) {
+                onGeometry(buildMap {
+                    put(ComposerPart.Text, Rect(editorX.toFloat(), editorY.toFloat(), (editorX + bubbleWidth).toFloat(), (editorY + editorHeight).toFloat()))
+                    parts.forEach { part -> val left = positions.getValue(part); put(part, Rect(left.toFloat(), rowY.toFloat(), (left + sizes.getValue(part)).toFloat(), (rowY + action).toFloat())) }
+                })
+                editor.placeRelative(editorX, editorY)
+                parts.forEachIndexed { i, part -> buttons[i].placeRelative(positions.getValue(part), rowY) }
+            }
+        }
+        val legacy = c.style == ComposerStyle.Adaptive && c.adaptiveOrder == DefaultComposerOrder && c.buttonSize == 1 && width >= 240.dp.roundToPx()
+        val compactButton = if (legacy) 42.dp.roundToPx() else when (c.buttonSize) { 2 -> 52.dp.roundToPx(); else -> action }
+        val pill = ((width - edge * 2 - action - gap * 2) / 2).coerceAtLeast(1)
+        val expandedHeight = maxOf(52.dp.roundToPx(), expandedTextHeight + 24.dp.roundToPx()) + action
+        val height = constraints.constrainHeight(blend(compactHeight, expandedHeight))
+        val editorHeight = (height - (action * p).roundToInt()).coerceAtLeast(1)
+        val order = c.order
+        val compactTextWidth = (width - edge * 2 - compactButton * 3).coerceAtLeast(1)
+        val compactPositions = mutableMapOf<ComposerPart, Int>()
+        var cursor = edge
+        order.forEach { part -> compactPositions[part] = cursor; cursor += if (part == ComposerPart.Text) compactTextWidth else compactButton }
+        val actionOrder = order.filter { it != ComposerPart.Text }
+        val expandedPositions = mutableMapOf<ComposerPart, Int>()
+        cursor = edge
+        actionOrder.forEach { part -> expandedPositions[part] = cursor; cursor += if (part == ComposerPart.Action) action + gap else pill + gap }
+        val maxMessageWidth = minOf((width * .88f).roundToInt(), 310.dp.roundToPx()).coerceAtLeast(1)
+        val messageWidth = (draftWidth ?: maxMessageWidth).coerceIn(minOf(180.dp.roundToPx(), maxMessageWidth), maxMessageWidth)
+        val left = if (legacy) blend(92.dp.roundToPx(), 12.dp.roundToPx()) else if (c.style == ComposerStyle.Message) width - messageWidth - edge else blend(compactPositions.getValue(ComposerPart.Text), 12.dp.roundToPx())
+        val textWidth = if (legacy) width - left - blend(56.dp.roundToPx(), 12.dp.roundToPx()) else if (c.style == ComposerStyle.Message) messageWidth else blend(compactTextWidth, width - 24.dp.roundToPx())
+        val editor = children[0].measure(Constraints.fixed(textWidth.coerceAtLeast(1), editorHeight))
+        val parts = listOf(ComposerPart.Attachment, ComposerPart.Emoji, ComposerPart.Action)
+        val buttons = parts.mapIndexed { index, part ->
+            val buttonWidth = if (part == ComposerPart.Action) action else blend(compactButton, pill)
+            children[index + 1].measure(Constraints.fixed(buttonWidth, action))
+        }
+        val keyboard = children[4].measure(Constraints.fixed(0, 0))
+        val y = blend((height - action) / 2, height - action - 2.dp.roundToPx())
+        layout(width, height) {
+            val geometry = mutableMapOf(ComposerPart.Text to Rect(left.toFloat(), 0f, (left + editor.width).toFloat(), editorHeight.toFloat()))
+            val below = c.style == ComposerStyle.Message && c.draftBelow
+            editor.placeRelative(left, if (below) action else 0)
+            parts.forEachIndexed { index, part ->
+                val x = if (legacy) when (part) {
+                    ComposerPart.Attachment -> edge
+                    ComposerPart.Emoji -> blend(edge + compactButton, edge + pill + gap)
+                    else -> width - edge - action
+                } else blend(compactPositions.getValue(part), expandedPositions.getValue(part))
+                buttons[index].placeRelative(x, if (below) 0 else y)
+                geometry[part] = Rect(x.toFloat(), y.toFloat(), (x + buttons[index].width).toFloat(), (y + action).toFloat())
+            }
+            keyboard.place(0, 0)
+            onGeometry(geometry)
+        }
+    }
+}
+
+@Composable internal fun composerInputBackground(): Color = LocalAppearance.current.composer.background?.let { Color(it) }
+    ?: if (LocalAppearance.current.composer.style == ComposerStyle.Message) messageBackground(true) else DefaultDesign.colors.panel
+@Composable internal fun composerInputText(): Color = accentForSurface(LocalAppearance.current.composer.text?.let { Color(it) }
+    ?: if (LocalAppearance.current.composer.style == ComposerStyle.Message) messageForeground(true) else DefaultDesign.colors.text, composerInputBackground().copy(alpha = 1f))
+@Composable internal fun composerTextStyle() = if (LocalAppearance.current.composer.style == ComposerStyle.Message) messageTypography().copy(color = composerInputText())
+    else androidx.compose.material3.MaterialTheme.typography.bodyLarge.copy(color = composerInputText())

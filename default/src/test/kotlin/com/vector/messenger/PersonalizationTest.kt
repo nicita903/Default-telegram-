@@ -8,6 +8,56 @@ import androidx.compose.ui.graphics.Color
 import com.vector.messenger.design.*
 
 class PersonalizationTest {
+    @Test fun malformedComposerLayoutsCannotRemoveOrDuplicateRequiredControls() {
+        val valid = DefaultComposerOrder.reversed()
+        assertEquals(valid, validComposerOrder(valid))
+        assertEquals(DefaultComposerOrder, validComposerOrder(listOf(ComposerPart.Text)))
+        assertEquals(DefaultComposerOrder, validComposerOrder(listOf(ComposerPart.Text, ComposerPart.Text, ComposerPart.Emoji, ComposerPart.Action)))
+        assertEquals(DefaultComposerOrder, validComposerOrder(emptyList()))
+        // Saved semantic names remain meaningful regardless of their positions.
+        assertEquals(valid, valid.map { ComposerPart.valueOf(it.name) })
+    }
+    @Test fun composerStylesRetainIndependentLayoutsAndSafeDefaults() {
+        val adaptive = DefaultComposerOrder.reversed()
+        val message = listOf(ComposerPart.Keyboard, ComposerPart.Emoji, ComposerPart.Action, ComposerPart.Attachment)
+        val first = ComposerAppearance().withOrder(adaptive)
+        val second = first.copy(style = ComposerStyle.Message).withOrder(message)
+        assertEquals(adaptive, second.copy(style = ComposerStyle.Adaptive).order)
+        assertEquals(message, second.order)
+        assertEquals(ComposerStyle.Adaptive, ComposerAppearance().style)
+        assertEquals(DefaultComposerOrder, ComposerAppearance().order)
+        assertNull(ComposerAppearance().radius)
+        assertNull(ComposerAppearance().background)
+    }
+    @Test fun sectionResetsPreserveOtherSectionAndAccountOverrides() {
+        val composer = ComposerAppearance(style = ComposerStyle.Message, send = 0xFFABCDEF, draftBelow = true)
+        val a = AppearanceSettings(composer = composer, outgoingBubble = 0xFF998877, messageSp = 20,
+            customAccent = 0xFF112233, hold = 350, wallpaper = ChatWallpaper(WallpaperKind.Dots),
+            chatWallpapers = mapOf("qualified" to ChatWallpaper(WallpaperKind.Black)))
+        val chatReset = a.resetChatAppearance()
+        assertEquals(composer, chatReset.composer)
+        assertEquals(a.customAccent, chatReset.customAccent)
+        assertEquals(a.chatWallpapers, chatReset.chatWallpapers)
+        assertEquals(a.hold, chatReset.hold)
+        assertNull(chatReset.outgoingBubble)
+        assertNull(chatReset.messageSp)
+        assertEquals(ChatWallpaper(), chatReset.wallpaper)
+        val inputReset = a.copy(composer = ComposerAppearance())
+        assertEquals(a.wallpaper, inputReset.wallpaper)
+        assertEquals(a.outgoingBubble, inputReset.outgoingBubble)
+        assertEquals(a.messageSp, inputReset.messageSp)
+    }
+    @Test fun malformedCustomizationIsBoundedWithoutChangingDefaultOverrides() {
+        val normalized = AppearanceSettings(messageSp = 100, bubbleOpacity = -1,
+            composer = ComposerAppearance(buttonSize = 100, radius = -1, opacity = -10, text = 0x123456)).normalized()
+        assertEquals(20, normalized.messageSp)
+        assertEquals(75, normalized.bubbleOpacity)
+        assertEquals(2, normalized.composer.buttonSize)
+        assertEquals(6, normalized.composer.radius)
+        assertEquals(70, normalized.composer.opacity)
+        assertEquals(0xFF123456, normalized.composer.text)
+        assertEquals(AppearanceSettings(), AppearanceSettings().normalized())
+    }
     @Test fun customAndPresetControlColorsKeepReadableContrastOnLightAndDarkSurfaces() {
         val colors = AccentPalette.map { Color(it.argb) } + listOf(Color.Black, Color.White, Color(0xFF101010), Color(0xFFEEEEEE), Color(0xFF777777))
         listOf(Color.Black, Color(0xFF121316), Color(0xFF161C2E), Color.White, Color(0xFF777777)).forEach { background ->

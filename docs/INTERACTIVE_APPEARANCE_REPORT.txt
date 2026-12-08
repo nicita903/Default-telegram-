@@ -1,0 +1,127 @@
+DEFAULT — Interactive Appearance and Composer Customization
+2026-12-08
+
+1. Appearance page
+One LazyColumn contains Chat Appearance and Message Input. Wallpaper presets,
+shape samples, sliders and compact selectors are inline. Less common color and
+application-wide controls expand in place. Existing settings search routes remain.
+
+2. Sticky previews
+Two native LazyColumn stickyHeader entries provide section-aware pinning and
+push-off in either scroll direction. No separate scroll observer or overlay is used.
+The synthetic chat preview contains both directions, multiline text, times and
+delivery marks. The composer sample keeps its own editable TextFieldValue.
+
+3. Chat customization
+Built-in wallpaper thumbnails, photo import, dimming and image blur use the
+existing private wallpaper files and renderer. Five bubble shapes, independent
+incoming/outgoing bubble and text colors, 14–20sp message size, and 75–100%
+background opacity feed the real message styling helpers. Text/caption colors
+receive contrast protection; Anti-Delete retains its semantic dark highlight.
+Reset Chat Appearance preserves composer preferences, accent, per-chat wallpaper
+overrides, account data and gestures.
+
+4. Layout editor
+Stationary long-press and horizontal drag reorder semantic components in the
+preview. Other components animate into position, with optional haptic feedback.
+The preview owns its hold gesture before text selection can take the drag.
+Ordinary taps and pre-hold vertical scrolling pass through. Accessibility actions
+provide alternative ordering controls. Invalid/missing/duplicate orders fall back
+to the original arrangement. Narrow widths expand the input above the action row.
+Adaptive text remains flexible-width; expanded states keep a distinct editor row.
+Message mode reorders its three buttons and offers above/below draft positioning.
+
+5. Adaptive Composer
+The original default geometry is preserved in the shared ComposerFrame branch.
+Custom orders apply to the compact editor and expanded action row. Existing
+expansion timing, handlers, input identity, emoji dock and floating media library
+remain in AdaptiveMessageInput. Layout editing never runs in real conversations.
+
+6. Message Composer
+The same BasicTextField and authoritative TextFieldValue render as a right-aligned
+outgoing-shaped draft, with inherited message colors/typography unless overridden.
+It grows to the existing six-line limit and then scrolls internally. Existing
+expanded controls stay expanded. Attachment, reply/edit, emoji, voice/video and
+send callbacks are shared, rather than duplicated for the alternative style.
+
+7. Send transition
+A small draft lift/fade accompanies the immediate existing onSubmit call. Reduced
+motion skips it. This is the simpler visual fallback permitted by the brief; it
+does not track a shared element into the authoritative message list, create a
+fake message, delay sending or participate in temporary/final ID reconciliation.
+
+8. Persistence and migration
+The existing appearance_v2 SharedPreferences store remains authoritative. Updates
+publish immediately and coalesce writes for 180ms; slider release, reorder release,
+page disposal and activity stop flush pending values. Orders use semantic enum
+names, retain separate arrangements per style, and normalize malformed values.
+New settings default to inherited styling. Chat and composer resets are isolated.
+Existing palette indices, Default Blue and qualified wallpaper overrides survive.
+
+9. Console UI
+Console is absent from selectable interfaces. The existing legacy decoding token
+and migration to Standard remain, preserving unrelated preferences. AMOLED and
+Aurora Glass continue through the existing theme infrastructure.
+
+10. Modified implementation and verification files
+Paths below are relative to the project root:
+app/src/main/java/com/vector/messenger/MainActivity.kt
+app/src/main/java/com/vector/messenger/design/DefaultTheme.kt
+app/src/main/java/com/vector/messenger/design/MessageAppearance.kt (new)
+app/src/main/java/com/vector/messenger/design/ComposerRecordingSurface.kt
+app/src/main/java/com/vector/messenger/feature/PersonalizationSettings.kt
+app/src/main/java/com/vector/messenger/feature/InteractivePersonalization.kt (new)
+app/src/main/java/com/vector/messenger/feature/ComposerAppearancePreview.kt (new)
+app/src/main/java/com/vector/messenger/feature/ComposerFrame.kt (new)
+app/src/main/java/com/vector/messenger/feature/AdaptiveMessageInput.kt
+app/src/main/java/com/vector/messenger/feature/AppearanceSettings.kt
+app/src/main/java/com/vector/messenger/feature/ConversationScreen.kt
+app/src/main/java/com/vector/messenger/feature/SettingsRows.kt
+app/src/main/java/com/vector/messenger/feature/audio/VoiceUi.kt
+app/src/main/java/com/vector/messenger/feature/video/VideoNoteUi.kt
+default/src/main/kotlin/com/vector/messenger/feature/AppearanceSettings.kt
+default/src/test/kotlin/com/vector/messenger/PersonalizationTest.kt
+app/src/androidTest/java/com/vector/messenger/AppearancePersistenceTest.kt
+
+11. Performance considerations
+One primary vertical scroll container; drag state and sample text stay local to
+the preview. Preference writes do not occur per animation frame. Existing bounded
+wallpaper caching and worker-thread resize/blur are reused. No messaging sessions,
+TDLib clients or native libraries are recreated for appearance changes. No frame
+rate, power or scrolling-performance improvement is claimed without measurements.
+
+12. Focused tests
+:default:testDebugUnitTest --tests com.vector.messenger.PersonalizationTest
+PASSED: 11 tests, zero failures/errors. Covers malformed orders, independent
+layouts/resets, safe bounds, migration, palette/contrast and qualified overrides.
+Device persistence tests now explicitly flush deferred saves and include composer
+round-trip/reset/malformed-JSON cases. Those instrumentation tests were not run.
+No unrelated test suite was run.
+
+13. Debug build
+PASSED: :app:assembleDebug, BUILD SUCCESSFUL in 2m 13s.
+APK: app/build/outputs/apk/debug/app-debug.apk
+Log: interactive-appearance-build.log
+The first attempt exposed a missing coroutine launch import, corrected before
+the successful final attempt. No native dependency rebuild was requested.
+
+14. Known limits
+The send effect is not a shared-element handoff. Runtime gesture, IME, sticky-header
+and accessibility behavior still needs physical-device checks. No device was
+attached when adb devices was checked, so installation/UI verification was not
+performed. Performance and exact visual matching have not been device-measured.
+
+15. Physical-device checklist
+- Scroll through both sections and back, including flings; check pinning/push-off.
+- Try all shapes, both message directions, multiline text and custom light colors.
+- Pick a photo, adjust dim/blur, restart and verify it remains; try AMOLED/Glass.
+- Reorder every Adaptive component, including text; test narrow width/large fonts.
+- Use accessibility reorder actions and restore the original layout.
+- Switch styles with a selected unsent draft; verify text, cursor and selection.
+- Try Message mode above/below actions, multiline editing and internal scrolling.
+- Check emoji insertion at the cursor, keyboard handoff, stickers/GIFs and Back.
+- Verify attachments, reply/edit, voice hold/lock/cancel and video circle recording.
+- With a consenting peer, check rapid sends, pending/failed sends and reconnection;
+  confirm there are no duplicate messages and the animation never blocks typing.
+- Restart after custom ordering/colors; reset each section independently.
+- Check reduced motion and disabled haptics, and sample scrolling/typing performance.

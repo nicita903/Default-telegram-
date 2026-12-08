@@ -214,6 +214,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         onStopOrDispose { viewModel.leave(chatId) }
     }
     val visibilityMessages by rememberUpdatedState(newestFirst)
+    val visibilityIds by rememberUpdatedState(remember(messages) { messages.map { it.id } })
+    val visibilityIdSet by rememberUpdatedState(remember(messages) { messages.map { it.id }.toSet() })
     val visibilityHistory by rememberUpdatedState(history)
     val visibilityLive by rememberUpdatedState(status.live)
     val conversationLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -223,15 +225,18 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                 val current = visibilityMessages
                 val page = visibilityHistory
                 val layout = listState.layoutInfo
-                val ready = !autoScroll.restoring && !page.initializing && (page.chatId == null || page.chatId == chatId)
+                val ready = !autoScroll.restoring && autoScroll.positionedIds == visibilityIds && !page.initializing && (page.chatId == null || page.chatId == chatId)
                 val ids = if (!ready) emptyList() else layout.visibleItemsInfo
-                    .filter { it.offset + it.size > visibleTop && it.offset < layout.viewportEndOffset }
-                    .mapNotNull { item -> current.getOrNull(item.index)?.id }
+                    .filter { val visible = (minOf(layout.viewportEndOffset, it.offset + it.size) - maxOf(visibleTop.toInt(), it.offset)).coerceAtLeast(0)
+                        val readableHeight = minOf(it.size, (layout.viewportEndOffset - visibleTop.toInt()).coerceAtLeast(1))
+                        readableHeight > 0 && visible.toFloat() / readableHeight >= .65f }
+                    .mapNotNull { item -> (item.key as? Long)?.takeIf { it in visibilityIdSet } }
                 Triple(ids,
                     ready && visibilityLive && ids.any { it == current.lastOrNull()?.id } && !page.loading && page.error == null && page.hasMore,
                     ready && visibilityLive && ids.any { it == current.firstOrNull()?.id } && !page.loading && page.error == null && page.hasNewer)
             }.collect { (ids, older, newer) ->
                 viewModel.visible(chatId, ids)
+                autoScroll.visible(ids)
                 if (older) viewModel.older(chatId) else if (newer) viewModel.newer(chatId)
             }
         }
@@ -352,7 +357,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                 }
             }
         }
-        androidx.compose.animation.AnimatedVisibility(visible = autoScroll.pending > 0 || !history.atLatest,
+        androidx.compose.animation.AnimatedVisibility(visible = autoScroll.away || autoScroll.pending > 0 || !history.atLatest,
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
             enter = VectorMotionSpec.searchEnter(LocalAppearance.current), exit = VectorMotionSpec.searchExit(LocalAppearance.current)) {
             Box(Modifier.clip(RoundedCornerShape(16.dp)).background(colors.raised.copy(alpha = .94f)).excludeModuleGestures()
@@ -569,14 +574,14 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     val currentReaction by rememberUpdatedState(onReaction)
     val canDoubleReact = !selectionMode && !preview && !message.localCopy && !message.restricted && !message.isService && message.media == null && message.attachment == null &&
         message.delivery !in listOf(Delivery.Sending, Delivery.Failed)
-    Column(Modifier.widthIn(max = 310.dp).graphicsLayer { translationX = translation.value; scaleX = pulse.value; scaleY = pulse.value }.clip(if (standalone) androidx.compose.ui.graphics.RectangleShape else shape)
+    Column(Modifier.widthIn(max = MessageBubbleMetrics.maxWidth).graphicsLayer { translationX = translation.value; scaleX = pulse.value; scaleY = pulse.value }.clip(if (standalone) androidx.compose.ui.graphics.RectangleShape else shape)
         .pointerInput(message.id, replyDistance, message.localCopy, preview, selectionMode) {
             if (message.localCopy || preview || selectionMode) return@pointerInput
             detectHorizontalDragGestures(onDragEnd = { if (drag >= replyDistance) currentReply(); drag = 0f }, onDragCancel = { drag = 0f }) { change, amount ->
                 change.consume(); drag = max(0f, drag + amount).coerceAtMost(replyDistance * 1.2f)
             }
         }
-            .then(if (standalone) Modifier else Modifier.background(if (message.localCopy && message.localHighlight) androidx.compose.ui.graphics.Color(0xFF3A2025) else if (outgoing) colors.outgoing else colors.panel.copy(alpha = .78f), shape))
+            .then(if (standalone) Modifier else Modifier.background(if (message.localCopy && message.localHighlight) androidx.compose.ui.graphics.Color(0xFF3A2025) else messageBackground(outgoing), shape))
                 .combinedClickable(indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, enabled = !preview && !selectionMode, hapticFeedbackEnabled = appearance.haptics, onClick = {}, onLongClick = if(pressHandled)null else onActions,
             onDoubleClick = if (canDoubleReact) ({
                 if (feedbackJob?.isActive != true) {
@@ -590,8 +595,10 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
                     }
                 }
             }) else null)
-        .padding(horizontal = if (standalone) 0.dp else 12.dp, vertical = if (standalone) 0.dp else 8.dp)) {
+        .padding(horizontal = if (standalone) 0.dp else MessageBubbleMetrics.horizontalPadding, vertical = if (standalone) 0.dp else MessageBubbleMetrics.verticalPadding)) {
         val reactions = message.reactions.ifEmpty { message.reaction?.let { listOf(MessageReaction(it, 1, true)) }.orEmpty() }
+        MessageBodyPalette(if (message.localCopy && message.localHighlight) androidx.compose.ui.graphics.Color(0xFF3A2025) else if (standalone) colors.base else messageBackground(outgoing).copy(alpha = 1f)) {
+        val colors = DefaultDesign.colors
         CompactMessageContent(outgoing, reactions, onReaction) {
             if (message.localCopy) {
                 Text("Deleted remotely · local copy",color=colors.text.copy(alpha=.78f),style=MaterialTheme.typography.labelSmall,modifier=Modifier.padding(bottom=3.dp))
@@ -639,12 +646,10 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
             // reply previews above retain their width and existing interactive controls.
             if (!videoCircle) Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                 if (message.text.isNotEmpty()) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = false),
-                    active = statusVisible, color = colors.text, style = MaterialTheme.typography.bodyLarge.let { style ->
-                        val scale = when (appearance.messageTextSize) { 0 -> .9f; 2 -> 1.125f; else -> 1f }
-                        style.copy(fontSize = style.fontSize * scale, lineHeight = style.lineHeight * scale)
-                    })
+                    active = statusVisible, color = if (message.localCopy && message.localHighlight) colors.text else messageForeground(outgoing), style = messageTypography())
                 MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession)
             }
+        }
         }
     }
 }

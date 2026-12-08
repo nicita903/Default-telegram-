@@ -1,0 +1,130 @@
+DEFAULT — Personalization Stability Update
+
+Causes identified in the existing code
+
+1. Preview backgrounds: both sticky headers painted colors.base, covering the
+   application's Aurora field with a flat near-black rectangle. The default chat
+   sample also painted that base while its Default wallpaper drew no replacement.
+   Headers now use an opaque, clipped application-background treatment with the
+   existing static Aurora renderer where selected. Custom app colors and AMOLED
+   retain their own base. Selected chat wallpapers still render inside the sample.
+   The treatment masks scrolling controls rather than making headers transparent.
+
+2. Reordering: pointer handlers lived on moving children and integrated positions
+   in those moving coordinate systems. Placement/translation updates also fed
+   changing geometry back into the drag. No keyboard/focus suspension occurred.
+   A single stationary-frame handler now hit-tests measured semantic slots, tracks
+   the finger in parent coordinates, and moves graphics layers independently.
+   Other slots animate to their destinations. Temporary ordering remains local;
+   release commits once, cancellation restores the stored order. Preview text down
+   is owned before Android selection, with short taps explicitly enabling typing.
+   Drag activation cancels pending focus requests, clears focus and hides the IME.
+
+3. Autoscrolling: localSend arrivals and submitted events unconditionally called
+   startLatest(true), treating sends as explicit user navigation. Incoming arrivals
+   could follow a pre-insert viewport sample, including an 80dp near-bottom margin.
+   Read visibility also mapped old layout indices into the latest message list.
+
+Implemented behavior
+
+4. Message Composer keeps one authoritative editable TextFieldValue and the existing
+   attachment/emoji/send/voice/video handlers. Empty idle mode reserves only the
+   expanded action row: Attachment, Keyboard, Emoji, Primary. It has no placeholder
+   bubble. An explicit keyboard request first activates a measured editor, then
+   requests focus/IME. Empty focused mode has a small undecorated caret position.
+   The first character reveals the outgoing-style draft. Non-empty drafts remain
+   when the IME closes and can be tapped to edit normally.
+
+5. Real outgoing messages and drafts share maximum width and padding constants,
+   typography, shape and color helpers. The old 180dp draft minimum and 88% width
+   cap are removed. A short draft uses content width; multiline input retains the
+   existing six-line/internal-scroll limit. Drafts have no fake time/delivery marks.
+   The keyboard action fades/scales and relinquishes its layout width using actual
+   IME visibility. Its saved position survives hiding. Existing reduced-motion and
+   lightweight immediate-send fallback remain. Adaptive's default geometry and
+   actual-chat long-press behavior remain on their existing paths.
+
+6. Message layout preferences now contain Attachment/Keyboard/Emoji/Action.
+   Legacy Text tokens migrate to Keyboard; Adaptive layouts remain independent.
+   Unknown or malformed arrangements normalize safely. The existing preference
+   store, delayed writes and final flushes are retained. The isolated preview uses
+   the same frame and controls and never invokes real send/recording operations.
+
+7. Final scroll policy: incoming arrivals never request navigation. They may become
+   read only through the ordinary actual-visibility path. Outgoing auto-follow is
+   allowed only in live-following mode, in the latest window, without an unread
+   boundary/pending incoming messages, restoration, active scrolling or suspension.
+   Send confirmations are conditional follow requests, never explicit navigation.
+   Only the existing Latest action releases unread positioning and requests latest
+   history. That control also remains reachable while reading older loaded rows.
+
+8. Stable keys and saved message anchors are retained. Message-window changes
+   restore a surviving anchor/neighbor and approximate offset, including pending-ID
+   replacement. Bookmarks are frozen while a changed window is being positioned.
+   Reads wait for positioning to settle, use actual layout keys, and require a
+   meaningful visible portion (relative to the viewport for very tall messages).
+   Edits, reactions, delivery changes, appearance changes and keyboard changes
+   cannot initiate scrolling. Initial unread navigation remains on the existing
+   restoration path. Ghost/read-receipt infrastructure is unchanged.
+
+Files changed for this stability repair (relative to the project root)
+
+app/src/main/java/com/vector/messenger/feature/InteractivePersonalization.kt
+app/src/main/java/com/vector/messenger/feature/PersonalizationSettings.kt
+app/src/main/java/com/vector/messenger/feature/ComposerAppearancePreview.kt
+app/src/main/java/com/vector/messenger/feature/ComposerFrame.kt
+app/src/main/java/com/vector/messenger/feature/AdaptiveMessageInput.kt
+app/src/main/java/com/vector/messenger/feature/AppearanceSettings.kt
+app/src/main/java/com/vector/messenger/feature/ConversationAutoScroll.kt
+app/src/main/java/com/vector/messenger/feature/ConversationScreen.kt
+app/src/main/java/com/vector/messenger/design/MessageAppearance.kt
+default/src/main/kotlin/com/vector/messenger/feature/AppearanceSettings.kt
+default/src/main/kotlin/com/vector/messenger/feature/ConversationScrollPolicy.kt
+default/src/test/kotlin/com/vector/messenger/PersonalizationTest.kt
+default/src/test/kotlin/com/vector/messenger/PersonalizationStabilityTest.kt
+app/src/androidTest/java/com/vector/messenger/AppearancePersistenceTest.kt
+
+Verification
+
+Focused unit tests: PASS, 17 tests, zero failures/errors.
+Command: :default:testDebugUnitTest --tests com.vector.messenger.PersonalizationTest
+         --tests com.vector.messenger.PersonalizationStabilityTest
+Covers incoming unread protection, conditional outgoing following, scroll anchors,
+legacy layout migration, variable-width reordering, reset/isolation and prior
+personalization regressions, including a wide editor reaching both edge slots.
+Logs: personalization-stability-tests.log and personalization-stability-final.log
+Device persistence test expectations were updated for the Keyboard token; that
+instrumentation suite was not run. No unrelated test suite was run.
+Final debug build: PASS, :app:assembleDebug, BUILD SUCCESSFUL in 1m 7s.
+Log: personalization-stability-build.log
+APK: app/build/outputs/apk/debug/app-debug.apk
+The first successful package was followed by a measured-width reorder regression
+fix and explicit opening-anchor capture; the final package includes both.
+Existing native binaries were reused; no native dependency was rebuilt.
+Final APK installed successfully on the connected phone (adb install -r: Success).
+Interactive UI verification is left to the user, following their earlier preference.
+
+Limits and required physical-device verification
+
+Incoming following is deliberately conservative: incoming arrivals never initiate
+a scroll, even in live mode. The send transition remains a lightweight fallback,
+not a shared-element handoff. No frame-rate/power measurements are claimed.
+Visual, pointer-cancellation and OEM IME behavior need the checks below; unit tests
+do not establish those runtime results. No real messages were sent during checks.
+
+- Check both sticky headers in Standard, Aurora Glass, AMOLED and custom app colors;
+  test default/custom photo wallpapers and forward/reverse sticky push-off.
+- Hold each supported preview part, drag both directions, release, and cancel;
+  include flexible Adaptive text. Start with the IME open; it must close and stay
+  closed. Confirm normal page scrolling and restored ordering after restart.
+- Message Composer: empty idle row only; Keyboard opens IME and hides its button;
+  empty focused caret; first character creates a short draft; long text wraps and
+  scrolls. Back restores Keyboard without losing text. Tap a retained draft to edit.
+- Check actual cursor/selection/copy/paste/IME composition, custom emoji, attachments,
+  replies, edits, voice/video recording and reduced motion. Check sends with a
+  consenting peer; verify no duplicate/lost messages on slow or failed networks.
+- Scroll matrix: incoming unread while reading history; multiple incoming arrivals;
+  incoming at live bottom; sending at bottom; sending from history; opening with
+  unread messages; older-page loading; edits; reactions; pending-to-final ID change;
+  keyboard open/close in history; explicit Latest; incoming while Ghost Mode is on.
+  Verify viewport anchoring, counters and the peer's read-receipt state.

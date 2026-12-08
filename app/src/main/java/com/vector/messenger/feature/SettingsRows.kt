@@ -113,6 +113,7 @@ internal fun SettingsSegments(title: String, options: List<String>, selected: In
 
 @Composable
 internal fun SettingsValueSlider(title: String, value: String, selected: Int, options: Int, onSelect: (Int) -> Unit) {
+    val appearanceStore = LocalPersonalization.current?.personalization
     Column(Modifier.fillMaxWidth().excludeModuleGestures().padding(vertical = 8.dp)
         .background(if (LocalSettingsHighlight.current == title) DefaultDesign.colors.accent.copy(alpha = .08f) else Color.Transparent)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -122,7 +123,7 @@ internal fun SettingsValueSlider(title: String, value: String, selected: Int, op
         Slider(value = selected.coerceAtLeast(0).toFloat(), onValueChange = { next ->
             val index = next.roundToInt().coerceIn(0, options - 1)
             if (index != selected) onSelect(index)
-        }, valueRange = 0f..(options - 1).coerceAtLeast(1).toFloat(), steps = (options - 2).coerceAtLeast(0),
+        }, onValueChangeFinished = { appearanceStore?.flush() }, valueRange = 0f..(options - 1).coerceAtLeast(1).toFloat(), steps = (options - 2).coerceAtLeast(0),
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = title; stateDescription = value },
             colors = SliderDefaults.colors(thumbColor = DefaultDesign.colors.accent, activeTrackColor = DefaultDesign.colors.accent,
                 inactiveTrackColor = DefaultDesign.colors.secondary.copy(alpha = .18f)))

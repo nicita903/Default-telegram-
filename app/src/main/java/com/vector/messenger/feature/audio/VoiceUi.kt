@@ -190,7 +190,7 @@ fun VoiceMicrophone(chatId: Long, reply: Long?, enabled: Boolean, onTap: (() -> 
                 } finally { if (activated && !completed) vm.cancel() }
             }
         }, contentAlignment = Alignment.Center) {
-        Icon(VectorIcons.Microphone, null, Modifier.size(if (composerStyle) 20.dp else 22.dp), tint = if (composerStyle) buttonColors.text else buttonColors.onAccent)
+        Icon(VectorIcons.Microphone, null, Modifier.size(if (composerStyle) composerRecordingIconSize() else 22.dp), tint = if (composerStyle) composerRecordingTint() else buttonColors.onAccent)
     }
 }
 

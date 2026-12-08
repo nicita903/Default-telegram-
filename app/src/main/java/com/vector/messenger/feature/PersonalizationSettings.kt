@@ -21,92 +21,17 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import com.vector.messenger.design.*
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable internal fun PersonalizationSettings(viewModel: PreferencesViewModel, onNavigate: (String) -> Unit, focus: String) {
-    val appearance = LocalAppearance.current
-    val list = rememberLazyListState()
-    var wallpaper by remember { mutableStateOf(false) }
-    var custom by remember { mutableStateOf<String?>(null) }
-    var backgrounds by remember { mutableStateOf(false) }
-    var reset by remember { mutableStateOf(false) }
-    LaunchedEffect(focus) {
-        list.scrollToItem(when (focus) { "app_background", "amoled" -> 2; "chat_background" -> 3; "messages", "density" -> 4; "effects", "interface", "typography" -> 5; "reset_appearance" -> 6; else -> 0 })
-    }
-    LaunchedEffect(Unit) { viewModel.cleanupWallpapers() }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), state = list, contentPadding = PaddingValues(bottom = 28.dp)) {
-        item("preview") { AppearancePreview(appearance.wallpaper) }
-        item("accent") {
-            SettingsHeading("Accent Color")
-            FlowRow(Modifier.fillMaxWidth().selectableGroup(), maxItemsInEachRow = 7) {
-                AccentPalette.forEachIndexed { index, preset ->
-                    ColorSwatch(preset.name, Color(preset.argb), appearance.customAccent == null && appearance.accent == index) {
-                        viewModel.appearance { it.copy(accent = index, customAccent = null) }
-                    }
-                }
-            }
-            CompactSettingsRow("Custom color", appearance.customAccent?.let { hex(it) } ?: "Choose", icon = SettingsIcons.Palette) { custom = "accent" }
-        }
-        item("background") {
-            SettingsHeading("Application Background")
-            CompactSettingsRow("Background", if (appearance.amoledBlack) "AMOLED" else appearance.appBackground.name, icon = SettingsIcons.Palette) { backgrounds = true }
-        }
-        item("wallpaper") {
-            SettingsHeading("Chat Background")
-            CompactSettingsRow("Global chat background", appearance.wallpaper.kind.name, icon = SettingsIcons.User) { wallpaper = true }
-        }
-        item("messages") {
-            SettingsHeading("Messages")
-            SettingsSegments("Message text size", listOf("Small", "Default", "Large"), appearance.messageTextSize) { index -> viewModel.appearance { it.copy(messageTextSize = index) } }
-            SettingsSegments("Bubble corners", listOf("Sharp", "Default", "Soft"), appearance.bubbleCorners) { index -> viewModel.appearance { it.copy(bubbleCorners = index) } }
-            SettingsSegments("Bubble tint", listOf("Neutral", "Accent"), appearance.bubbleTint) { index -> viewModel.appearance { it.copy(bubbleTint = index) } }
-            SettingsSegments("Chat density", listOf("Compact", "Default", "Spacious"), appearance.chatDensity) { index -> viewModel.appearance { it.copy(chatDensity = index) } }
-        }
-        item("effects") {
-            SettingsHeading("Visual Effects")
-            CompactSettingsRow("Aurora Glass", checked = appearance.interfaceStyle == InterfaceStyle.AuroraGlass, icon = SettingsIcons.Palette) {
-                viewModel.appearance { it.copy(interfaceStyle = if (it.interfaceStyle == InterfaceStyle.AuroraGlass) InterfaceStyle.Standard else InterfaceStyle.AuroraGlass) }
-            }
-            SettingsSegments("Interface transparency", listOf("Off", "Subtle", "Standard"), appearance.transparency) { index -> viewModel.appearance { it.copy(transparency = index) } }
-            SettingsSegments("Animation intensity", listOf("Reduced", "Default"), if (appearance.reducedMotion || appearance.intensity < 100) 0 else 1) { index ->
-                viewModel.appearance { it.copy(reducedMotion = index == 0, intensity = if (index == 0) 35 else 100) }
-            }
-            SettingsSegments("Haptic feedback", listOf("Off", "Subtle", "Default"), if (!appearance.haptics) 0 else appearance.hapticStrength) { index -> viewModel.appearance { it.copy(haptics = index > 0, hapticStrength = index) } }
-            SettingsValueSlider("Interface text size", "${appearance.typeScale}%", appearance.typeScale - 85, 46) { index -> viewModel.appearance { it.copy(typeScale = 85 + index) } }
-            SettingsSegments("Interface density", listOf("Compact", "Comfortable"), if (appearance.compact) 0 else 1) { index -> viewModel.appearance { it.copy(compact = index == 0) } }
-            CompactSettingsRow("Motion & Gestures", icon = SettingsIcons.Controls) { onNavigate(SettingsRoutes.category("motion")) }
-        }
-        item("reset") {
-            SettingsHeading("Reset Appearance")
-            CompactSettingsRow("Reset appearance", icon = VectorIcons.Refresh) { reset = true }
-            SettingsNote("Local appearance only. Individual chat backgrounds and gesture settings are retained.")
-        }
-        item("about") { CompactSettingsRow("About Default", icon = SettingsIcons.Controls) { onNavigate(SettingsRoutes.category("about")) } }
-    }
-    if (backgrounds) DefaultDialog("Application background", { backgrounds = false }) {
-        LazyColumn(Modifier.heightIn(max = 400.dp)) {
-            items(AppBackground.entries, key = { it.name }) { preset ->
-                SettingsRadioRow(if (preset == AppBackground.Amoled) "AMOLED" else preset.name,
-                    (if (appearance.amoledBlack) AppBackground.Amoled else appearance.appBackground) == preset) {
-                    if (preset == AppBackground.Custom) { backgrounds = false; custom = "background" }
-                    else { viewModel.appearance { it.copy(appBackground = preset, amoledBlack = preset == AppBackground.Amoled) }; backgrounds = false }
-                }
-            }
-        }
-    }
-    custom?.let { target -> ColorPickerDialog(if (target == "accent") "Custom accent" else "Custom background",
-        if (target == "accent") appearance.customAccent ?: AccentPalette[appearance.accent].argb else appearance.customBackground,
-        { custom = null }) { color ->
-        viewModel.appearance { if (target == "accent") it.copy(customAccent = color) else it.copy(appBackground = AppBackground.Custom, customBackground = color, amoledBlack = false) }; custom = null
-    } }
-    if (wallpaper) WallpaperEditor(viewModel, null, onDismiss = { wallpaper = false })
-    if (reset) ConfirmSettingsAction("Reset appearance?", "Reset colors, global background, message styling and visual effects. Individual chat backgrounds, gestures, accounts and messages stay intact.", { reset = false }) { viewModel.resetAppearance(); reset = false }
+    InteractivePersonalizationPage(viewModel, onNavigate, focus)
 }
 
 private fun hex(color: Long) = "#%06X".format(color and 0xFFFFFF)
-@Composable private fun ColorSwatch(label: String, color: Color, selected: Boolean, choose: () -> Unit) {
+@Composable internal fun ColorSwatch(label: String, color: Color, selected: Boolean, choose: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val enabled = LocalAppearance.current.haptics
     Box(Modifier.size(48.dp).selectable(selected, role = Role.RadioButton) { if (enabled) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); choose() }
@@ -178,15 +103,23 @@ private val WallpaperSaver = listSaver<ChatWallpaper, Any>(save = { listOf(it.ki
     } }
 }
 
-@Composable private fun AppearancePreview(wallpaper: ChatWallpaper) {
+@Composable internal fun AppearancePreview(wallpaper: ChatWallpaper, height: Dp = 172.dp) {
     val appearance = LocalAppearance.current
-    Box(Modifier.fillMaxWidth().height(146.dp).padding(top = 12.dp).clip(RoundedCornerShape(18.dp)).background(DefaultDesign.colors.base)) {
+    Box(Modifier.fillMaxWidth().heightIn(min = height).padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(DefaultDesign.colors.base)
+        .semantics { contentDescription = "Live conversation preview" }) {
+        if (wallpaper.kind == WallpaperKind.Default && !appearance.amoledBlack && appearance.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) {
+            AuroraField(Modifier.matchParentSize(), static = true)
+        }
         ChatWallpaperSurface(wallpaper, Modifier.matchParentSize())
-        Column(Modifier.fillMaxSize().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("A little more you.", Modifier.clip(DefaultDesign.messageShape(MessageGroupPosition.SINGLE, false)).background(DefaultDesign.colors.panel).padding(10.dp),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = MaterialTheme.typography.bodyLarge.fontSize * when (appearance.messageTextSize) { 0 -> .9f; 2 -> 1.125f; else -> 1f }), color = DefaultDesign.colors.text)
-            Text("Same Default.", Modifier.align(Alignment.End).clip(DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)).background(DefaultDesign.colors.outgoing).padding(10.dp),
-                style = MaterialTheme.typography.bodyLarge, color = DefaultDesign.colors.text)
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(when (appearance.chatDensity) { 0 -> 4.dp; 2 -> 12.dp; else -> 8.dp })) {
+            listOf(false to "A little more you.\nMake yourself at home.", true to "Same Default, your style.").forEach { (outgoing, text) ->
+                Column(Modifier.align(if (outgoing) Alignment.End else Alignment.Start).widthIn(max = 260.dp)
+                    .clip(DefaultDesign.messageShape(MessageGroupPosition.SINGLE, outgoing)).background(messageBackground(outgoing)).padding(horizontal = 10.dp, vertical = 7.dp)) {
+                    Text(text, style = messageTypography(), color = messageForeground(outgoing))
+                    Text(if (outgoing) "10:42  ✓✓" else "10:41", Modifier.align(Alignment.End), style = MaterialTheme.typography.labelSmall,
+                        color = messageForeground(outgoing).copy(alpha = .7f))
+                }
+            }
         }
     }
 }

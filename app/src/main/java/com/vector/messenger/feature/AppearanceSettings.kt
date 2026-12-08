@@ -15,6 +15,19 @@ import com.vector.core.identity.CoreIdentityCodec
 @Singleton
 class AppearanceStore @Inject constructor(@ApplicationContext context: Context) : AppearancePreferences {
     private val prefs = context.getSharedPreferences("appearance_v2", Context.MODE_PRIVATE)
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var dirty = false
+    private val persistPending = Runnable { flush() }
+    private fun nullableColor(key: String) = if (prefs.contains(key)) prefs.getLong(key, 0) else null
+    private fun readComposer(): ComposerAppearance = runCatching {
+        val json = JSONObject(prefs.getString("composer.appearance", "{}")!!)
+        fun order(key: String): List<ComposerPart> = json.optJSONArray(key)?.let { array -> (0 until array.length()).mapNotNull { i -> runCatching { ComposerPart.valueOf(array.getString(i)) }.getOrNull() } } ?: if (key == "message") DefaultMessageComposerOrder else DefaultComposerOrder
+        fun color(key: String) = if (json.has(key)) json.getLong(key) else null
+        ComposerAppearance(style = runCatching { ComposerStyle.valueOf(json.optString("style")) }.getOrDefault(ComposerStyle.Adaptive),
+            adaptiveOrder = order("adaptive"), messageOrder = order("message"), draftBelow = json.optBoolean("below"),
+            background = color("background"), text = color("text"), placeholder = color("placeholder"), buttons = color("buttons"), primary = color("primary"), send = color("send"),
+            buttonSize = json.optInt("buttonSize", 1), radius = if (json.has("radius")) json.getInt("radius") else null, opacity = if (json.has("opacity")) json.getInt("opacity") else null).normalized()
+    }.getOrDefault(ComposerAppearance())
     private fun wallpaper(json: JSONObject) = ChatWallpaper(
         kind = runCatching { WallpaperKind.valueOf(json.optString("kind")) }.getOrDefault(WallpaperKind.Default),
         color = json.optLong("color", 0xFF101722), secondColor = json.optLong("second", 0xFF202238),
@@ -44,6 +57,11 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
         bubbleTint = prefs.getInt("message.tint", 1), chatDensity = prefs.getInt("message.density", 1),
         transparency = prefs.getInt("appearance.transparency", if (prefs.getString("interfaceStyle", "AuroraGlass") == "Console") 0 else 2),
         hapticStrength = prefs.getInt("appearance.hapticStrength", if (prefs.getBoolean("haptics", true)) 2 else 0),
+        incomingBubble = nullableColor("message.incomingBubble"), outgoingBubble = nullableColor("message.outgoingBubble"),
+        incomingText = nullableColor("message.incomingText"), outgoingText = nullableColor("message.outgoingText"),
+        messageSp = if (prefs.contains("message.sp")) prefs.getInt("message.sp", 16) else null,
+        bubbleOpacity = if (prefs.contains("message.opacity")) prefs.getInt("message.opacity", 100) else null,
+        composer = readComposer(),
     ).normalized())
     init {
         if (prefs.getString("interfaceStyle", "AuroraGlass") == "Console") prefs.edit {
@@ -57,6 +75,15 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
         val next = change(mutable.value).normalized()
         if (next == mutable.value) return
         mutable.value = next
+        dirty = true
+        handler.removeCallbacks(persistPending)
+        handler.postDelayed(persistPending, 180)
+    }
+    @Synchronized fun flush() {
+        handler.removeCallbacks(persistPending)
+        if (!dirty) return
+        val next = mutable.value
+        dirty = false
         prefs.edit { putString("interfaceStyle", next.interfaceStyle.name).putBoolean("modules", next.modules).putInt("distance", next.distance).putInt("hold", next.hold)
             .putBoolean("haptics", next.haptics).putInt("zoom", next.zoom).putInt("speed", next.speed)
             .putBoolean("pullSearch", next.pullSearch).putInt("pullDistance", next.pullDistance).putBoolean("dismissSearch", next.dismissSearch)
@@ -75,6 +102,15 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
             .remove("glassEffects").remove("glassOpacity")
             .remove("glassBorders").remove("reducedTransparency")
             next.customAccent?.let { putLong("accent.custom", it) } ?: remove("accent.custom")
+            mapOf("message.incomingBubble" to next.incomingBubble, "message.outgoingBubble" to next.outgoingBubble,
+                "message.incomingText" to next.incomingText, "message.outgoingText" to next.outgoingText).forEach { (key, value) -> if (value == null) remove(key) else putLong(key, value) }
+            next.messageSp?.let { putInt("message.sp", it) } ?: remove("message.sp")
+            next.bubbleOpacity?.let { putInt("message.opacity", it) } ?: remove("message.opacity")
+            val c = next.composer
+            putString("composer.appearance", JSONObject().put("style", c.style.name).put("adaptive", org.json.JSONArray(c.adaptiveOrder.map { it.name }))
+                .put("message", org.json.JSONArray(c.messageOrder.map { it.name })).put("below", c.draftBelow)
+                .put("background", c.background).put("text", c.text).put("placeholder", c.placeholder).put("buttons", c.buttons)
+                .put("primary", c.primary).put("send", c.send).put("buttonSize", c.buttonSize).put("radius", c.radius).put("opacity", c.opacity).toString())
         }
     }
 
