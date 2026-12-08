@@ -12,6 +12,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import com.vector.messenger.design.*
 import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 
 /** Shared measure/placement path for real input and the isolated appearance editor. */
 @Composable internal fun ComposerFrame(compactHeight: Int, expandedTextHeight: Int, progress: () -> Float,
@@ -22,14 +25,18 @@ import androidx.compose.ui.geometry.Rect
     val surface = c.background?.let { Color(it) } ?: DefaultDesign.colors.panel
     val fill = surface.copy(alpha = c.opacity?.div(100f) ?: if (a.amoledBlack) 1f else .88f)
     Layout(content = content, modifier = modifier.then(if (c.style == ComposerStyle.Message) Modifier else
-        Modifier.clip(RoundedCornerShape((c.radius ?: 24).dp)).background(fill))) { children, constraints ->
+        Modifier.drawWithCache { onDrawBehind {
+            val expanded=if(size.width<260.dp.toPx())1f else progress()
+            val inputHeight=(size.height-48.dp.toPx()*expanded).coerceAtLeast(0f)
+            drawRoundRect(fill,cornerRadius=CornerRadius((c.radius ?: 24).dp.toPx()),size=Size(size.width,inputHeight))
+        } })) { children, constraints ->
         val p = if (c.style == ComposerStyle.Message || constraints.maxWidth < 260.dp.roundToPx()) 1f else progress()
         fun blend(from: Int, to: Int) = (from + (to - from) * p).roundToInt()
         val width = constraints.maxWidth
         val action = 48.dp.roundToPx()
         val edge = 4.dp.roundToPx(); val gap = 6.dp.roundToPx()
         if (c.style == ComposerStyle.Message) {
-            val inset = 8.dp.roundToPx() // Together with the composer's 8dp: real messages' 16dp inset.
+            val inset = 0 // The Message composer parent uses the same 6dp margin as messages.
             val maxBubble = minOf(width - inset * 2, MessageBubbleMetrics.maxWidth.roundToPx()).coerceAtLeast(1)
             val bubbleWidth = (draftWidth ?: maxBubble).coerceIn(1, maxBubble)
             val editorHeight = if (messageEditorVisible) expandedTextHeight + (MessageBubbleMetrics.verticalPadding * 2).roundToPx() else 0

@@ -9,6 +9,8 @@ import androidx.compose.ui.unit.dp
 import com.vector.messenger.feature.LocalAppearance
 
 object MessageBubbleMetrics {
+    val conversationMargin = 6.dp
+    val mediaMaxWidth = 360.dp
     val maxWidth = 310.dp
     val horizontalPadding = 12.dp
     val verticalPadding = 8.dp

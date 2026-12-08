@@ -34,20 +34,30 @@ val LocalPersonalization = staticCompositionLocalOf<PreferencesViewModel?> { nul
 class WallpaperFiles @Inject constructor(@ApplicationContext private val context: Context) {
     private val lock = Mutex()
     private val directory get() = File(context.filesDir, "appearance_wallpapers").apply { mkdirs() }
-    suspend fun importImage(uri: Uri): String = lock.withLock { withContext(Dispatchers.IO) {
+    private fun stableName(key: String) = "wall_" + java.security.MessageDigest.getInstance("SHA-256").digest(key.toByteArray()).joinToString("") { "%02x".format(it) } + ".jpg"
+    suspend fun importImage(uri: Uri, stableKey: String? = null): String = lock.withLock { withContext(Dispatchers.IO) {
+        val name = stableKey?.let(::stableName) ?: "wall_${UUID.randomUUID()}.jpg"
+        if (stableKey != null && File(directory, name).let { it.isFile && it.length() > 0 }) return@withContext name
         val source = ImageDecoder.createSource(context.contentResolver, uri)
         val bitmap = ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
             val scale = minOf(1f, 1600f / maxOf(info.size.width, info.size.height))
             decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
         }
-        val name = "wall_${UUID.randomUUID()}.jpg"
         val file = File(directory, name)
         try {
             file.outputStream().use { require(bitmap.compress(Bitmap.CompressFormat.JPEG, 85, it)) }
             require(file.length() in 1..6_000_000)
             name
         } catch (error: Exception) { file.delete(); throw error }
+        finally { bitmap.recycle() }
+    } }
+    suspend fun importRendered(key: String, render: () -> Bitmap): String = lock.withLock { withContext(Dispatchers.IO) {
+        val name = stableName(key); val file = File(directory, name)
+        if (file.isFile && file.length() > 0) return@withContext name
+        val bitmap = render()
+        try { file.outputStream().use { require(bitmap.compress(Bitmap.CompressFormat.JPEG, 90, it)) }; name }
+        catch (failure: Exception) { file.delete(); throw failure }
         finally { bitmap.recycle() }
     } }
     suspend fun cleanup(settings: AppearanceSettings) = lock.withLock { withContext(Dispatchers.IO) {

@@ -84,7 +84,7 @@ import kotlin.math.roundToInt
                 val style = composerTextStyle(); val measurer = rememberTextMeasurer(cacheSize = 4)
                 val compact = measurer.measure(AnnotatedString(draft.text), style, constraints = Constraints(maxWidth = with(density) { (maxWidth - 148.dp).roundToPx().coerceAtLeast(1) }), maxLines = 3)
                 val expanded = measurer.measure(AnnotatedString(draft.text), style, constraints = Constraints(maxWidth = with(density) {
-                    (if (message) minOf(maxWidth - 16.dp, MessageBubbleMetrics.maxWidth) - MessageBubbleMetrics.horizontalPadding * 2 else maxWidth - 24.dp).roundToPx().coerceAtLeast(1)
+                    (if (message) minOf(maxWidth, MessageBubbleMetrics.maxWidth) - MessageBubbleMetrics.horizontalPadding * 2 else maxWidth - 24.dp).roundToPx().coerceAtLeast(1)
                 }), maxLines = 6)
                 val p = if (message || compact.lineCount >= 3 || maxWidth < 260.dp) 1f else 0f
                 val hidden by animateFloatAsState(if (ime) 1f else 0f, tween(VectorMotionSpec.duration(200, appearance)), label = "Sample keyboard")

@@ -23,6 +23,7 @@ class PreferencesViewModel @Inject constructor(
     val antiDelete: com.vector.messenger.feature.antidelete.AntiDeleteStore,
     val personalization: AppearanceStore,
     val wallpaperFiles: WallpaperFiles,
+    val telegramBackgrounds: com.vector.messenger.telegram.TelegramBackgrounds,
     private val telegramProvider: com.vector.messenger.telegram.provider.TelegramProvider,
 ) : ViewModel() {
     val storage = storageRepository.state

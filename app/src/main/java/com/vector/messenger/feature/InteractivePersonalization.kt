@@ -20,6 +20,14 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import com.vector.messenger.design.*
 import kotlinx.coroutines.launch
 
@@ -34,6 +42,7 @@ import kotlinx.coroutines.launch
     var customColor by remember { mutableStateOf<Pair<String, Long>?>(null) }
     var reset by remember { mutableStateOf<String?>(null) }
     var imageBusy by remember { mutableStateOf(false) }
+    var telegramBackground by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -69,6 +78,7 @@ import kotlinx.coroutines.launch
         if (other) general = true
         list.scrollToItem(when { focus.startsWith("composer") -> 6; other -> 9; focus == "chat_background" -> 1; focus == "messages" -> 2; else -> 0 })
     }
+    AppearancePageBackdrop {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
         stickyHeader(key = "chat-preview") {
             StickyAppearancePreview {
@@ -94,6 +104,7 @@ import kotlinx.coroutines.launch
             }
             CompactSettingsRow("Custom color", icon = SettingsIcons.Palette) { colorKey = "wall" }
             CompactSettingsRow(if (imageBusy) "Preparing photo…" else "Choose photo", icon = SettingsIcons.User, enabled = !imageBusy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            CompactSettingsRow("Use Telegram Background", icon = SettingsIcons.Palette) { telegramBackground = true }
             SettingsValueSlider("Background dimming", "${a.wallpaper.dim}%", a.wallpaper.dim / 5, 19) { n -> vm.appearance { it.copy(wallpaper = it.wallpaper.copy(dim = n * 5)) } }
             if (a.wallpaper.kind == WallpaperKind.Image) SettingsValueSlider("Image blur", "${a.wallpaper.blur}", a.wallpaper.blur / 4, 5) { n -> vm.appearance { it.copy(wallpaper = it.wallpaper.copy(blur = n * 4)) } }
             error?.let { SettingsNote(it) }
@@ -168,6 +179,7 @@ import kotlinx.coroutines.launch
             }
         }
     }
+    }
     colorKey?.let { key -> DefaultDialog("Choose color", { colorKey = null }) {
         Row(Modifier.horizontalScroll(rememberScrollState())) { (AccentPalette.map { it.argb } + listOf(0xFF121316L, 0xFFF0F3FFL)).forEach { color -> ColorSwatch(appearanceHex(color), Color(color), currentColor(key) == color) { setColor(key, color) } } }
         DefaultAction("Custom hex color", { customColor = key to (currentColor(key) ?: 0xFF7C8CFF); colorKey = null })
@@ -175,6 +187,7 @@ import kotlinx.coroutines.launch
         DefaultAction("Done", { colorKey = null })
     } }
     customColor?.let { (key, initial) -> ColorPickerDialog("Custom color", initial, { customColor = null }) { setColor(key, it); customColor = null } }
+    if (telegramBackground) TelegramBackgroundPicker(vm, null, { telegramBackground = false }) { vm.saveWallpaper(null, it); vm.personalization.flush(); telegramBackground = false }
     reset?.let { target -> ConfirmSettingsAction("Reset ${if (target == "chat") "Chat Appearance" else if (target == "composer") "Message Input" else "Appearance"}?", "Only the selected appearance preferences will be reset.", { reset = null }) {
         if (target == "chat") vm.appearance { it.resetChatAppearance() } else if (target == "composer") c { ComposerAppearance() } else vm.resetAppearance()
         vm.personalization.flush(); vm.cleanupWallpapers(); reset = null
@@ -182,14 +195,24 @@ import kotlinx.coroutines.launch
 }
 private fun appearanceHex(color: Long) = "#%06X".format(color and 0xFFFFFF)
 
-/** An opaque application-background treatment masks the scrolled controls without replacing
- * Aurora's selected color field with a flat black rectangle. AMOLED remains deliberately black. */
-@Composable private fun StickyAppearancePreview(content: @Composable ColumnScope.() -> Unit) {
+private class AppearanceBackdrop(val layer: GraphicsLayer) { var origin by mutableStateOf(Offset.Zero) }
+private val LocalAppearanceBackdrop = staticCompositionLocalOf<AppearanceBackdrop?> { null }
+@Composable private fun AppearancePageBackdrop(content: @Composable () -> Unit) {
+    val layer = rememberGraphicsLayer(); val backdrop = remember(layer) { AppearanceBackdrop(layer) }
     val a = LocalAppearance.current
-    Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(DefaultDesign.colors.base)) {
-        if (!a.amoledBlack && a.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) {
-            AuroraField(Modifier.matchParentSize(), static = true)
+    Box(Modifier.fillMaxSize().onGloballyPositioned { backdrop.origin = it.positionInRoot() }) {
+        Box(Modifier.matchParentSize().drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }.background(DefaultDesign.colors.base)) {
+            if (!a.amoledBlack && a.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) AuroraField(Modifier.matchParentSize(), static = true)
         }
-        Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), content = content)
+        CompositionLocalProvider(LocalAppearanceBackdrop provides backdrop, content = content)
     }
+}
+/** Pinned content paints the exact page-background pixels at its position, rather than a card
+ * or a separate mini Aurora field. Scrolling settings are occluded with no surface boundary. */
+@Composable private fun StickyAppearancePreview(content: @Composable ColumnScope.() -> Unit) {
+    val backdrop = LocalAppearanceBackdrop.current
+    var offset by remember { mutableStateOf(Offset.Zero) }
+    Column(Modifier.fillMaxWidth().onGloballyPositioned { offset = it.positionInRoot() - (backdrop?.origin ?: Offset.Zero) }
+        .drawWithContent { if (backdrop != null) clipRect { translate(left = -offset.x, top = -offset.y) { drawLayer(backdrop.layer) } }; drawContent() }
+        .padding(bottom = 8.dp), content = content)
 }

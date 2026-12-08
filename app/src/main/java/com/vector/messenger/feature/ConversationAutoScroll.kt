@@ -40,6 +40,7 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
     var scrollJob by remember(chatId, session) { mutableStateOf<Job?>(null) }
     var scrollRequested by remember(chatId, session) { mutableStateOf(false) }
     var explicitRequest by remember(chatId, session) { mutableStateOf(false) }
+    var requestedMessage by remember(chatId, session) { mutableStateOf<Long?>(null) }
     var resumeExplicit by remember(chatId, session) { mutableStateOf(false) }
     var near by remember(chatId, session) { mutableStateOf(bookmark?.nearLatest ?: true) }
     var following by remember(chatId, session) { mutableStateOf(bookmark?.nearLatest ?: true) }
@@ -47,15 +48,23 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
     fun protectedUnread() = (currentHistory.unreadMessageId != null && !unreadReleased) || pendingIds.isNotEmpty()
     fun mayFollow(outgoing: Boolean, wasFollowing: Boolean) = ConversationScrollPolicy.follow(outgoing,
         wasFollowing, protectedUnread(), control.restoring, list.isScrollInProgress, paused, currentHistory.atLatest)
-    fun startLatest(explicit: Boolean) {
+    fun startLatest(explicit: Boolean, messageId: Long? = null) {
         if (paused) { if(explicit)resumeExplicit=true;return }
         if (!explicit && list.isScrollInProgress) return
         if (explicit) { unreadReleased = true; pendingIds.clear(); control.pending = 0; following = true }
         if (explicit && currentHistory.chatId == chatId && !currentHistory.atLatest) vm.latest(chatId)
         scrollRequested = true; explicitRequest = explicitRequest || explicit
+        requestedMessage = messageId
     }
     control.latest = { startLatest(true) }
-    control.visible = { ids -> if (pendingIds.removeAll(ids.toSet())) control.pending = pendingIds.size }
+    control.visible = { ids ->
+        if (pendingIds.removeAll(ids.toSet())) control.pending = pendingIds.size
+        // A genuinely visible live bottom releases a stale opening unread marker.
+        if (near && !control.restoring && currentHistory.atLatest && currentMessages.lastOrNull()?.id in ids) {
+            unreadReleased = true; following = true
+            vm.viewport(chatId, !paused && !list.isScrollInProgress && pendingIds.isEmpty(), list.isScrollInProgress)
+        }
+    }
     LaunchedEffect(suspended,chatId,session) {
         if(suspended) { scrollJob?.cancel();scrollRequested=false;explicitRequest=false }
         else if(resumeExplicit) {resumeExplicit=false;startLatest(true)}
@@ -123,7 +132,7 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
                 if (!arrival.outgoing && pendingIds.add(arrival.messageId)) control.pending=(control.pending+1).coerceAtMost(Int.MAX_VALUE-1)
                 while(pendingIds.size>1200)pendingIds.remove(pendingIds.first())
             }
-            else if (mayFollow(arrival.outgoing, arrival.followLatest || (arrival.localSend && following))) startLatest(false)
+            else if (mayFollow(arrival.outgoing, arrival.followLatest || (arrival.localSend && following))) startLatest(false, arrival.messageId)
             else if (!arrival.outgoing && pendingIds.add(arrival.messageId)) {
                 control.pending = (control.pending + 1).coerceAtMost(Int.MAX_VALUE - 1)
                 while (pendingIds.size > 1200) pendingIds.remove(pendingIds.first())
@@ -156,14 +165,18 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
         }
     }
     // One cancellable scroll for coalesced arrivals. Property-only updates never set this flag.
-    LaunchedEffect(scrollRequested, messages.firstOrNull()?.id, messages.lastOrNull()?.id, history.loading) {
+    LaunchedEffect(scrollRequested, requestedMessage, messages.firstOrNull()?.id, messages.lastOrNull()?.id, history.loading) {
         if (paused || !scrollRequested || messages.isEmpty() || control.restoring || history.chatId == chatId && !history.atLatest) return@LaunchedEffect
+        if (requestedMessage != null && messages.none { it.id == requestedMessage }) return@LaunchedEffect
         val explicit = explicitRequest
         scrollRequested = false; explicitRequest = false
         if (!explicit && list.isScrollInProgress) return@LaunchedEffect
         scrollJob?.cancel()
         scrollJob = scope.launch {
             try {
+                // Arrival events precede LazyColumn measurement. Wait for the inserted row,
+                // rather than mistaking the previous layout's index zero for the new bottom.
+                withFrameNanos { }; withFrameNanos { }
                 if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) return@launch
                 if (com.vector.messenger.design.VectorMotionSpec.strength(appearance) == 0f || list.firstVisibleItemIndex > 8) list.scrollToItem(0)
                 else {

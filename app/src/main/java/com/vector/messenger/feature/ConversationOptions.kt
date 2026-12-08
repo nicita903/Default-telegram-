@@ -1,38 +1,27 @@
 package com.vector.messenger.feature
 
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.Chat
 import com.vector.messenger.design.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
-/** Only actions implemented in this checkout are offered; no placeholder call/privacy controls. */
-@Composable
-fun ConversationOptions(chat: Chat, viewModel: ChatsViewModel) {
+@Composable fun ConversationOptions(chat: Chat, viewModel: ChatsViewModel, onProfile: (() -> Unit)? = null) {
     var open by remember(chat.id) { mutableStateOf(false) }
     val messages by viewModel.messages.collectAsStateWithLifecycle()
-    val status by viewModel.status.collectAsStateWithLifecycle()
-    val offset = with(LocalDensity.current) { 48.dp.roundToPx() }
-    Box(Modifier.excludeModuleGestures()) {
-        DefaultIconControl(Icons.Default.MoreVert, "Chat options", { open = true }, quiet = true)
-        DefaultActionMenu(open, { open = false }, IntOffset(0, offset)) {
-            fun choose(name: String) { open = false; viewModel.showChatTool(chat.id, name) }
-            DefaultAction("Conversation info", { choose("info") }, Modifier.fillMaxWidth())
-            if (status.live) chat.userId?.let { com.vector.messenger.calling.VoiceCallButton(it) }
-            if (status.live && chat.userId != null) DefaultAction("Telegram call history", { choose("calls") }, Modifier.fillMaxWidth())
-            DefaultAction("Search in chat", { choose("search") }, Modifier.fillMaxWidth())
-            if (LocalPersonalization.current != null) DefaultAction("Chat background", { choose("wallpaper") }, Modifier.fillMaxWidth())
-            if (messages.any { it.chatId == chat.id && it.media != null && !it.restricted })
-                DefaultAction("Shared media", { choose("media") }, Modifier.fillMaxWidth())
-            DefaultAction(if (chat.pinned) "Unpin chat" else "Pin chat", { open = false; viewModel.pin(chat.id) }, Modifier.fillMaxWidth())
-            DefaultAction(if (chat.archived) "Unarchive chat" else "Archive chat", { open = false; viewModel.archive(chat.id) }, Modifier.fillMaxWidth())
-        }
+    val extras = buildList {
+        add(ChatMenuEntry("View profile / chat information",SettingsIcons.User) { if(onProfile!=null)onProfile() else viewModel.showChatTool(chat.id,"info") })
+        add(ChatMenuEntry("Search messages",Icons.Default.Search) {viewModel.showChatTool(chat.id,"search")})
+        if(messages.any {it.chatId==chat.id && it.media!=null && !it.restricted})add(ChatMenuEntry("Shared media",VectorIcons.Play) {viewModel.showChatTool(chat.id,"media")})
+        if(LocalPersonalization.current!=null)add(ChatMenuEntry("Chat background",SettingsIcons.Palette) {viewModel.showChatTool(chat.id,"wallpaper")})
+        if(messages.any {it.chatId==chat.id && !it.isService})add(ChatMenuEntry("Select messages",VectorIcons.Select) {viewModel.showChatTool(chat.id,"select")})
+        if(chat.userId!=null)add(ChatMenuEntry("Telegram call history",VectorIcons.Clock) {viewModel.showChatTool(chat.id,"calls")})
     }
+    Box(Modifier.excludeModuleGestures()) { DefaultIconControl(Icons.Default.MoreVert,"Chat options",{open=true},quiet=true) }
+    ChatActionOverlay(open,chat,viewModel,{open=false},extras)
 }

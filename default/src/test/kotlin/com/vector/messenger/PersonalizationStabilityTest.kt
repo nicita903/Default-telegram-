@@ -9,9 +9,12 @@ class PersonalizationStabilityTest {
         restoring: Boolean = false, scrolling: Boolean = false, paused: Boolean = false, latest: Boolean = true) =
         ConversationScrollPolicy.follow(outgoing, live, unread, restoring, scrolling, paused, latest)
 
-    @Test fun incomingArrivalsCannotNavigateAcrossAnUnreadBoundaryEvenAtBottom() {
-        for (live in listOf(true, false)) for (unread in listOf(true, false))
-            assertFalse(follow(outgoing = false, live = live, unread = unread))
+    @Test fun incomingArrivalsFollowLiveBottomButPreserveHistoryAndUnreadBoundaries() {
+        assertTrue(follow(outgoing = false))
+        assertFalse(follow(outgoing = false, live = false))
+        assertFalse(follow(outgoing = false, unread = true))
+        assertFalse(follow(outgoing = false, scrolling = true))
+        assertFalse(follow(outgoing = false, latest = false))
     }
     @Test fun outgoingFollowsOnlyTheLiveBottomWithoutProtectedUnread() {
         assertTrue(follow())

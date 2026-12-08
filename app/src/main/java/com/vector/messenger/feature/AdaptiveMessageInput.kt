@@ -78,6 +78,7 @@ fun AdaptiveMessageInput(
     onSendExpression: (com.vector.core.media.ExpressionMessage) -> Unit = {},
     active: Boolean = true,
     onCoreHeight: (Int) -> Unit = {},
+    onBackdropHeight: (Int) -> Unit = {},
 ) {
     val video = com.vector.messenger.feature.video.LocalVideoNotes.current
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
@@ -166,7 +167,7 @@ fun AdaptiveMessageInput(
     }, ::closeLibrary, onInsert = { emoji, id ->
         if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id))
     }, onSend = onSendExpression, canSend = live && enabled && !busy && !recording && !editing, onEmoji = ::openEmoji, originBounds = libraryOrigin)
-    Column(Modifier.fillMaxWidth().excludeModuleGestures().padding(horizontal = 8.dp, vertical = 6.dp)) {
+    Column(Modifier.fillMaxWidth().onSizeChanged { onBackdropHeight(it.height) }.excludeModuleGestures().padding(horizontal = if (settings.composer.style == ComposerStyle.Message) MessageBubbleMetrics.conversationMargin else 8.dp, vertical = 6.dp)) {
         // Never put recording UI in an animated/disposable branch of the text editor.
         VoiceRecordingPanel(chatId)
         com.vector.messenger.feature.video.VideoNoteRecorderPanel(chatId)
@@ -188,7 +189,7 @@ fun AdaptiveMessageInput(
             val measurer = rememberTextMeasurer(cacheSize = 4)
             // Decide against the compact width even while expanded to avoid wrapping feedback.
             val compactWidth = with(density) { (maxWidth - 148.dp).roundToPx().coerceAtLeast(1) }
-            val expandedWidth = with(density) { (if (settings.composer.style == ComposerStyle.Message) minOf(maxWidth - 16.dp, MessageBubbleMetrics.maxWidth) - MessageBubbleMetrics.horizontalPadding * 2 else maxWidth - 24.dp).roundToPx().coerceAtLeast(1) }
+            val expandedWidth = with(density) { (if (settings.composer.style == ComposerStyle.Message) minOf(maxWidth, MessageBubbleMetrics.maxWidth) - MessageBubbleMetrics.horizontalPadding * 2 else maxWidth - 24.dp).roundToPx().coerceAtLeast(1) }
             val compactText = remember(value.text, compactWidth, textStyle, measurer) {
                 measurer.measure(AnnotatedString(value.text), textStyle,
                     constraints = Constraints(maxWidth = compactWidth), maxLines = 3)

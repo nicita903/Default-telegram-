@@ -9,6 +9,8 @@ import androidx.compose.ui.unit.dp
 
 /** Small code-native line icons; no additional icon dependency. */
 object VectorIcons {
+    val Play by lazy { icon("Play") { moveTo(8f,5f);lineTo(19f,12f);lineTo(8f,19f);close() } }
+    val Share by lazy { icon("Share") { moveTo(6f,12f);lineTo(18f,5f);moveTo(6f,12f);lineTo(18f,19f);moveTo(4f,10f);lineTo(8f,10f);lineTo(8f,14f);lineTo(4f,14f);close();moveTo(16f,3f);lineTo(20f,3f);lineTo(20f,7f);lineTo(16f,7f);close();moveTo(16f,17f);lineTo(20f,17f);lineTo(20f,21f);lineTo(16f,21f);close() } }
     val Reply by lazy { icon("Reply") { moveTo(10f,5f);lineTo(3f,12f);lineTo(10f,19f);moveTo(3f,12f);lineTo(14f,12f);quadTo(21f,12f,21f,20f) } }
     val Copy by lazy { icon("Copy") { moveTo(8f,8f);lineTo(21f,8f);lineTo(21f,21f);lineTo(8f,21f);close();moveTo(16f,8f);lineTo(16f,3f);lineTo(3f,3f);lineTo(3f,16f);lineTo(8f,16f) } }
     val Forward by lazy { icon("Forward") { moveTo(4f,19f);quadTo(4f,9f,15f,9f);lineTo(15f,4f);lineTo(22f,12f);lineTo(15f,19f);lineTo(15f,14f);quadTo(8f,13f,4f,19f) } }

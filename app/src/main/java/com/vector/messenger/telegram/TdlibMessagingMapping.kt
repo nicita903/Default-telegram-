@@ -98,6 +98,7 @@ internal fun mapTelegramMessage(json: JSONObject): Message {
         mediaAlbumId = json.exactLong("media_album_id"),
         customEmoji = if (blocked) emptyList() else mapCustomEmoji(content),
         formattedText = if (blocked) null else mapFormattedText(content),
+        callEvent = if (blocked) null else com.vector.messenger.calling.mapTelegramCall(json)?.let { com.vector.core.MessageCallEvent(it.video,it.seconds,it.outcome) },
         reactions = if (blocked) emptyList() else mapMessageReactions(json.optJSONObject("interaction_info")),
         senderIsChat = json.optJSONObject("sender_id")?.optString("@type") == "messageSenderChat",
         providerContentType = content.optString("@type").takeIf { it.isNotBlank() },

@@ -18,6 +18,9 @@ import com.vector.core.Delivery
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.media.*
 import com.vector.messenger.design.*
+import com.vector.messenger.feature.fitConversationMedia
+import com.vector.messenger.feature.LocalAppearance
+import androidx.compose.ui.platform.LocalConfiguration
 
 internal fun fileSize(bytes: Long): String = when {
     bytes <= 0 -> "Size unknown"
@@ -33,7 +36,8 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
 
 @Composable
 fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -> Unit,
-    delivery: Delivery?, onCancelUpload: () -> Unit, onRetryUpload: () -> Unit, canRetryUpload: Boolean, retryAt: Long = 0) {
+    delivery: Delivery?, onCancelUpload: () -> Unit, onRetryUpload: () -> Unit, canRetryUpload: Boolean, retryAt: Long = 0,
+    statusOverlay: (@Composable () -> Unit)? = null) {
     val state by remember(viewModel, item.media.file.id, item.media.thumbnail?.id) { viewModel.observe(item) }
         .collectAsStateWithLifecycle(initialValue = MediaPresentation())
     val file = state.file
@@ -50,21 +54,27 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
     val image by produceState<DecodedMediaImage?>(null, preview?.path, state.session) {
         value = preview?.path?.let { MediaImages.load(it, 512, state.session) }
     }
-    if (item.media.kind == MediaKind.Photo || imageDocument) {
+    if (item.media.kind in listOf(MediaKind.Photo, MediaKind.Video) || imageDocument) {
+        val maxHeight = (LocalConfiguration.current.screenHeightDp * .55f).coerceIn(160f, 400f)
+        val corners = when (LocalAppearance.current.bubbleCorners) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }
         val transfer = file ?: item.media.file.copy(path = null)
         Column {
         if (imageDocument) {
             Text(item.media.name, maxLines = 1, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
             Text("${fileSize(transfer.size)} · Original file", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
         }
-        BoxWithConstraints(Modifier.widthIn(max = 260.dp)) {
-            val ratio = if (item.media.width > 0 && item.media.height > 0) item.media.width.toFloat() / item.media.height else image?.let { it.width.toFloat() / it.height } ?: 1f
-            val width = minOf(maxWidth, 260.dp * ratio).coerceAtLeast(minOf(maxWidth, 80.dp))
-            val height = (width / ratio).coerceIn(64.dp, 260.dp)
-            Box(Modifier.size(width, height).clip(RoundedCornerShape(12.dp)).background(DefaultDesign.colors.raised)
-                .clickable(onClickLabel = "View photo", onClick = onOpen), contentAlignment = Alignment.Center) {
-                image?.let { Image(it.bitmap.asImageBitmap(), "Photo", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
-                if (image == null) Text("Photo · tap to view", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall)
+        BoxWithConstraints(Modifier.widthIn(max = MessageBubbleMetrics.mediaMaxWidth)) {
+            val fitted = fitConversationMedia(item.media.width, item.media.height, maxWidth.value, maxHeight)
+            Box(Modifier.size(fitted.width.dp, fitted.height.dp).clip(RoundedCornerShape(corners)).background(DefaultDesign.colors.raised)
+                .clickable(onClickLabel = if (item.media.kind == MediaKind.Video) "Play video" else "View photo", onClick = onOpen), contentAlignment = Alignment.Center) {
+                image?.let { Image(it.bitmap.asImageBitmap(), item.media.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                if (item.media.kind == MediaKind.Video) {
+                    DesignIcon(VectorIcons.Play, "Play video", Modifier.size(40.dp).background(Color.Black.copy(alpha = .4f), androidx.compose.foundation.shape.CircleShape).padding(10.dp), tint = Color.White)
+                    Text("${item.media.duration / 60}:${(item.media.duration % 60).toString().padStart(2, '0')}", Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = .5f), RoundedCornerShape(4.dp)).padding(4.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+                } else if (image == null) Text("Photo · tap to view", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall)
+                if (statusOverlay != null) Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 2.dp)) {
+                    MediaOverlayPalette { statusOverlay() }
+                }
                 if (delivery == Delivery.Sending || delivery == Delivery.Failed) {
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = .72f)).padding(6.dp)) {
                         if (delivery == Delivery.Sending) {

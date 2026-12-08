@@ -1,0 +1,167 @@
+DEFAULT — Interface Refinement and Interaction Fixes
+
+Implemented changes
+
+1. Composer backdrop
+Removed the former gray gradient toolbar layers. The conversation now renders in
+one full viewport beneath a separate sharp composer sibling. Content padding keeps
+the live bottom usable; reading history can pass behind the floating controls.
+The localized compositor reuses the retained GraphicsLayer/RenderEffect technique
+already used by ConversationHeaderBlur: record drawing commands once when content
+draws, sample only the lower strip with margins, filter that strip, and crossfade
+sharp/blurred pixels over a 56dp transition. No screenshots, bitmap allocations,
+continuous capture timer or extra message composition is used. Chrome and editable
+drafts are outside the sampled layer. Keyboard/emoji/reply changes update measured
+strip bounds. API <31, software rendering or Blur Off uses a subtle translucent
+fallback. Expanded Adaptive now paints its input surface only, leaving the action
+row transparent; compact/input and individual control appearance values remain.
+
+2. Media gestures and viewer controls
+Removed previous/next buttons. Photo and regular-video paging uses horizontal
+swipes at fitted zoom. A shared viewport gesture owner arbitrates deferred single
+taps, double taps, pinch, zoomed pan and paging. The fitted state always has exact
+scale=1 and pan=(0,0), with no rotation or navigation-drag image translation.
+Double taps animate toward the tapped area or reset exactly to fit. Pinch/pan
+bounds use fitted natural dimensions; multitouch/cancelled/zoomed gestures cannot
+page. New media fades in without applying navigation transforms to the image.
+All chrome can hide on tap; video controls overlay rather than resize playback.
+The existing Media3 engine/lifecycle is retained, with a texture-backed PlayerView
+so video viewport transforms work consistently. Share/Download/Save use the real
+expanded ComposerControl, including selected button colors, radius and icon size.
+
+3. Internal sharing
+Share opens a DEFAULT blurred recipient overlay. It searches loaded conversations
+and Telegram server conversations/contacts, includes Saved Messages, supports
+multiple selections and requires an explicit Send action. Requests delegate to the
+existing typed TdlibMessagingClient forwarding implementation, retaining original
+media type, quality and caption rather than downloading/re-uploading it. Permissions
+and account/session identity are checked. Confirmed recipients are tracked; uncertain
+results stop the batch and are not retried automatically. External Android sharing
+remains available where export is allowed, with download-first behavior if needed.
+No real message/share/forward was sent during implementation.
+
+4. Action overlays
+Media overflow and conversation options use the shared DEFAULT floating overlay,
+scene blur, icon/label rows and interruptible fade/scale transition. Back and outside
+taps dismiss. Media actions remain capability-dependent. Conversation options add
+the supported profile/info, search, shared media, wallpaper, message selection,
+pin/archive, notification mute, read/unread, clear/delete, leave, block and reporting
+paths. Metadata determines availability; destructive operations require confirmation.
+Mute reuses ContactLibraryRepository; pin/archive and media forwarding/deletion
+reuse existing operations. Additional chat commands use the existing account-scoped
+transport and the bundled TDLib schema. Block/unblock preserve the requested target
+state even if another client changes it. Read marking is explicit, and is hidden
+while Ghost is enabled/uninitialized; normal read handling remains unchanged.
+Report follows Telegram's reason/text responses. When Telegram requires individual
+messages, the overlay directs the user to the existing Message Control report flow.
+
+5. Chat rows
+Permanent row overflow buttons are removed. A normal tap still opens the chat;
+long-press uses existing compression motion and personalized haptic confirmation.
+The original row is hidden during the overlay's lifetime, while a sharp copy lifts
+from its recorded origin above the blurred list. Surrounding content is blurred
+through FloatingBackdropHost. Actions share the conversation overlay/capability
+loader. The row is released after the exit transition, preventing an early duplicate.
+Scrolling, pull search and navigation ownership stay on the existing paths.
+
+6. Call events
+Added presentation metadata to Message and populated it through the existing
+mapTelegramCall mapping. The messaging engine, provider/session architecture and
+native call engine are unchanged. Call messages render dedicated compact content
+with voice/video type, direction, outcome, duration when present and timestamp.
+Unsuccessful outcomes use restrained red. Voice events invoke the existing
+permission/active-call action from the whole event, so an ongoing call is reused.
+Video callbacks are unavailable because this checkout's engine exposes voice calls.
+
+7. History and read visibility
+Removed Load earlier messages. The existing observer now prefetches within eight
+rows of the older boundary and delegates bounded requests/deduplication to the
+existing history repository. Loading/end/failure guards prevent repeated requests;
+failures offer Retry history. The unread and saved-anchor policies remain.
+Visibility calculations now respect reverse-layout offsets and exclude both the
+header and the covered composer region. Blurred/covered rows cannot become read
+merely because the list extends beneath the controls. Explicit Latest remains.
+
+8. Appearance sticky previews
+Removed rounded outer containers and their independently painted mini-backgrounds.
+The page paints one background layer, and sticky headings/previews replay the exact
+background pixels at their current coordinates. This occludes scrolling settings
+without an outer card, mismatched dark rectangle or separate gradient boundary.
+The actual clipped wallpaper preview remains. Native sticky-header replacement,
+section ordering and appearance preferences are preserved.
+
+Verification
+
+Focused unit regressions: PASS, 27 tests, zero failures/errors.
+- InterfaceInteractionTest (6): exact fitted pan reset, pan bounds, paging arbitration,
+  reverse viewport occlusion, prefetch threshold/loading/error/end guards.
+- MediaGeometryTest (4).
+- PersonalizationTest (11).
+- PersonalizationStabilityTest (6).
+Log: interface-interaction-tests.log
+No unrelated test suite or native dependency rebuild was requested.
+
+The initial debug compile found a missing onSizeChanged import, which was corrected.
+Final debug build: PASS, :app:assembleDebug, BUILD SUCCESSFUL in 1m 8s.
+Log: interface-refinement-build.log
+APK: app/build/outputs/apk/debug/app-debug.apk
+Existing native binaries were reused. Installed on the connected phone successfully
+(adb install -r: Success). No native calling, TDLib or sticker library rebuild occurred.
+
+Modified paths for this task
+app/src/main/java/com/vector/messenger/MainActivity.kt
+app/src/main/java/com/vector/messenger/design/ComposerBackdrop.kt
+app/src/main/java/com/vector/messenger/design/DefaultActionOverlay.kt (new)
+app/src/main/java/com/vector/messenger/calling/VoiceCallUi.kt
+app/src/main/java/com/vector/messenger/feature/AdaptiveMessageInput.kt
+app/src/main/java/com/vector/messenger/feature/ComposerFrame.kt
+app/src/main/java/com/vector/messenger/feature/ConversationScreen.kt
+app/src/main/java/com/vector/messenger/feature/ConversationOptions.kt
+app/src/main/java/com/vector/messenger/feature/ChatScreens.kt
+app/src/main/java/com/vector/messenger/feature/ChatsViewModel.kt
+app/src/main/java/com/vector/messenger/feature/ChatActionOverlay.kt (new)
+app/src/main/java/com/vector/messenger/feature/CallEventContent.kt (new)
+app/src/main/java/com/vector/messenger/feature/InteractivePersonalization.kt
+app/src/main/java/com/vector/messenger/feature/MessageContextMenu.kt
+app/src/main/java/com/vector/messenger/feature/media/MediaViewer.kt
+app/src/main/java/com/vector/messenger/feature/media/MediaPlayback.kt
+app/src/main/java/com/vector/messenger/feature/media/MediaViewport.kt (new)
+app/src/main/java/com/vector/messenger/feature/media/MediaShareOverlay.kt (new)
+app/src/main/java/com/vector/messenger/feature/media/MediaViewModel.kt
+app/src/main/java/com/vector/messenger/navigation/DefaultApp.kt
+app/src/main/java/com/vector/messenger/telegram/ChatContextActions.kt (new)
+app/src/main/java/com/vector/messenger/telegram/MediaSharing.kt (new)
+app/src/main/java/com/vector/messenger/telegram/TdlibMessagingMapping.kt
+app/src/main/res/layout/default_video_view.xml (new)
+default/src/main/kotlin/com/vector/messenger/feature/ConversationViewport.kt (new)
+default/src/main/kotlin/com/vector/messenger/feature/MediaTransformMath.kt (new)
+default/src/test/kotlin/com/vector/messenger/InterfaceInteractionTest.kt (new)
+defaultcore/src/main/kotlin/com/vector/core/Models.kt (call presentation field only)
+
+Remaining device verification
+
+Unit tests/build do not establish device gesture quality, actual GPU blur output or
+server operation results. No frame-rate/power measurements are claimed. Following
+the user's prior preference, interactive checks are left to them after installation.
+
+- Confirm actual wallpaper/message blur behind both composer styles, sharp controls
+  and draft, no gray rectangle, keyboard/emoji/reply/edit transitions, Blur Off and
+  reduced motion. Check a weaker device/API <31 fallback separately if available.
+- Photo/video: single tap hides all chrome; double tap around a corner and reset;
+  pinch/pan; repeated swipes while fitted; cancel and multi-finger gestures; check
+  no residual translation/rotation/scale. Confirm seek/mute and player release.
+- Share: search a contact outside loaded chats; Saved Messages; select multiple
+  consenting recipients; confirm once; test external sharing. Check protected media
+  and uncertain-network behavior without blind retries.
+- Chat rows: tap/scroll/pull search/long-press; precise haptics; sharp lifted row;
+  outside/Back dismissal and rapid interruptions. Check actual mute/read/unread,
+  pin/archive and applicable actions. Test destructive operations only intentionally.
+- Conversation/media overlays: icons, theme contrast, applicable actions, confirmation,
+  report reason/text steps and Ghost-mode read behavior.
+- Call records: incoming/outgoing, missed/declined/unanswered and completed duration;
+  voice callback including an already active call and mic permission denial.
+- Long history: prefetch, failures/retry, beginning and bounded window turnover;
+  preserve anchor/unread boundary; receive new unread messages while reading older
+  history and check the peer's receipt state. Confirm Latest separately.
+- Appearance: both sticky sections forward/reverse/fling, large fonts, AMOLED,
+  custom colors/wallpapers, no rounded outer background and no settings showing through.

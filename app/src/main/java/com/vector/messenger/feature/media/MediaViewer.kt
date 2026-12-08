@@ -8,6 +8,11 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -24,11 +29,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.media.*
 import com.vector.messenger.design.*
 import com.vector.messenger.feature.LocalAppearance
+import com.vector.messenger.feature.ComposerControl
+import com.vector.messenger.feature.MenuAction
+import androidx.compose.animation.core.*
 import kotlinx.coroutines.*
 import kotlin.math.*
 
+data class MediaViewerActions(val title: String = "", val detail: String = "", val canExport: Boolean = false,
+    val showInChat: (() -> Unit)? = null, val forward: (() -> Unit)? = null,
+    val delete: (() -> Unit)? = null, val copyLink: (() -> Unit)? = null)
+
 @Composable
-fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewModel, onClose: () -> Unit) {
+fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewModel, loadActions: (suspend (MediaItem) -> MediaViewerActions)? = null, onClose: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var currentId by rememberSaveable(initialId, state.session) { mutableLongStateOf(initialId) }
     val item = items.find { it.messageId == currentId }
@@ -37,8 +49,25 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
     val file = state.files[item.media.file.id]
     val error by viewModel.error.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val saved by viewModel.saved.collectAsStateWithLifecycle()
+    val saving by viewModel.saving.collectAsStateWithLifecycle()
+    var menu by remember(currentId) { mutableStateOf(false) }
+    var sharing by remember(currentId) { mutableStateOf(false) }
+    var actions by remember(currentId, state.session) { mutableStateOf<MediaViewerActions?>(null) }
+    val currentLoader by rememberUpdatedState(loadActions)
+    LaunchedEffect(currentId, state.session) {
+        actions = try { currentLoader?.invoke(item) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) { null }
+    }
+    val canExport = item.exportAllowed && (loadActions == null || actions?.canExport == true)
+    val gallery = item.media.kind in listOf(MediaKind.Photo, MediaKind.Video)
+    val failed = state.downloads.any { it.item.media.file.id == item.media.file.id && it.phase == DownloadPhase.Failed }
+    fun share() { sharing = true }
+    fun save() = viewModel.saveGallery(context, item)
     var controls by rememberSaveable(currentId) { mutableStateOf(true) }
     fun navigate(delta: Int) { adjacentMedia(items, currentId, delta)?.let { currentId = it.messageId } }
+    val appearance=LocalAppearance.current
+    val pageAlpha=remember(currentId,state.session){Animatable(if(appearance.reducedMotion)1f else 0f)}
+    LaunchedEffect(currentId,state.session){pageAlpha.animateTo(1f,tween(VectorMotionSpec.duration(150,appearance)))}
     LaunchedEffect(item.media.file.id, state.session) {
         item.media.thumbnail?.let { viewModel.preview(item.copy(media = item.media.copy(file = it, thumbnail = null))) }
         // Opening is an explicit request. Large animations never auto-download inline.
@@ -50,14 +79,17 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        MediaOverlayPalette {
+        FloatingBackdropHost {
         Box(Modifier.fillMaxSize().designCanvas(DefaultDesign.colors.mediaCanvas).testTag("media_viewer")) {
-            key(state.session, item.media.file.id) {
+            key(state.session, item.messageId, item.media.file.id) {
+                Box(Modifier.fillMaxSize().graphicsLayer {alpha=pageAlpha.value}) {
                 when (item.media.kind) {
                     MediaKind.Sticker, MediaKind.AnimatedEmoji -> Box(Modifier.fillMaxSize().padding(48.dp), contentAlignment = Alignment.Center) {
                         ExpressionMedia(item, viewModel, Modifier.fillMaxWidth().aspectRatio(1f), explicit = true)
                     }
                     MediaKind.Photo -> ZoomPhoto(item, file, item.media.thumbnail?.let { state.files[it.id] }, state.session,
-                        onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate)
+                        onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate, showControls = controls)
                     MediaKind.VideoNote -> Box(Modifier.align(Alignment.Center).padding(24.dp)) {
                         com.vector.messenger.feature.video.VideoNoteMessage(item, viewModel, true, false, null, false, {}, {}, {}, {})
                     }
@@ -65,12 +97,15 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
                         val path = file?.path
                         if (path != null && file.complete) {
                             if (item.media.mime == "image/gif") GifMedia(path)
-                            else VideoMedia(path, item.media.file.id, item.media.kind == MediaKind.Animation)
+                            else VideoMedia(path, item.media.file.id, item.media.kind == MediaKind.Animation,
+                                contentPadding = PaddingValues(0.dp), showControls = controls,
+                                sourceWidth = item.media.width, sourceHeight = item.media.height,
+                                onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate)
                         } else MediaPlaceholder(item, item.media.thumbnail?.let { state.files[it.id] }, state.session)
                     }
                     MediaKind.Document -> if (item.media.isImageDocument()) {
                         ZoomPhoto(item, file, item.media.thumbnail?.let { state.files[it.id] }, state.session,
-                            onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate)
+                            onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate, showControls = controls)
                     } else Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(item.media.name, color = DefaultDesign.colors.text)
                         Text(item.media.mime, color = DefaultDesign.colors.secondary)
@@ -81,35 +116,56 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
                     }
                 }
             }
-            if (controls || item.media.kind != MediaKind.Photo) {
-                Row(Modifier.fillMaxWidth().safeDrawingPadding().align(Alignment.TopCenter).background(DefaultDesign.colors.mediaChrome.copy(alpha = .85f)).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            }
+            val visibleChrome = controls || item.media.kind !in listOf(MediaKind.Photo,MediaKind.Video)
+            val chrome by animateFloatAsState(if(visibleChrome)1f else 0f,tween(VectorMotionSpec.duration(180,LocalAppearance.current)),label="Viewer controls")
+            if (chrome > .001f) {
+                Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).graphicsLayer {alpha=chrome}
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .8f), Color.Transparent)))
+                    .safeDrawingPadding().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     DefaultIconControl(Icons.Default.Close, "Close media", onClose, quiet = true)
-                    Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
-                        Text(item.media.name, color = DefaultDesign.colors.text, maxLines = 1)
-                        Text("${items.indexOf(item) + 1} / ${items.size} · ${fileSize(file?.size ?: item.media.file.size)}", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Text(actions?.title?.takeIf { it.isNotBlank() } ?: item.media.name, color = Color.White, maxLines = 1)
+                        Text(actions?.detail?.takeIf { it.isNotBlank() } ?: "${items.indexOf(item) + 1} / ${items.size} · ${fileSize(file?.size ?: item.media.file.size)}",
+                            color = Color(0xFFD8DDE8), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    Box {
+                        DefaultIconControl(Icons.Default.MoreVert, "Media options", { menu = true }, quiet = true)
+
                     }
                 }
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding()
-                    .background(DefaultDesign.colors.mediaChrome.copy(alpha = .9f)).padding(12.dp)) {
-                    if (file?.active == true) {
-                        LinearProgressIndicator(progress = { file.progress }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
-                        Text("${(file.progress * 100).toInt()}%", color = DefaultDesign.colors.secondary)
-                    }
+                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer {alpha=chrome}
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f))))
+                    .navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    if (file?.active == true) LinearProgressIndicator(progress = { file.progress }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
                     (error ?: state.error)?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (file?.active == true) DefaultAction("Pause", { viewModel.pause(item.media.file.id) }, compact = true)
-                        else if (file?.complete != true) DefaultAction("Download / retry", { viewModel.download(item) }, compact = true)
-                        if (item.exportAllowed && file?.complete == true) {
-                            DefaultAction("Open", { viewModel.external(context, item, false) }, compact = true)
-                            DefaultAction("Share", { viewModel.external(context, item, true) }, compact = true)
-                        }
-                        if (items.size > 1) {
-                            DefaultAction("Previous", { navigate(-1) }, enabled = adjacentMedia(items, currentId, -1) != null, compact = true)
-                            DefaultAction("Next", { navigate(1) }, enabled = adjacentMedia(items, currentId, 1) != null, compact = true)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                        if (canExport || actions?.forward!=null) Box(Modifier.size(64.dp,48.dp)) { ComposerControl(VectorIcons.Share,"Share media",::share,true,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
+                        when {
+                            item.media.file.id in saving -> CircularProgressIndicator(Modifier.size(24.dp).padding(2.dp))
+                            item.media.file.id in saved -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(VectorIcons.Check,"Saved to Gallery",{},false,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
+                            file?.active == true -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(Icons.Default.Close,"Pause download ${(file.progress * 100).toInt()} percent",{viewModel.pause(item.media.file.id)},true,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
+                            file?.complete != true -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(if(failed)VectorIcons.Refresh else VectorIcons.Download,if(failed)"Retry download" else "Download media",{viewModel.download(item)},true,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
+                            canExport && gallery -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(VectorIcons.Download,"Save to Gallery",::save,true,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
+                            else -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(VectorIcons.Check,"Download complete",{},false,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
                         }
                     }
                 }
             }
+            DefaultActionOverlay(menu,"Media actions",{menu=false}) {
+                fun choose(action:()->Unit){menu=false;action()}
+                if(canExport || actions?.forward!=null)MenuAction("Share",VectorIcons.Share){choose(::share)}
+                actions?.forward?.let {a->MenuAction("Forward",VectorIcons.Forward){choose(a)}}
+                if(canExport && file?.complete==true && gallery)MenuAction("Save to Gallery",VectorIcons.Download,enabled=item.media.file.id !in saving && item.media.file.id !in saved){choose(::save)}
+                actions?.showInChat?.let {a->MenuAction("Show in Chat",VectorIcons.Chat){choose(a)}}
+                actions?.copyLink?.let {a->MenuAction("Copy Link",VectorIcons.Copy){choose(a)}}
+                actions?.delete?.let {a->MenuAction("Delete",Icons.Default.Close,true){choose(a)}}
+                if(file?.active==true)MenuAction("Pause download",Icons.Default.Close){choose {viewModel.pause(item.media.file.id)}}
+                else if(file?.complete!=true)MenuAction(if(failed)"Retry download" else "Download",VectorIcons.Download){choose {viewModel.download(item)}}
+            }
+            MediaShareOverlay(sharing,item,viewModel,canExport,file?.complete==true,{viewModel.external(context,item,true)},{sharing=false})
+        }
+        }
         }
     }
 }
@@ -129,40 +185,25 @@ private data class ImageRegion(val image: androidx.compose.ui.graphics.ImageBitm
 
 @Composable
 private fun ZoomPhoto(item: MediaItem, file: MediaFile?, thumbnail: MediaFile?, session: Long,
-    onTap: () -> Unit, onClose: () -> Unit, onNavigate: (Int) -> Unit) {
+    onTap: () -> Unit, onClose: () -> Unit, onNavigate: (Int) -> Unit, showControls: Boolean = true) {
     val path = file?.path ?: thumbnail?.path
     val decoded by produceState<DecodedMediaImage?>(null, path, session) { value = path?.let { MediaImages.load(it, 2048, session) } }
     val document = item.media.isImageDocument()
     ZoomableImage(decoded, if (document) decoded?.width ?: 0 else item.media.width,
         if (document) decoded?.height ?: 0 else item.media.height, if (document) null else file?.path, item.media.file.id, item.media.name,
-        if (path == null) "Loading photo…" else "Preview unavailable. Download again or open externally.", onTap, onClose, onNavigate)
+        if (path == null) "Loading photo…" else "Preview unavailable. Download again or open externally.", onTap, onClose, onNavigate, showControls)
 }
 
 /** Shared pointer owner for local selection previews and authenticated Telegram photos. */
 @Composable
 internal fun ZoomableImage(decoded: DecodedMediaImage?, sourceWidth: Int, sourceHeight: Int,
     originalPath: String?, sourceKey: Any, description: String, placeholder: String,
-    onTap: () -> Unit, onClose: () -> Unit, onNavigate: (Int) -> Unit) {
-    var zoom by remember { mutableFloatStateOf(1f) }
-    var pan by remember { mutableStateOf(Offset.Zero) }
-    var pull by remember { mutableStateOf(Offset.Zero) }
-    var viewport by remember { mutableStateOf(IntSize.Zero) }
-    val density = LocalDensity.current.density
-    val slop = LocalViewConfiguration.current.touchSlop
-    val returnedX = rememberInteractiveOffset({ pull.x }, { pull != Offset.Zero })
-    val returnedY = rememberInteractiveOffset({ pull.y }, { pull != Offset.Zero })
-    val currentTap by rememberUpdatedState(onTap)
-    val currentClose by rememberUpdatedState(onClose)
-    val currentNavigate by rememberUpdatedState(onNavigate)
-    val width = sourceWidth.takeIf { it > 0 } ?: decoded?.width ?: 1
-    val height = sourceHeight.takeIf { it > 0 } ?: decoded?.height ?: 1
-    val fit = if (viewport.width == 0 || viewport.height == 0) 1f else min(viewport.width.toFloat() / width, viewport.height.toFloat() / height)
-    val maximumZoom = max(4f, 1f / fit).coerceAtMost(64f)
-    fun bounded(value: Offset, scale: Float): Offset {
-        val x = max(0f, (width * fit * scale - viewport.width) / 2)
-        val y = max(0f, (height * fit * scale - viewport.height) / 2)
-        return Offset(value.x.coerceIn(-x, x), value.y.coerceIn(-y, y))
-    }
+    onTap: () -> Unit, onClose: () -> Unit, onNavigate: (Int) -> Unit, showControls: Boolean = true) {
+    val width=sourceWidth.takeIf {it>0} ?: decoded?.width ?: 1
+    val height=sourceHeight.takeIf {it>0} ?: decoded?.height ?: 1
+    val transform=rememberMediaViewport(sourceKey,width,height,onTap,onClose,onNavigate)
+    val zoom=transform.state.zoom;val pan=transform.state.pan;val viewport=transform.state.viewport
+    val fit=if(viewport.width==0 || viewport.height==0)1f else min(viewport.width.toFloat()/width,viewport.height.toFloat()/height)
     // A sampled whole-image preview plus a bounded original-resolution visible tile.
     // Region decode waits for a short quiet interval; dragging never decodes on Main.
     val region by produceState<ImageRegion?>(null, originalPath, zoom, pan, viewport) {
@@ -186,69 +227,11 @@ internal fun ZoomableImage(decoded: DecodedMediaImage?, sourceWidth: Int, source
             }
         }
     }
-    Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }.pointerInput(sourceKey, viewport, width, height) {
-        var lastTap = 0L
-        var lastPosition = Offset.Zero
-        awaitEachGesture {
-            val down = awaitFirstDown(requireUnconsumed = true)
-            if (down.position.x < 24 * density || down.position.x > size.width - 24 * density) return@awaitEachGesture
-            var multi = false
-            var cancelled = false
-            var moved = false
-            var delta = Offset.Zero
-            try {
-                while (true) {
-                    val event = awaitPointerEvent()
-                    if (event.changes.any { it.isConsumed }) { cancelled = true; break }
-                    val pressed = event.changes.count { it.pressed }
-                    if (pressed > 1) multi = true
-                    if (pressed == 0) {
-                        if (!moved && !multi && event.changes.size == 1) {
-                            val up = event.changes.single()
-                            if (up.uptimeMillis - lastTap < 300 && (down.position - lastPosition).getDistance() < 32 * density) {
-                                val next = if (zoom > 1.01f) 1f else min(maximumZoom, 3f)
-                                pan = if (next == 1f) Offset.Zero else bounded((Offset(size.width / 2f, size.height / 2f) - down.position) * (next - 1), next)
-                                zoom = next; lastTap = 0
-                            } else { currentTap(); lastTap = up.uptimeMillis; lastPosition = down.position }
-                            up.consume()
-                        } else {
-                            when (viewerRelease(delta.x, delta.y, zoom, multi, cancelled, density)) {
-                                ViewerAction.Dismiss -> currentClose()
-                                ViewerAction.Next -> currentNavigate(1)
-                                ViewerAction.Previous -> currentNavigate(-1)
-                                else -> Unit
-                            }
-                        }
-                        break
-                    }
-                    val change = event.changes.firstOrNull { it.id == down.id }
-                    if (change == null && !multi) { cancelled = true; break }
-                    if (multi || zoom > 1.01f) {
-                        val next = (zoom * event.calculateZoom()).coerceIn(1f, maximumZoom)
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val centroid = event.calculateCentroid(useCurrent = false).takeIf { it.x.isFinite() } ?: center
-                        pan = bounded((pan - (centroid - center)) * (next / zoom) + (centroid - center) + event.calculatePan(), next)
-                        zoom = next; pull = Offset.Zero; moved = true
-                        event.changes.forEach { it.consume() }
-                    } else if (change != null) {
-                        delta = change.position - down.position
-                        if (delta.getDistance() > slop) moved = true
-                        if (moved) {
-                            pull = Offset(delta.x * .3f, max(0f, delta.y) * .65f)
-                            change.consume()
-                        }
-                    }
-                }
-            } finally { pull = Offset.Zero }
-        }
-    }) {
+    Box(Modifier.fillMaxSize().then(transform.gestures)) {
         val image = decoded
         if (image == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(placeholder, color = DefaultDesign.colors.secondary)
-        } else Image(image.bitmap.asImageBitmap(), description, Modifier.fillMaxSize().graphicsLayer {
-            scaleX = zoom; scaleY = zoom
-            translationX = pan.x + returnedX.value; translationY = pan.y + returnedY.value
-        }, contentScale = ContentScale.Fit)
+        } else Image(image.bitmap.asImageBitmap(), description, Modifier.fillMaxSize().then(transform.transform), contentScale = ContentScale.Fit)
         region?.let { tile -> Canvas(Modifier.fillMaxSize()) {
             val factor = fit * zoom
             val left = (size.width - width * factor) / 2 + pan.x
@@ -256,7 +239,7 @@ internal fun ZoomableImage(decoded: DecodedMediaImage?, sourceWidth: Int, source
             drawImage(tile.image, dstOffset = IntOffset((left + tile.rect.left * factor).roundToInt(), (top + tile.rect.top * factor).roundToInt()),
                 dstSize = IntSize((tile.rect.width() * factor).roundToInt().coerceAtLeast(1), (tile.rect.height() * factor).roundToInt().coerceAtLeast(1)))
         } }
-        if (zoom > 1.01f) Text("${String.format(java.util.Locale.ROOT, "%.1f", zoom)}×", Modifier.align(Alignment.CenterEnd).padding(16.dp), color = DefaultDesign.colors.secondary)
+        if (showControls && zoom > 1.01f) Text("${String.format(java.util.Locale.ROOT, "%.1f", zoom)}×", Modifier.align(Alignment.CenterEnd).padding(16.dp), color = DefaultDesign.colors.secondary)
     }
 }
 

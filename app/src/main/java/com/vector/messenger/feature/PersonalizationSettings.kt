@@ -66,6 +66,7 @@ private val WallpaperSaver = listSaver<ChatWallpaper, Any>(save = { listOf(it.ki
     val appearance = LocalAppearance.current
     var draft by rememberSaveable(key, stateSaver = WallpaperSaver) { mutableStateOf(appearance.wallpaperFor(key)) }
     var busy by remember { mutableStateOf(false) }
+    var telegramBackground by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var color by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
@@ -81,26 +82,28 @@ private val WallpaperSaver = listSaver<ChatWallpaper, Any>(save = { listOf(it.ki
     DefaultDialog(if (key == null) "Chat background" else "This chat’s background", onDismiss) {
         Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
             AppearancePreview(draft)
-            if (key != null) CompactSettingsRow("Use global background", icon = SettingsIcons.Palette, enabled = !busy) { viewModel.saveWallpaper(key, null); onDismiss() }
+            if (key != null) CompactSettingsRow("Use global background", icon = SettingsIcons.Palette, enabled = !busy) { viewModel.saveWallpaper(key, null); viewModel.personalization.flush(); onDismiss() }
             SettingsSegments("Background", listOf("Default", "Black", "Solid"), when (draft.kind) { WallpaperKind.Default -> 0; WallpaperKind.Black -> 1; WallpaperKind.Solid -> 2; else -> -1 }) { index -> draft = draft.copy(kind = listOf(WallpaperKind.Default, WallpaperKind.Black, WallpaperKind.Solid)[index]) }
             SettingsSegments("Patterns", listOf("Gradient", "Dots", "Lines", "Grid"), listOf(WallpaperKind.Gradient, WallpaperKind.Dots, WallpaperKind.Lines, WallpaperKind.Grid).indexOf(draft.kind)) { index -> draft = draft.copy(kind = listOf(WallpaperKind.Gradient, WallpaperKind.Dots, WallpaperKind.Lines, WallpaperKind.Grid)[index]) }
             CompactSettingsRow("Primary color", hex(draft.color), icon = SettingsIcons.Palette) { color = 0 }
             if (draft.kind == WallpaperKind.Gradient) CompactSettingsRow("Second color", hex(draft.secondColor), icon = SettingsIcons.Palette) { color = 1 }
             CompactSettingsRow("Choose photo", icon = SettingsIcons.User, enabled = !busy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            CompactSettingsRow("Use Telegram Background", icon = SettingsIcons.Palette, enabled = !busy) { telegramBackground = true }
             SettingsValueSlider("Brightness", "${100 - draft.dim}%", (90 - draft.dim) / 5, 19) { draft = draft.copy(dim = 90 - it * 5) }
             SettingsValueSlider("Blur", "${draft.blur}", draft.blur / 4, 5) { draft = draft.copy(blur = it * 4) }
             if (draft.kind != WallpaperKind.Image) SettingsNote("Blur softens built-in pattern contrast; solid colors stay flat.")
             error?.let { SettingsNote(it) }
             if (busy) SettingsNote("Preparing image…")
             CompactSettingsRow(if (key == null) "Reset to Default" else "Reset to global", icon = VectorIcons.Refresh, enabled = !busy) {
-                viewModel.saveWallpaper(key, if (key == null) ChatWallpaper() else null); onDismiss()
+                viewModel.saveWallpaper(key, if (key == null) ChatWallpaper() else null); viewModel.personalization.flush(); onDismiss()
             }
         }
-        DefaultAction("Apply", { viewModel.saveWallpaper(key, draft); onDismiss() }, enabled = !busy, emphasized = true)
+        DefaultAction("Apply", { viewModel.saveWallpaper(key, draft); viewModel.personalization.flush(); onDismiss() }, enabled = !busy, emphasized = true)
     }
     color?.let { index -> ColorPickerDialog("Wallpaper color", if (index == 0) draft.color else draft.secondColor, { color = null }) {
         draft = if (index == 0) draft.copy(color = it, kind = if (draft.kind == WallpaperKind.Default) WallpaperKind.Solid else draft.kind) else draft.copy(secondColor = it); color = null
     } }
+    if (telegramBackground) TelegramBackgroundPicker(viewModel, key, { telegramBackground = false }) { draft = it; telegramBackground = false }
 }
 
 @Composable internal fun AppearancePreview(wallpaper: ChatWallpaper, height: Dp = 172.dp) {

@@ -43,6 +43,11 @@ private val Aurora = DefaultColors(
     scrim = Color.Black.copy(alpha = .62f), grid = Color(0xFF1A2240), online = Color(0xFF48E3C0),
 )
 private val LocalDefaultColors = staticCompositionLocalOf { Aurora }
+@Composable fun MediaOverlayPalette(content: @Composable () -> Unit) {
+    val colors = DefaultDesign.colors
+    CompositionLocalProvider(LocalDefaultColors provides colors.copy(text = Color.White, secondary = Color(0xFFE0E4EC),
+        accent = accentForSurface(colors.accent, Color(0xFF151820)), panel = Color(0xFF151820), raised = Color(0xFF202530)), content = content)
+}
 internal val LocalFlatSurfaces = staticCompositionLocalOf { false }
 
 /** Anti-Delete retains its dark semantic highlight even over a light custom app background. */

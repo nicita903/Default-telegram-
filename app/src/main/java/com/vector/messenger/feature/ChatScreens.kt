@@ -26,6 +26,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
@@ -44,6 +49,11 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
     val status by viewModel.status.collectAsStateWithLifecycle()
     val filter by viewModel.selectedFilter.collectAsStateWithLifecycle()
     var selectedChat by rememberSaveable(status.session) { mutableStateOf<Long?>(null) }
+    var actionChat by remember { mutableStateOf<Chat?>(null) }
+    var actionsOpen by remember { mutableStateOf(false) }
+    var actionOrigin by remember { mutableStateOf<Rect?>(null) }
+    val rowBounds = remember { mutableMapOf<Long,Rect>() }
+    val haptic = LocalHapticFeedback.current
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
     val pull = remember { PullSearchState() }
@@ -85,26 +95,33 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             items(chats, key = { "${status.session}:${it.id}" }, contentType = { "chat" }) { chat ->
                 if (com.vector.messenger.feature.avatar.LocalAvatarViewModel.current == null) LaunchedEffect(chat.id, chat.photo?.fileId) { viewModel.avatar(chat.id) }
                 ChatRow(chat, selectedChat == chat.id,
-                    { selectedChat = chat.id; onSelect(chat.id) }, { viewModel.pin(chat.id) }, { viewModel.archive(chat.id) })
+                    { selectedChat = chat.id; onSelect(chat.id) }, {
+                        actionOrigin=rowBounds[chat.id];actionChat=chat;actionsOpen=true
+                        if(appearance.haptics)haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }, Modifier.onGloballyPositioned { rowBounds[chat.id]=it.boundsInWindow() }
+                        .graphicsLayer { alpha=if(actionChat?.id==chat.id)0f else 1f })
             }
             if (status.live && !status.loading && (if (filter == ChatFilter.Archived) status.archiveMore else status.mainMore))
                 item(key = "more_chats") { DefaultAction("Load more chats", viewModel::moreChats, Modifier.padding(16.dp)) }
         }
         }
     }
+    actionChat?.let { chat -> ChatActionOverlay(actionsOpen,chat,viewModel,{actionsOpen=false},
+        preview={ChatRow(chat,false,{},null,enabled=false)},origin=actionOrigin,released={actionChat=null}) }
+
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ChatRow(chat: Chat, selected: Boolean, onClick: () -> Unit, onPin: () -> Unit, onArchive: () -> Unit) {
-    var menu by remember { mutableStateOf(false) }
+private fun ChatRow(chat: Chat, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val colors = DefaultDesign.colors
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val fill = animateColorAsState(if (pressed) colors.raised.copy(alpha = .55f) else if (selected) colors.panel.copy(alpha = .35f) else Color.Transparent, VectorMotionSpec.feedback(LocalAppearance.current), label = "Conversation selection")
     val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(VectorMotionSpec.RowPress) else 1f, VectorMotionSpec.press(pressed, LocalAppearance.current), label = "Conversation compression")
-    Row(Modifier.fillMaxWidth().graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+    Row(modifier.fillMaxWidth().graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .drawBehind { drawRect(fill.value) }.semantics { this.selected = selected }
-        .clickable(interactionSource = interaction, indication = null, onClick = onClick).heightIn(min = if (LocalAppearance.current.compact) 72.dp else 88.dp), verticalAlignment = Alignment.CenterVertically) {
+        .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false).heightIn(min = if (LocalAppearance.current.compact) 72.dp else 88.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.width(2.dp).height(38.dp).background(if (selected) colors.accent else Color.Transparent))
         Spacer(Modifier.width(18.dp))
         TelegramAvatar(chat.title, chat.photo, 48.dp, chat.userId ?: chat.id, user = chat.userId != null)
@@ -126,43 +143,7 @@ private fun ChatRow(chat: Chat, selected: Boolean, onClick: () -> Unit, onPin: (
                 }
             }
         }
-        Box(
-            modifier = Modifier
-                .padding(horizontal = 2.dp)
-                .excludeModuleGestures()
-        ) {
-            DefaultIconControl(
-                icon = Icons.Default.MoreVert,
-                description = "Actions for ${chat.title}",
-                onClick = { menu = true },
-                quiet = true
-            )
-
-            DefaultActionMenu(
-                open = menu,
-                onDismiss = { menu = false }
-            ) {
-                DefaultAction(
-                    text = if (chat.pinned) "Unpin" else "Pin",
-                    onClick = {
-                        onPin()
-                        menu = false
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = VectorIcons.Pin
-                )
-
-                DefaultAction(
-                    text = if (chat.archived) "Unarchive" else "Archive",
-                    onClick = {
-                        onArchive()
-                        menu = false
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    icon = VectorIcons.Download
-                )
-            }
-        }
+        Spacer(Modifier.width(14.dp))
     }
     DefaultRule(Modifier.padding(start = 80.dp, end = 20.dp))
 }

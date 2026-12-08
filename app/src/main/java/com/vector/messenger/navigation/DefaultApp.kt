@@ -253,7 +253,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             else if (conversation && contact != null) {
                                 if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact)
                                     contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
-                                com.vector.messenger.feature.ConversationOptions(contact, chats)
+                                com.vector.messenger.feature.ConversationOptions(contact, chats, onProfile = { contactProfileChat = contact.id })
                             }
                             else if (displayedModule == AppModule.Settings && !settingsSearching) DefaultIconControl(Icons.Default.Search, "Search settings", {
                                 nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }

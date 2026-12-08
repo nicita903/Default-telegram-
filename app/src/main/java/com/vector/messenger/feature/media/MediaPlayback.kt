@@ -22,10 +22,14 @@ import androidx.media3.ui.PlayerView
 import com.vector.messenger.design.*
 import java.io.File
 import kotlinx.coroutines.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
-internal fun VideoMedia(path: String, fileId: Int, looping: Boolean, contentPadding: PaddingValues = PaddingValues(top = 80.dp, bottom = 145.dp), viewportModifier: Modifier = Modifier) {
+internal fun VideoMedia(path: String, fileId: Int, looping: Boolean, contentPadding: PaddingValues = PaddingValues(top = 80.dp, bottom = 145.dp), viewportModifier: Modifier = Modifier, showControls: Boolean = true,
+    sourceWidth: Int = 0, sourceHeight: Int = 0, onTap: () -> Unit = {}, onClose: () -> Unit = {}, onNavigate: (Int) -> Unit = {}) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var savedPosition by rememberSaveable(fileId) { mutableLongStateOf(0) }
@@ -35,6 +39,8 @@ internal fun VideoMedia(path: String, fileId: Int, looping: Boolean, contentPadd
     var duration by remember { mutableLongStateOf(0) }
     var failed by remember { mutableStateOf(false) }
     var seeking by remember { mutableStateOf(false) }
+    var actualWidth by remember(path) {mutableIntStateOf(4)};var actualHeight by remember(path){mutableIntStateOf(3)}
+    val viewport=rememberMediaViewport(path,sourceWidth.takeIf {it>0} ?: actualWidth,sourceHeight.takeIf {it>0} ?: actualHeight,onTap,onClose,onNavigate)
     var seekTarget by remember { mutableFloatStateOf(0f) }
     val fallbackScope = rememberCoroutineScope()
     val providedEngine = com.vector.messenger.feature.audio.LocalAudioViewModel.current?.engine
@@ -42,6 +48,7 @@ internal fun VideoMedia(path: String, fileId: Int, looping: Boolean, contentPadd
     val player = remember(path, engine) { engine.video(path, savedPosition, looping, muted) }
     DisposableEffect(player, lifecycle) {
         val listener = object : Player.Listener {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {actualWidth=videoSize.width.coerceAtLeast(1);actualHeight=videoSize.height.coerceAtLeast(1)}
             override fun onIsPlayingChanged(isPlaying: Boolean) { playing = isPlaying }
             override fun onEvents(player: Player, events: Player.Events) {
                 duration = player.duration.coerceAtLeast(0)
@@ -66,14 +73,16 @@ internal fun VideoMedia(path: String, fileId: Int, looping: Boolean, contentPadd
             delay(250) // Playback clock only; file progress is event-driven.
         }
     }
-    Column(Modifier.fillMaxSize().padding(contentPadding)) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            AndroidView(factory = { PlayerView(it).apply { this.player = player; useController = false } },
-                update = { it.player = player }, modifier = Modifier.fillMaxSize(), onRelease = { it.player = null })
+    val controlsAlpha by animateFloatAsState(if(showControls)1f else 0f,tween(VectorMotionSpec.duration(180,com.vector.messenger.feature.LocalAppearance.current)),label="Playback controls")
+    Box(Modifier.fillMaxSize().padding(contentPadding)) {
+        Box(Modifier.fillMaxSize().then(viewport.gestures)) {
+            AndroidView(factory = { (android.view.LayoutInflater.from(it).inflate(com.vector.messenger.R.layout.default_video_view,null) as PlayerView).apply { this.player = player; useController = false } },
+                update = { it.player = player }, modifier = Modifier.fillMaxSize().then(viewport.transform), onRelease = { it.player = null })
             Box(Modifier.matchParentSize().then(viewportModifier))
         }
         if (failed) Text("This media format cannot be played. Try opening it in another application.", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(12.dp))
-        Column(Modifier.padding(horizontal = 20.dp)) {
+        // Overlay controls do not resize the playback viewport when they hide.
+        if (controlsAlpha>.001f) Column(Modifier.align(Alignment.BottomCenter).padding(start = 20.dp,end = 20.dp,bottom = 82.dp).graphicsLayer {alpha=controlsAlpha}) {
             Slider(value = if (seeking) seekTarget else position.toFloat().coerceIn(0f, duration.toFloat().coerceAtLeast(1f)),
                 onValueChange = { seeking = true; seekTarget = it }, onValueChangeFinished = { player.seekTo(seekTarget.toLong()); position = seekTarget.toLong(); savedPosition = position; seeking = false },
                 valueRange = 0f..duration.toFloat().coerceAtLeast(1f), enabled = duration > 0 && !failed)

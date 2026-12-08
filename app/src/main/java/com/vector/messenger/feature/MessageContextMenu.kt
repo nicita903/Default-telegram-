@@ -283,7 +283,7 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
 private fun MenuSeparator() {Box(Modifier.fillMaxWidth().padding(horizontal=14.dp,vertical=3.dp).height(1.dp).background(DefaultDesign.colors.line.copy(alpha=.65f)))}
 
 @Composable
-private fun MenuAction(label:String,icon:ImageVector,destructive:Boolean=false,enabled:Boolean=true,action:()->Unit) {
+internal fun MenuAction(label:String,icon:ImageVector,destructive:Boolean=false,enabled:Boolean=true,action:()->Unit) {
     val interaction=remember {MutableInteractionSource()};val pressed by interaction.collectIsPressedAsState()
     val tint=if(destructive) Color(0xFFD28489) else DefaultDesign.colors.text
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(if(pressed)DefaultDesign.colors.raised.copy(alpha=.65f) else Color.Transparent)

@@ -11,9 +11,10 @@ import org.json.JSONObject
 class TdlibFileClient(private val manager: TdlibClientManager, context: Context) : TelegramFileClient {
     private val root = File(context.noBackupFilesDir, "telegram/files")
     // TDLib FileType::Sticker and Thumbnail use FileDirType::Secure, not files_directory.
-    // Only those media subdirectories are allowed here; never the database files themselves.
+    // Background/Wallpaper also uses Secure and the wallpapers directory (TDLib FileType.cpp).
+    // Only these media subdirectories are allowed here; never database files themselves.
     private val allowedRoots = listOf(root, File(context.noBackupFilesDir, "telegram/database/stickers"),
-        File(context.noBackupFilesDir, "telegram/database/thumbnails"))
+        File(context.noBackupFilesDir, "telegram/database/thumbnails"), File(context.noBackupFilesDir, "telegram/database/wallpapers"))
     override val updates = manager.mediaUpdates.mapNotNull { json ->
         try { when (json.optString("@type")) {
             "updateFile" -> MediaEvent.File(validate(mapMediaFile(json.getJSONObject("file"))))
@@ -66,7 +67,8 @@ class TdlibFileClient(private val manager: TdlibClientManager, context: Context)
         if (!item.exportAllowed) return@withContext null
         val message = mapTelegramMessage(call(request("getMessage", "chat_id" to item.chatId, "message_id" to item.messageId)))
         val chat = call(request("getChat", "chat_id" to item.chatId))
-        if (!message.canSave || message.restricted || chat.optBoolean("has_protected_content") || restricted(chat) || message.media?.file?.id != item.media.file.id) return@withContext null
+        val properties = call(request("getMessageProperties", "chat_id" to item.chatId, "message_id" to item.messageId))
+        if (!properties.optBoolean("can_be_saved") || !message.canSave || message.restricted || chat.optJSONObject("type")?.optString("@type") == "chatTypeSecret" || chat.optBoolean("has_protected_content") || restricted(chat) || message.media?.file?.id != item.media.file.id) return@withContext null
         validate(mapMediaFile(call(request("getFile", "file_id" to item.media.file.id)))).takeIf { it.complete && it.path != null }
     }
     override suspend fun validate(file: MediaFile): MediaFile = withContext(Dispatchers.IO) {

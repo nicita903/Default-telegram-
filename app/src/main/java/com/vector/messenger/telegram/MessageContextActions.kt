@@ -11,7 +11,7 @@ internal data class ContextReaction(val emoji: String, val customId: Long = 0, v
         else request("reactionTypeEmoji", "emoji" to emoji)
 }
 internal data class ContextActions(val account: Long, val reply: Boolean, val copy: Boolean, val forward: Boolean,
-    val edit: Boolean, val delete: Boolean, val pin: Boolean, val pinned: Boolean, val save: Boolean, val report: Boolean)
+    val edit: Boolean, val delete: Boolean, val pin: Boolean, val pinned: Boolean, val save: Boolean, val report: Boolean, val link: Boolean = false)
 internal data class ContextReactions(val choices: List<ContextReaction>, val custom: Boolean)
 internal data class ContextReport(val done: Boolean=false,val title: String="Report message",
     val options: List<Pair<String,String>> = emptyList(),val textOption: String?=null,val optional: Boolean=false)
@@ -25,7 +25,7 @@ internal suspend fun TdlibExpressionClient.contextActions(chat: Long, id: Long):
         val p = properties.await(); val m = message.await()
         ContextActions(owner,p.optBoolean("can_be_replied"),p.optBoolean("can_be_saved"),p.optBoolean("can_be_forwarded"),
             p.optBoolean("can_be_edited"),p.optBoolean("can_be_deleted_only_for_self") || p.optBoolean("can_be_deleted_for_all_users"),
-            p.optBoolean("can_be_pinned"),m.optBoolean("is_pinned"),p.optBoolean("can_be_saved"),p.optBoolean("can_report_chat") && !m.optBoolean("is_outgoing"))
+            p.optBoolean("can_be_pinned"),m.optBoolean("is_pinned"),p.optBoolean("can_be_saved"),p.optBoolean("can_report_chat") && !m.optBoolean("is_outgoing"), p.optBoolean("can_get_link"))
     }
 }
 internal suspend fun TdlibExpressionClient.contextReactions(account: Long, chat: Long, id: Long): ContextReactions {

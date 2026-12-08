@@ -17,6 +17,7 @@ enum class ChatKind { Contact, Group, Channel }
 enum class Delivery { Received, LocalDemo, Sending, Sent, Read, Failed }
 data class MessageReaction(val emoji: String, val count: Int, val chosen: Boolean = false)
 data class Attachment(val name: String, val uri: String, val mimeType: String) { override fun toString() = "Attachment([redacted])" }
+data class MessageCallEvent(val video: Boolean, val seconds: Int, val outcome: String)
 data class Message(
     val id: Long, val chatId: Long, val text: String, val time: String, val delivery: Delivery,
     val replyTo: Long? = null, val reaction: String? = null, val attachment: Attachment? = null,
@@ -31,6 +32,7 @@ data class Message(
     val localMediaUnavailable: String? = null,
     val providerContentType: String? = null, val editedAtEpochSeconds: Long? = null, val forwarded: Boolean = false,
     val formattedText: com.vector.core.model.CoreText? = null,
+    val callEvent: MessageCallEvent? = null,
 ) { override fun toString() = "Message([redacted])" }
 data class GhostPreferences(
     val suppressTyping: Boolean = false, val suppressRecording: Boolean = false,

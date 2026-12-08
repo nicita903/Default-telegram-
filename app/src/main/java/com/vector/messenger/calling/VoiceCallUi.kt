@@ -54,6 +54,13 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun VoiceCallButton(user: Long) {
+    VoiceCallAction(user) { click, enabled, description ->
+        DefaultIconControl(CallIcons.Phone,description,click,Modifier.excludeModuleGestures(),enabled=enabled,quiet=true)
+    }
+}
+
+/** Shared UI permission/active-call action; native calling ownership remains unchanged. */
+@Composable internal fun VoiceCallAction(user: Long, content: @Composable (() -> Unit, Boolean, String) -> Unit) {
     val calls = LocalVoiceCalls.current ?: return
     val context = LocalContext.current
     val state by calls.state.collectAsStateWithLifecycle()
@@ -62,12 +69,12 @@ fun VoiceCallButton(user: Long) {
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) { if (!calls.showCall(user)) calls.outgoing(user) } else calls.permissionDenied()
     }
-    DefaultIconControl(CallIcons.Phone, if (sameCall) "Return to voice call" else "Start voice call", {
+    content({
         if (!calls.showCall(user)) {
             if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) calls.outgoing(user)
             else permission.launch(Manifest.permission.RECORD_AUDIO)
         }
-    }, Modifier.excludeModuleGestures(), enabled = !ongoing || sameCall, quiet = true)
+    }, !ongoing || sameCall, if (sameCall) "Return to voice call" else "Start voice call")
 }
 
 @Composable

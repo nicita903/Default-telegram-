@@ -128,6 +128,7 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalAppearance provides accessibleAppearance(appearance),
                 com.vector.messenger.feature.LocalPersonalization provides preferences,
                 com.vector.messenger.feature.media.LocalMediaViewModel provides media,
+                com.vector.messenger.feature.media.LocalShareChats provides chats,
                 com.vector.messenger.feature.audio.LocalAudioViewModel provides audio,
                 com.vector.messenger.feature.audio.LocalVoiceViewModel provides voice,
                 com.vector.messenger.feature.video.LocalVideoNotes provides videoNotes,

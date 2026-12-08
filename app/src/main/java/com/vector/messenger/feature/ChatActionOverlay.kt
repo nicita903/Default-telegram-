@@ -1,0 +1,98 @@
+package com.vector.messenger.feature
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.vector.core.Chat
+import com.vector.messenger.design.*
+import com.vector.messenger.telegram.*
+import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val click: () -> Unit)
+
+@Composable internal fun ChatActionOverlay(visible: Boolean, chat: Chat, vm: ChatsViewModel, dismiss: () -> Unit,
+    extras: List<ChatMenuEntry> = emptyList(), preview: (@Composable () -> Unit)? = null, origin: androidx.compose.ui.geometry.Rect? = null, released: () -> Unit = {}) {
+    var data by remember(chat.id) { mutableStateOf<ChatContextActions?>(null) }
+    var working by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
+    var confirm by remember { mutableStateOf<String?>(null) }
+    var report by remember { mutableStateOf<JSONObject?>(null) }; var reportText by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope(); val client = vm.expressions
+    LaunchedEffect(visible,chat.id) {
+        if (visible) { data = null; error = null
+            try { data = client?.chatContext(chat.id) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = "Some Telegram actions are unavailable. Reopen to retry." }
+        }
+    }
+    fun act(operation: String) {
+        val d = data ?: return; val c = client ?: return
+        if (working) return
+        working = true; error = null
+        scope.launch {
+            try {
+                if (operation == "mute") vm.contactLibrary?.mute(chat.id,d.owner,!d.muted) ?: throw IllegalStateException("Unavailable")
+                else c.chatOperation(chat.id,d.owner,operation)
+                dismiss()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = "Telegram did not confirm this action. Check the conversation before retrying." }
+            finally { working = false; confirm = null }
+        }
+    }
+    fun reportStep(option: String = "", text: String = "") {
+        val d = data ?: return; val c = client ?: return
+        if (working || !d.canReport) return
+        working = true; error = null
+        scope.launch {
+            try {
+                val next = c.scopedMessageRequest(d.owner,"reportChat","chat_id" to chat.id,"option_id" to option,"message_ids" to JSONArray(),"text" to text.take(512))
+                if (next.optString("@type") == "reportChatResultOk") { report = null; dismiss() } else report = next
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { error = "Report was not confirmed. Please retry when connected." }
+            finally { working = false; confirm = null }
+        }
+    }
+    DefaultActionOverlay(visible, chat.title, { if (!working) dismiss() }, preview, origin, released) {
+        extras.forEach { entry -> MenuAction(entry.label,entry.icon,enabled=!working) { dismiss();entry.click() } }
+        MenuAction(if(chat.pinned)"Unpin" else "Pin",VectorIcons.Pin,enabled=!working) { vm.pin(chat.id);dismiss() }
+        data?.let { d ->
+            if (vm.contactLibrary != null && chat.id != d.owner) MenuAction(if(d.muted)"Unmute notifications" else "Mute notifications",SettingsIcons.Bell,enabled=!working) { act("mute") }
+            if ((d.unread > 0 || d.marked) && vm.manualReadAllowed) MenuAction("Mark as read",VectorIcons.Check,enabled=!working) { act("read") }
+            else MenuAction("Mark as unread",VectorIcons.Chat,enabled=!working) { act("unread") }
+        }
+        MenuAction(if(chat.archived)"Unarchive" else "Archive",VectorIcons.Download,enabled=!working) { vm.archive(chat.id);dismiss() }
+        data?.let { d ->
+            if(d.deletable) {
+                MenuAction("Clear history",VectorIcons.Refresh,true,!working) { confirm="clear" }
+                MenuAction("Delete conversation",Icons.Default.Delete,true,!working) { confirm="delete" }
+            }
+            if(d.canLeave)MenuAction("Leave conversation",Icons.AutoMirrored.Filled.ArrowBack,true,!working) { confirm="leave" }
+            if(d.user!=null)MenuAction(if(d.blocked)"Unblock" else "Block",SettingsIcons.Lock,enabled=!working) { if(d.blocked)act("unblock") else confirm="block" }
+            if(d.canReport)MenuAction("Report",SettingsIcons.Controls,true,!working) { confirm="report" }
+        }
+        if(data==null && client!=null && error==null)Text("Checking Telegram actions…",color=DefaultDesign.colors.secondary)
+        error?.let { Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
+        if(working)Text("Working…",color=DefaultDesign.colors.secondary)
+    }
+    confirm?.let { operation -> ConfirmSettingsAction("${operation.replaceFirstChar { it.uppercase() }} ${chat.title}?",
+        when(operation) { "clear" -> "Remove this conversation's history for your account."; "delete" -> "Remove history and this conversation from your chat list."; "leave" -> "Leave this group or channel."; "block" -> "Block this sender on Telegram."; else -> "Report this conversation to Telegram. Telegram may ask for a reason or specific messages." },
+        { if(!working)confirm=null }) { if(operation=="report")reportStep() else act(operation) } }
+    report?.let { result ->
+        DefaultActionOverlay(true, result.optString("title","Report conversation"), { if(!working)report=null }) {
+            when(result.optString("@type")) {
+                "reportChatResultOptionRequired" -> result.optJSONArray("options")?.let { options -> for(i in 0 until options.length()) {
+                    val option=options.getJSONObject(i);MenuAction(option.optString("text"),SettingsIcons.Controls,enabled=!working) { reportStep(option.optString("id")) }
+                } }
+                "reportChatResultTextRequired" -> { DefaultInput(reportText,{reportText=it},"Details");MenuAction("Send report",VectorIcons.Send,enabled=!working && (reportText.isNotBlank() || result.optBoolean("is_optional"))) {reportStep(result.optString("option_id"),reportText)} }
+                else -> Text("Telegram requires specific messages. Long-press an offending incoming message and choose More → Report.",color=DefaultDesign.colors.text)
+            }
+            error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
+        }
+    }
+}

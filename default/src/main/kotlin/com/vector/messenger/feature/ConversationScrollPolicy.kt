@@ -1,11 +1,10 @@
 package com.vector.messenger.feature
 
-/** Auto-follow is never an explicit navigation command. Incoming arrivals are conservatively
- * unread until actually visible; only a user's latest action may cross an unread boundary. */
+/** Live arrivals may follow an already-following viewport; history/unread boundaries win. */
 object ConversationScrollPolicy {
     fun follow(outgoing: Boolean, wasFollowing: Boolean, unreadBoundary: Boolean,
         restoring: Boolean, scrolling: Boolean, suspended: Boolean, atLatest: Boolean): Boolean =
-        outgoing && wasFollowing && !unreadBoundary && !restoring && !scrolling && !suspended && atLatest
+        wasFollowing && !unreadBoundary && !restoring && !scrolling && !suspended && atLatest
 
     fun survivingAnchor(previous: List<Long>, current: List<Long>, anchor: Long?): Long? {
         if (anchor == null) return null

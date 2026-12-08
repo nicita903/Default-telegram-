@@ -1,0 +1,168 @@
+DEFAULT — Chat and Media Refinement Update
+
+1. Photo and video rendering
+Regular photos and videos now share bounded aspect-ratio sizing, with a 360dp
+maximum width and a height capped at 55% of the window (160–400dp). Images use Fit;
+video thumbnails no longer use a fixed cropped 170dp card. Metadata determines row
+size, so thumbnail decoding does not itself resize the message. Corners are 6–12dp
+according to the selected bubble shape. Surrounding bubble padding is removed for
+these media kinds; captions wrap within the media width. Captionless messages put
+the existing timestamp/delivery component on a small bottom-right scrim. Replies,
+local-copy indicators, reactions and upload controls remain on their existing paths.
+Existing album message ordering/opening is retained; no new mosaic/grid is added.
+Sticker, GIF and video-circle sizing paths are unchanged.
+
+2. Margins
+The conversation list has one 6dp horizontal margin on each side, replacing 16dp.
+Group avatars/sender names retain their own space. Short text remains content-sized.
+Message Composer uses the same edge alignment and existing outgoing text metrics;
+its keyboard-driven behavior, ordering and editing state are preserved.
+
+3. Full-screen viewer
+Photos and regular videos use the same compact top and bottom chrome. Conversation
+viewers load sender/chat and localized date/time where available. Bottom Share,
+Download/Retry/Pause, Save/Saved and paging controls are icons with descriptions.
+Download progress and errors use existing repository state. Gallery export writes
+through Android MediaStore with pending-file cleanup and per-file duplicate-save
+guards. The existing permission-checked export pipeline is used for both saving
+and sharing. Video taps toggle controls; Media3 seeking/audio/lifecycle/release
+remain in the existing player implementation. Photo zoom/drag/navigation is retained.
+
+4. Overflow menu
+Save to Gallery and Share require a completed exportable file. Download/Pause/Retry
+reflect transfer state. Conversation context adds Forward, Show in Chat, Copy Link
+and Delete only where corresponding actions/capabilities are available. Forward
+and Delete reuse the existing dialogs and provider operations. Link generation
+uses the bundled getMessageLink schema only when can_get_link is true. Export
+rechecks getMessageProperties, message restrictions, protected chat state and secret
+chat type before releasing a file. Ephemeral/restricted media mapping remains intact.
+Other viewer entry points offer the applicable file actions with their existing
+MediaItem export policy; final export still revalidates the Telegram message.
+
+5. Composer backdrop
+Implemented the allowed localized theme-aware translucent gradient fallback,
+behind the composer and across the bottom 48dp of the message viewport. Wallpaper
+remains visible and text/buttons/draft bubbles stay sharp. The existing render-effect
+blur system operates on whole content layers and cannot sample this region without
+an additional capture pass. This implementation does NOT claim actual backdrop
+blur; it adds no per-frame bitmap capture or additional global blur system.
+
+6. Individual chat backgrounds
+Reused the existing Chat background conversation-menu entry, WallpaperEditor,
+qualified keys and private wallpaper files. Existing global/per-chat resolution,
+solid/gradient/pattern/photo choices, dim/blur and Reset to Global remain. Apply
+and reset now flush their final preference values explicitly. Global changes leave
+overridden chats alone. Telegram import is available in both existing selectors.
+
+7. Actual TDLib background capabilities
+Inspected bundled TDLib 1.8.70 at commit
+c8828d50f5eac2fc7089ce1089d7ce9095c61b5e, its td_api.tl and BackgroundManager/FileType
+implementation. Read-only retrieval uses getCurrentState/updateDefaultBackground,
+getInstalledBackgrounds(for_dark_theme), and getChat.background for the current
+account/chat. is_default identifies a built-in preset and is not treated as selected.
+Both light and dark selections can be requested. Missing selected backgrounds show
+an unavailable explanation while installed choices remain available.
+
+Supported imports: solid and rotated gradient fills; JPEG wallpaper files; normal
+PNG patterns with fill/intensity; chat dark-theme dimming and wallpaper blur.
+Freeform colors are flattened to an explicitly disclosed static approximation.
+Tilt/motion is flattened. TGV/SVG patterns, inverted patterns and emoji chat-theme
+background types show a clear unavailable error rather than substituting an image.
+The preview must be successfully resolved before Apply is enabled.
+
+Remote files use the existing MediaRepository unmanaged file-download path, including
+request deduplication and validated paths. TDLib's secure wallpapers media directory
+is now explicitly allowlisted alongside existing secure thumbnail/sticker directories;
+database files remain excluded. Account/session checks cover loading and import.
+No setDefaultBackground/setChatBackground request or second TDLib client is used.
+Another Telegram app's device-local wallpaper may not be exposed by this TDLib
+session; the UI explains that distinction. Live account retrieval needs device checks.
+
+8. Persistence
+The existing appearance_v2 keys and provider/account/chat-qualified overrides are
+retained. Imported images are converted by the existing bounded worker-thread image
+pipeline into private JPEGs. Deterministic SHA-256 filenames deduplicate repeated
+imports; generated fills/patterns also use the existing wallpaper directory/cache
+and cleanup rules. Imported backgrounds survive reopening/restarts through existing
+ChatWallpaper image references. No new preference store was created.
+
+9. Scroll stability
+ConversationAutoScroll, unread protection and stable LazyColumn keys are unchanged.
+Neither wallpaper imports nor backdrop drawing issue navigation requests. Known
+media dimensions are reserved before thumbnail completion; existing anchor handling
+covers message-window changes. These paths were inspected and the existing scroll
+policy regression tests passed. Real-device media-loading/keyboard anchoring remains
+part of the verification checklist below; no runtime performance claim is made.
+
+10. Modified files
+app/src/main/java/com/vector/messenger/design/DefaultTheme.kt
+app/src/main/java/com/vector/messenger/design/MessageAppearance.kt
+app/src/main/java/com/vector/messenger/design/ComposerBackdrop.kt (new)
+app/src/main/java/com/vector/messenger/feature/AdaptiveMessageInput.kt
+app/src/main/java/com/vector/messenger/feature/ComposerFrame.kt
+app/src/main/java/com/vector/messenger/feature/ComposerAppearancePreview.kt
+app/src/main/java/com/vector/messenger/feature/ConversationScreen.kt
+app/src/main/java/com/vector/messenger/feature/ChatWallpapers.kt
+app/src/main/java/com/vector/messenger/feature/InteractivePersonalization.kt
+app/src/main/java/com/vector/messenger/feature/PersonalizationSettings.kt
+app/src/main/java/com/vector/messenger/feature/PreferencesViewModel.kt
+app/src/main/java/com/vector/messenger/feature/TelegramBackgroundPicker.kt (new)
+app/src/main/java/com/vector/messenger/feature/media/MediaAttachmentView.kt
+app/src/main/java/com/vector/messenger/feature/media/MediaPlayback.kt
+app/src/main/java/com/vector/messenger/feature/media/MediaViewModel.kt
+app/src/main/java/com/vector/messenger/feature/media/MediaViewer.kt
+app/src/main/java/com/vector/messenger/telegram/MessageContextActions.kt
+app/src/main/java/com/vector/messenger/telegram/TdlibFileClient.kt
+app/src/main/java/com/vector/messenger/telegram/TelegramBackgrounds.kt (new)
+default/src/main/kotlin/com/vector/messenger/design/VectorIcons.kt
+default/src/main/kotlin/com/vector/messenger/feature/MediaGeometry.kt (new)
+default/src/test/kotlin/com/vector/messenger/MediaGeometryTest.kt (new)
+
+11. Focused tests
+PASS: 21 tests, zero failures/errors, across MediaGeometryTest, PersonalizationTest
+and PersonalizationStabilityTest. Covers portrait/landscape/square/extreme bounds,
+stable unknown metadata, qualified wallpaper isolation, reset/migration/contrast,
+reordering and unread/outgoing scroll policy. A floating-point overshoot found by
+the initial geometry test was corrected and the focused set rerun successfully.
+Log: chat-media-build.log. No unrelated test suite was run.
+
+12. Build and installation
+PASS: final :app:assembleDebug, BUILD SUCCESSFUL in 1m 24s.
+Log: chat-media-final-build.log
+APK: app/build/outputs/apk/debug/app-debug.apk
+The package includes the verified secure wallpaper folder, caption-width and
+current-list Show in Chat corrections. Existing native binaries were reused.
+Installed successfully on the connected phone (adb install -r: Success).
+Interactive phone checks are left to the user, following their earlier preference.
+
+13. Limits
+The composer treatment is a gradient fallback, not sampled backdrop blur. Freeform
+fills are static approximations; vector/inverted/emoji-theme backgrounds are currently
+unavailable. The existing album presentation remains individual grouped messages.
+No real share, gallery save, forward or delete was executed during implementation.
+UI/device/provider integration and performance have not been measured on the phone.
+
+14. Required physical-device checks
+- Portrait/landscape/square photos and videos, captioned and captionless; album
+  ordering; group avatars; replies/reactions; upload failure/retry; local-copy labels.
+- Photo zoom/pan/paging/dismiss; video tap-to-hide controls, play/pause, seek/mute,
+  background/foreground and close/reopen resource behavior.
+- Download/failed retry/pause/completion; Save to Gallery and Share chooser; verify
+  gallery output once; protected/secret/ephemeral media actions must be absent/denied.
+- Forward/Delete through their existing confirmation flows; Show in Chat; public
+  links where Telegram exposes them. Do not execute destructive checks unintentionally.
+- Global vs per-chat wallpapers across restart/account restoration and Reset to Global.
+  Telegram dark/light/default/chat/installed choices, remote JPEG/PNG download, timeout
+  and unsupported types; confirm Telegram's own wallpaper settings stay unchanged.
+- Both composers, IME on/off, emoji replacement, reply/edit and custom colors/opacity;
+  gradients must leave controls/drafts sharp with no abrupt black rectangles.
+- While reading older history, allow thumbnails/media metadata to arrive, change
+  wallpapers and composer height, and receive unread messages; confirm the anchor
+  and read-receipt behavior. Check the explicit Latest action separately.
+
+References inspected
+Bundled schema/source: .native/td/td/generate/scheme/td_api.tl,
+.native/td/td/telegram/BackgroundManager.cpp and files/FileType.cpp.
+https://github.com/tdlib/td/blob/c8828d50f5eac2fc7089ce1089d7ce9095c61b5e/td/generate/scheme/td_api.tl
+Telegram Android viewer action families (Show in Chat, Share, Delete) were inspected:
+https://github.com/DrKLO/Telegram/blob/master/TMessagesProj/src/main/java/org/telegram/ui/PhotoViewer.java
