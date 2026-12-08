@@ -1,10 +1,14 @@
 package com.vector.messenger.feature
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.*
@@ -24,7 +28,9 @@ import androidx.compose.ui.geometry.Size
     val c = a.composer
     val surface = c.background?.let { Color(it) } ?: DefaultDesign.colors.panel
     val fill = surface.copy(alpha = c.opacity?.div(100f) ?: if (a.amoledBlack) 1f else .88f)
-    Layout(content = content, modifier = modifier.then(if (c.style == ComposerStyle.Message) Modifier else
+    val draftReveal = animateFloatAsState(if (messageEditorVisible) 1f else 0f,
+        tween(VectorMotionSpec.duration(220, a), easing = FastOutSlowInEasing), label = "Draft appearance")
+    Layout(content = content, modifier = modifier.then(if (c.style == ComposerStyle.Message) Modifier.clipToBounds() else
         Modifier.drawWithCache { onDrawBehind {
             val expanded=if(size.width<260.dp.toPx())1f else progress()
             val inputHeight=(size.height-48.dp.toPx()*expanded).coerceAtLeast(0f)
@@ -39,10 +45,12 @@ import androidx.compose.ui.geometry.Size
             val inset = 0 // The Message composer parent uses the same 6dp margin as messages.
             val maxBubble = minOf(width - inset * 2, MessageBubbleMetrics.maxWidth.roundToPx()).coerceAtLeast(1)
             val bubbleWidth = (draftWidth ?: maxBubble).coerceIn(1, maxBubble)
-            val editorHeight = if (messageEditorVisible) expandedTextHeight + (MessageBubbleMetrics.verticalPadding * 2).roundToPx() else 0
-            val spacing = if (editorHeight > 0) 8.dp.roundToPx() else 0
+            val reveal = draftReveal.value
+            val editorHeight = ((expandedTextHeight + (MessageBubbleMetrics.verticalPadding * 2).roundToPx()) * reveal).roundToInt()
+            val spacing = (8.dp.toPx() * reveal).roundToInt()
             val height = constraints.constrainHeight(editorHeight + spacing + action)
-            val editor = children[0].measure(Constraints.fixed(bubbleWidth, editorHeight))
+            // Keep a measured focus target for the IME without reserving draft space.
+            val editor = children[0].measure(Constraints.fixed(bubbleWidth, editorHeight.coerceAtLeast(1)))
             val visibility = (1f - keyboardHidden).coerceIn(0f, 1f)
             val flexible = ((width - inset * 2 - action - gap * (2f + visibility)) / (2f + visibility)).coerceAtLeast(1f)
             val parts = listOf(ComposerPart.Attachment, ComposerPart.Emoji, ComposerPart.Action, ComposerPart.Keyboard)
@@ -66,7 +74,10 @@ import androidx.compose.ui.geometry.Size
                     put(ComposerPart.Text, Rect(editorX.toFloat(), editorY.toFloat(), (editorX + bubbleWidth).toFloat(), (editorY + editorHeight).toFloat()))
                     parts.forEach { part -> val left = positions.getValue(part); put(part, Rect(left.toFloat(), rowY.toFloat(), (left + sizes.getValue(part)).toFloat(), (rowY + action).toFloat())) }
                 })
-                editor.placeRelative(editorX, editorY)
+                editor.placeRelativeWithLayer(editorX, editorY) {
+                    alpha = reveal
+                    translationY = 4.dp.toPx() * (1f - reveal)
+                }
                 parts.forEachIndexed { i, part -> buttons[i].placeRelative(positions.getValue(part), rowY) }
             }
         }

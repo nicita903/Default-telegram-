@@ -45,7 +45,23 @@ data class TelegramBackgroundOptions(val choices: List<TelegramBackgroundChoice>
         val selected = choices.isNotEmpty()
         val installed = call("getInstalledBackgrounds", "for_dark_theme" to dark).optJSONArray("backgrounds")
         for (i in 0 until (installed?.length() ?: 0)) installed?.optJSONObject(i)?.let { choices += TelegramBackgroundChoice("Installed background ${i + 1}", it, owner, session) }
-        return TelegramBackgroundOptions(choices.distinctBy { it.data.toString() to it.dim }, selected)
+        // A chat-theme background references its real light/dark wallpaper in the cached themes.
+        val themes = mutableMapOf<String, JSONObject>()
+        for (i in 0 until (updates?.length() ?: 0)) {
+            val update = updates?.optJSONObject(i) ?: continue
+            if (update.optString("@type") != "updateEmojiChatThemes") continue
+            val values = update.optJSONArray("chat_themes") ?: continue
+            for (j in 0 until values.length()) {
+                val theme = values.optJSONObject(j) ?: continue
+                theme.optJSONObject(if (dark) "dark_settings" else "light_settings")?.optJSONObject("background")?.let { themes[theme.optString("name")] = it }
+            }
+        }
+        val resolved = choices.map { choice ->
+            val type = choice.data.optJSONObject("type")
+            if (type?.optString("@type") == "backgroundTypeChatTheme") themes[type.optString("theme_name")]?.let { choice.copy(data = it) } ?: choice
+            else choice
+        }
+        return TelegramBackgroundOptions(resolved.distinctBy { it.data.toString() to it.dim }, selected)
     }
     suspend fun importBackground(choice: TelegramBackgroundChoice): ChatWallpaper {
         check(manager.messagingAccount == choice.account && media.state.value.session == choice.session) { "The Telegram session changed. Reopen this selector." }
@@ -57,8 +73,7 @@ data class TelegramBackgroundOptions(val choices: List<TelegramBackgroundChoice>
         if (kind != "backgroundTypeFill") {
             check(document != null) { "Telegram has no downloadable file for this background." }
             if (kind == "backgroundTypePattern") {
-                check(document.optString("mime_type") == "image/png") { "Telegram vector patterns (TGV/SVG) cannot be imported. Choose a PNG pattern, fill or wallpaper." }
-                check(!type.optBoolean("is_inverted")) { "Inverted Telegram patterns are unavailable. Your current background is unchanged." }
+                check(document.optString("mime_type") in listOf("image/png", "application/x-tgwallpattern", "image/svg+xml")) { "This Telegram pattern format is unavailable." }
             }
             val remote = mapMediaFile(document.getJSONObject("document"))
             val session = media.state.value.session
@@ -72,7 +87,7 @@ data class TelegramBackgroundOptions(val choices: List<TelegramBackgroundChoice>
                 check(path != null) { "Background download failed. Retry when connected." }
             } finally { release() }
         }
-        val stable = "telegram:${choice.account}:${background.opt("id")}:${document?.optJSONObject("document")?.optJSONObject("remote")?.optString("unique_id")}:${type}"
+        val stable = "telegram:v2:${choice.account}:${background.opt("id")}:${document?.optJSONObject("document")?.optJSONObject("remote")?.optString("unique_id")}:${type}"
         val name = if (kind == "backgroundTypeWallpaper") files.importImage(Uri.fromFile(java.io.File(requireNotNull(path))), stable)
         else files.importRendered(stable) {
             val bitmap = Bitmap.createBitmap(800, 1280, Bitmap.Config.ARGB_8888)
@@ -83,6 +98,7 @@ data class TelegramBackgroundOptions(val choices: List<TelegramBackgroundChoice>
                 "backgroundFillGradient" -> listOf(fill.getInt("top_color"), fill.getInt("bottom_color"))
                 else -> { val values = fill.getJSONArray("colors"); (0 until values.length()).map { values.getInt(it) } }
             }.map { it or (0xFF shl 24) }
+            paint.color = colors.first()
             if (colors.size == 1) canvas.drawColor(colors.first()) else {
                 // Static rasterization; freeform fills retain their colors as a linear approximation.
                 val angle = Math.toRadians(fill.optInt("rotation_angle").toDouble())
@@ -91,11 +107,23 @@ data class TelegramBackgroundOptions(val choices: List<TelegramBackgroundChoice>
                 canvas.drawRect(0f, 0f, 800f, 1280f, paint)
             }
             if (kind == "backgroundTypePattern") {
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeFile(path, options)
-                options.inSampleSize = 1; while (options.outWidth / options.inSampleSize > 1600 || options.outHeight / options.inSampleSize > 1600) options.inSampleSize *= 2
-                options.inJustDecodeBounds = false
-                val pattern = BitmapFactory.decodeFile(path, options) ?: error("Pattern image unavailable")
-                try { paint.shader = BitmapShader(pattern, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT); paint.alpha = (type.optInt("intensity", 50).coerceIn(0, 100) * 255 / 100); canvas.drawRect(0f, 0f, 800f, 1280f, paint) }
+                val pattern = decodeTelegramPattern(requireNotNull(path), document?.optString("mime_type").orEmpty())
+                try {
+                    val fillShader = paint.shader
+                    val intensity = type.optInt("intensity", 50).coerceIn(0, 100) * 255 / 100
+                    if (type.optBoolean("is_inverted")) {
+                        canvas.drawColor(Color.BLACK, PorterDuff.Mode.SRC)
+                        val layer = canvas.saveLayer(0f, 0f, 800f, 1280f, null)
+                        paint.shader = fillShader; canvas.drawRect(0f, 0f, 800f, 1280f, paint)
+                        paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                        paint.shader = BitmapShader(pattern, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+                        paint.alpha = intensity; canvas.drawRect(0f, 0f, 800f, 1280f, paint)
+                        paint.xfermode = null; canvas.restoreToCount(layer)
+                    } else {
+                        paint.shader = BitmapShader(pattern, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+                        paint.alpha = intensity; canvas.drawRect(0f, 0f, 800f, 1280f, paint)
+                    }
+                }
                 finally { pattern.recycle() }
             }
             bitmap

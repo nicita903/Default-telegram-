@@ -102,7 +102,7 @@ private fun CompactConversationHeader(
     val colors = DefaultDesign.colors
     val density = LocalDensity.current
     val direction = LocalLayoutDirection.current
-    val subtitleHeight = with(density) { 16.sp.toDp() }
+    val subtitleHeight = with(density) { 16.sp.toDp() } + 4.dp
     val insets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
     // Symmetric cutout clearance keeps the title at the screen center even in landscape.
     val sideInset = with(density) { maxOf(insets.getLeft(this, direction), insets.getRight(this, direction)).toDp() }

@@ -1,12 +1,21 @@
 package com.vector.messenger.feature
 
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import com.vector.messenger.design.*
+import com.vector.messenger.telegram.TelegramBackgroundChoice
 import com.vector.messenger.telegram.TelegramBackgroundOptions
 import kotlinx.coroutines.*
 
@@ -18,34 +27,66 @@ import kotlinx.coroutines.*
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    fun choose(choice: TelegramBackgroundChoice) {
+        busy = true; error = null; preview = null; selected = choice.title
+        scope.launch {
+            try { preview = vm.telegramBackgrounds.importBackground(choice) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (failure: Exception) { error = failure.message ?: "This background could not be loaded. Try another." }
+            finally { busy = false }
+        }
+    }
     LaunchedEffect(key, dark) {
         options = null; preview = null; selected = null; error = null; busy = true
-        try { options = vm.telegramBackgrounds.options(key, dark) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (failure: Exception) { error = failure.message ?: "Telegram backgrounds unavailable. Your current background is unchanged." }
-        finally { busy = false }
-    }
-    DefaultDialog("Use Telegram Background", dismiss) {
-        SettingsSegments("Telegram theme", listOf("Dark", "Light"), if (dark) 0 else 1) { if (!busy) dark = it == 0 }
-        preview?.let { AppearancePreview(it) }
-        if (options?.hasSelected == false) SettingsNote("No selected background is exposed by this TDLib session. A wallpaper saved only inside another Telegram app may not be shared. You can choose an available installed background below.")
-        if (options?.choices?.isEmpty() == true) SettingsNote("No Telegram background is currently available. Your Default background is unchanged.")
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 230.dp)) {
-            items(options?.choices.orEmpty(), key = { it.title }) { choice ->
-                CompactSettingsRow(choice.title, if (selected == choice.title) "Preview" else "Choose", icon = SettingsIcons.Palette, enabled = !busy) {
-                    busy = true; error = null; preview = null; selected = null
-                    scope.launch {
-                        try { preview = vm.telegramBackgrounds.importBackground(choice); selected = choice.title }
-                        catch (cancelled: CancellationException) { throw cancelled }
-                        catch (failure: Exception) { error = failure.message ?: "Background could not be imported. Your current background is unchanged." }
-                        finally { busy = false }
-                    }
-                }
+        try {
+            val loaded = vm.telegramBackgrounds.options(key, dark)
+            options = loaded
+            // Show the actual chat/account wallpaper first when TDLib exposes it.
+            if (loaded.hasSelected) loaded.choices.firstOrNull()?.let {
+                selected = it.title; preview = vm.telegramBackgrounds.importBackground(it)
             }
         }
-        SettingsNote("Read-only import into Default. Telegram settings stay unchanged. Motion is flattened; freeform gradients use a static color approximation. Vector and inverted patterns show an unavailable state.")
-        if (busy) Text("Loading Telegram background…", color = DefaultDesign.colors.secondary)
-        error?.let { SettingsNote(it) }
-        DefaultAction("Apply background", { preview?.let(apply) }, enabled = preview != null && !busy, emphasized = true)
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (failure: Exception) { error = failure.message ?: "Telegram backgrounds unavailable. Try again when connected." }
+        finally { busy = false }
+    }
+    DefaultFloatingWorkspace(true, "Telegram backgrounds", dismiss) {
+        Column(Modifier.fillMaxSize().background(DefaultDesign.colors.panel).padding(horizontal = 20.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Telegram backgrounds", Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleLarge)
+                DefaultAction("Close", dismiss)
+            }
+            SettingsSegments("", listOf("Dark", "Light"), if (dark) 0 else 1) { if (!busy) dark = it == 0 }
+            preview?.let { AppearancePreview(it) }
+            LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp)) {
+                if (options?.hasSelected == false) item {
+                    SettingsNote("Choose an original Telegram background below. A background saved only in another app may not be available here.")
+                }
+                if (options?.choices?.isEmpty() == true) item { SettingsNote("No Telegram backgrounds are available for this account yet.") }
+                items(options?.choices.orEmpty(), key = { it.title }) { choice ->
+                    CompactSettingsRow(choice.title, icon = SettingsIcons.Palette, enabled = !busy,
+                        selected = selected == choice.title, subtitle = if (selected == choice.title) "Selected" else "Tap to preview",
+                        leading = { TelegramBackgroundThumbnail(choice) }) { choose(choice) }
+                }
+                error?.let { item { SettingsNote(it) } }
+            }
+            if (busy) Text("Loading background…", Modifier.padding(vertical = 8.dp), color = DefaultDesign.colors.secondary)
+            Text("Only changes Default. Motion becomes still; freeform colors use a static gradient.", Modifier.padding(vertical = 8.dp), color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
+            DefaultAction("Use this background", { preview?.let(apply) }, enabled = preview != null && !busy, emphasized = true)
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+@Composable private fun TelegramBackgroundThumbnail(choice: TelegramBackgroundChoice) {
+    val thumbnail = remember(choice) {
+        runCatching {
+            val encoded = choice.data.optJSONObject("document")?.optJSONObject("minithumbnail")?.optString("data").orEmpty()
+            if (encoded.isEmpty()) null else Base64.decode(encoded, Base64.DEFAULT).let { BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }
+        }.getOrNull()
+    }
+    Box(Modifier.size(48.dp, 60.dp).clip(RoundedCornerShape(8.dp)).background(DefaultDesign.colors.raised)) {
+        if (thumbnail != null) Image(thumbnail, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        else DesignIcon(SettingsIcons.Palette, null, Modifier.align(androidx.compose.ui.Alignment.Center).size(22.dp), tint = DefaultDesign.colors.secondary)
     }
 }

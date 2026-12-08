@@ -17,6 +17,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.animation.core.*
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -88,7 +90,7 @@ private fun compactPresenceText(value: ConversationSubtitle, context: Context, n
 fun ConversationHeaderSubtitle(value: ConversationSubtitle) {
     val appearance = LocalAppearance.current
     val colors = DefaultDesign.colors
-    val subtitleHeight = with(LocalDensity.current) { 16.sp.toDp() }
+    val subtitleHeight = with(LocalDensity.current) { 16.sp.toDp() } + 4.dp
     var started by remember { mutableStateOf(false) }
     LifecycleStartEffect(Unit) { started = true; onStopOrDispose { started = false } }
     val active = started && VectorMotionSpec.strength(appearance) > 0
@@ -97,7 +99,10 @@ fun ConversationHeaderSubtitle(value: ConversationSubtitle) {
         else rememberUpdatedState(0f)
     Crossfade(value, Modifier.fillMaxWidth().height(subtitleHeight),
         animationSpec = tween(VectorMotionSpec.duration(170, appearance)), label = "Contact status") { status ->
-        Row(Modifier.fillMaxWidth().height(subtitleHeight).semantics(mergeDescendants = true) { contentDescription = status.text },
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Row(Modifier.height(subtitleHeight)
+            .background(if (status.text.isNotEmpty()) colors.panel.copy(alpha = .92f) else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(50))
+            .padding(horizontal = 8.dp, vertical = 2.dp).semantics(mergeDescendants = true) { contentDescription = status.text },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)) {
             if (status.online && !status.activity) Canvas(Modifier.size(4.dp)) { drawCircle(colors.online) }
             Text(status.text, Modifier.weight(1f, fill = false),
@@ -112,6 +117,7 @@ fun ConversationHeaderSubtitle(value: ConversationSubtitle) {
                     drawCircle(colors.accent, radius, Offset(radius + index * 6.dp.toPx(), radius), alpha = alpha)
                 }
             }
+        }
         }
     }
 }

@@ -47,6 +47,7 @@ kotlin {
 }
 
 dependencies {
+    implementation("com.caverock:androidsvg-aar:1.4")
     implementation("androidx.core:core-telecom:1.0.0") // Official stable baseline; compatible with the existing SDK/toolchain.
     implementation("androidx.camera:camera-camera2:1.5.0")
     implementation("androidx.camera:camera-lifecycle:1.5.0")

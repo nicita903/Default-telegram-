@@ -113,7 +113,7 @@ fun AdaptiveMessageInput(
     }
     LaunchedEffect(keyboardRequest) {
         if (keyboardRequest > 0 && active && !recording) {
-            // Activate a normal, measured editor before requesting an IME connection.
+            // Focus the persistent editor; its empty draft does not reserve a visible row.
             withFrameNanos { }; focus.requestFocus(); keyboard?.show()
         }
     }
@@ -208,7 +208,7 @@ fun AdaptiveMessageInput(
                 tween(VectorMotionSpec.duration(240, settings), easing = FastOutSlowInEasing), label = "Composer morph")
             val draftShape = settings.composer.radius?.let { RoundedCornerShape(it.dp) } ?: DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)
             val messageStyle = settings.composer.style == ComposerStyle.Message
-            val editorVisible = !messageStyle || value.text.isNotEmpty() || imeVisible || editingRequested
+            val editorVisible = !messageStyle || value.text.isNotEmpty()
             val keyboardHidden by animateFloatAsState(if (imeVisible) 1f else 0f, tween(VectorMotionSpec.duration(200, settings)), label = "Keyboard action")
             val draftFill by animateColorAsState(if (value.text.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else composerInputBackground().copy(alpha = settings.composer.opacity?.div(100f) ?: (settings.bubbleOpacity?.div(100f) ?: 1f)),
                 VectorMotionSpec.feedback(settings), label = "Draft reveal")
@@ -223,7 +223,7 @@ fun AdaptiveMessageInput(
                     modifier = Modifier.then(if (messageStyle) Modifier.clip(draftShape)
                         .background(draftFill)
                         .padding(horizontal = if (value.text.isEmpty()) 0.dp else MessageBubbleMetrics.horizontalPadding) else Modifier)
-                        .focusProperties { canFocus = editorVisible && active }
+                        .focusProperties { canFocus = active && (editorVisible || editingRequested || imeVisible) }
                         .graphicsLayer { translationY = -8.dp.toPx() * sendLift.value; alpha = 1f - .18f * sendLift.value }.testTag("message_composer").focusRequester(focus).pointerInput(chatId) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)

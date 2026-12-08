@@ -80,7 +80,7 @@ import kotlin.math.roundToInt
         CompositionLocalProvider(LocalAppearance provides appearance.copy(composer = stored.withOrder(order))) {
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val message = stored.style == ComposerStyle.Message
-                val editorVisible = !message || draft.text.isNotEmpty() || ime || editing
+                val editorVisible = !message || draft.text.isNotEmpty()
                 val style = composerTextStyle(); val measurer = rememberTextMeasurer(cacheSize = 4)
                 val compact = measurer.measure(AnnotatedString(draft.text), style, constraints = Constraints(maxWidth = with(density) { (maxWidth - 148.dp).roundToPx().coerceAtLeast(1) }), maxLines = 3)
                 val expanded = measurer.measure(AnnotatedString(draft.text), style, constraints = Constraints(maxWidth = with(density) {
@@ -142,7 +142,7 @@ import kotlin.math.roundToInt
                     }, draftWidth = if (draft.text.isEmpty()) with(density) { 48.dp.roundToPx() } else expanded.size.width + with(density) { (MessageBubbleMetrics.horizontalPadding * 2).roundToPx() },
                     messageEditorVisible = editorVisible, keyboardHidden = hidden, onGeometry = { geometry = it }) {
                     BasicTextField(draft, { draft = reconcileEmojiEdit(draft, it) }, Modifier.part(ComposerPart.Text)
-                        .focusProperties { canFocus = editorVisible && dragged == null }.focusRequester(focus)
+                        .focusProperties { canFocus = (editorVisible || ime || editing) && dragged == null }.focusRequester(focus)
                         .then(if (message) Modifier.clip(shape).background(if (draft.text.isEmpty()) Color.Transparent else composerInputBackground().copy(alpha = stored.opacity?.div(100f) ?: (appearance.bubbleOpacity?.div(100f) ?: 1f)))
                             .padding(horizontal = if (draft.text.isEmpty()) 0.dp else MessageBubbleMetrics.horizontalPadding) else Modifier),
                         readOnly = dragged != null, textStyle = style, cursorBrush = SolidColor(DefaultDesign.colors.accent), maxLines = 6,
