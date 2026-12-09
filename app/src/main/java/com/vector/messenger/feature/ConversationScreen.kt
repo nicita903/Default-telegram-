@@ -286,9 +286,13 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     val wallpaperKey = if (status.live) personalization?.chatAppearanceKey(chatId) else null
     val historyAlpha = animateFloatAsState(if (status.live && autoScroll.restoring && history.error == null) 0f else 1f,
         ChatMotion.fade(appearance), label = "Restored conversation")
+    // Scaffold already excludes the Android IME from this viewport. The custom emoji
+    // dock lives inside it instead: exclude only that measured dock for the same crop.
+    // Its height grows as IME insets shrink, keeping the wallpaper stable during handoff.
+    val wallpaperInputInset = with(LocalDensity.current) { (composerHeight - composerChromeHeight).coerceAtLeast(0).toDp() }
     Box(Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxSize().conversationComposerBlur({ composerHeight.toFloat() }, { composerChromeHeight.toFloat() })) {
-    ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize())
+    ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize().padding(bottom = wallpaperInputInset))
         Box(Modifier.fillMaxSize().designCanvas(colors.canvas).pointerInput(chatId) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
