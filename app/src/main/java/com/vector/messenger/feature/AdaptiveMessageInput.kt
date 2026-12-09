@@ -98,7 +98,6 @@ fun AdaptiveMessageInput(
     var keyboardHandoff by remember(chatId, session) { mutableStateOf(false) }
     var compactBounds by remember(chatId, session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var libraryOrigin by remember(chatId, session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    var returningFromLibrary by remember(chatId, session) { mutableStateOf(false) }
     val pickerPreferences = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("telegram_media_library", android.content.Context.MODE_PRIVATE)
     var emojiTab by rememberSaveable(session) { mutableIntStateOf(pickerPreferences.getInt("tab", 1).coerceIn(0, 2)) }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -126,22 +125,24 @@ fun AdaptiveMessageInput(
     var editorLayout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
     val mediaVm = com.vector.messenger.feature.media.LocalMediaViewModel.current
     fun dismissAll() { emojiOpen = false; libraryOpen = false; keyboardHandoff = false }
-    LaunchedEffect(active) {if(!active){dismissAll();returnToEmoji=false;returnToKeyboard=false;returningFromLibrary=false;keyboard?.hide();focusManager.clearFocus(force=true)}}
+    LaunchedEffect(active) {if(!active){dismissAll();returnToEmoji=false;returnToKeyboard=false;keyboard?.hide();focusManager.clearFocus(force=true)}}
     fun openEmoji() {
-        returningFromLibrary = libraryOpen
         emojiFromIme = imeVisible
         keyboardHandoff = false; libraryOpen = false; emojiOpen = true
         keyboard?.hide()
     }
     fun openKeyboard() {
-        keyboardHandoff = emojiOpen || returnToEmoji || libraryOpen
+        val fromLibrary = libraryOpen
+        keyboardHandoff = emojiOpen || (fromLibrary && returnToEmoji)
         emojiOpen = false; libraryOpen = false
-        if (settings.composer.style == ComposerStyle.Message) { editingRequested = true; keyboardRequest++ }
-        else { focus.requestFocus(); keyboard?.show() }
+        if (settings.composer.style == ComposerStyle.Message) editingRequested = true
+        if (fromLibrary) sendScope.launch {
+            delay(260) // Let the floating window relinquish focus.
+            if (active && !emojiOpen && !libraryOpen) keyboardRequest++
+        } else keyboardRequest++
     }
     fun openLibrary(tab: Int) {
         libraryOrigin = if (emojiOpen) compactBounds else null
-        returningFromLibrary = false
         returnToEmoji = emojiOpen
         returnToKeyboard = imeVisible && !emojiOpen
         keyboardHandoff = false; emojiOpen = false
@@ -154,13 +155,6 @@ fun AdaptiveMessageInput(
     }
     LaunchedEffect(dismissPicker) { dismissAll() }
     LaunchedEffect(recording) { if (recording) dismissAll() }
-    LaunchedEffect(returningFromLibrary) { if (returningFromLibrary) { delay(260); returningFromLibrary = false } }
-    LaunchedEffect(keyboardHandoff,active) {
-        if (keyboardHandoff) {
-            delay(260) // A returning floating window must relinquish focus first.
-            if (active && !emojiOpen && !libraryOpen) { focus.requestFocus(); keyboard?.show() }
-        }
-    }
     BackHandler(emojiOpen && !libraryOpen) { emojiOpen = false; keyboardHandoff = false; keyboard?.hide() }
     val actionAlpha = animateFloatAsState(if (showMic) 0f else 1f,
         VectorMotionSpec.transition(settings), label = "Composer action")
@@ -215,7 +209,7 @@ fun AdaptiveMessageInput(
             val draftShape = settings.composer.radius?.let { RoundedCornerShape(it.dp) } ?: DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)
             val messageStyle = settings.composer.style == ComposerStyle.Message
             val editorVisible = !messageStyle || value.text.isNotEmpty()
-            val keyboardHidden by animateFloatAsState(if (imeVisible || emojiOpen) 1f else 0f, ChatMotion.geometry(settings), label = "Keyboard action")
+            val keyboardHidden by animateFloatAsState(if (imeVisible || emojiOpen || keyboardHandoff) 1f else 0f, ChatMotion.geometry(settings), label = "Keyboard action")
             val draftFill by animateColorAsState(if (value.text.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else composerInputBackground().copy(alpha = settings.composer.opacity?.div(100f) ?: (settings.bubbleOpacity?.div(100f) ?: 1f)),
                 VectorMotionSpec.feedback(settings), label = "Draft reveal")
             ComposerFrame(
@@ -290,10 +284,10 @@ fun AdaptiveMessageInput(
         }
     }
     // This is the second child of the owning Column, below the persistent editor.
-    ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, { keyboardHandoff = false }, libraryOpen,
+    ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, { keyboardHandoff = false },
         onTab = { if (it == 0) openEmoji() else openLibrary(it) }, chatId = chatId,
         onInsert = { emoji, id -> if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id)) },
-        returningFromLibrary = returningFromLibrary, onBounds = { compactBounds = it })
+        onBounds = { compactBounds = it })
     }
 }
 

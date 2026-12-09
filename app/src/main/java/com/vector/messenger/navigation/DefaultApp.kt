@@ -190,7 +190,9 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                         translationX = nudgeDirection * nudge * 10.dp.toPx() * motionStrength
                     },
                 containerColor = MaterialTheme.colorScheme.background,
-                contentWindowInsets = WindowInsets.safeDrawing,
+                // In chat the composer owns the IME and emoji space together.
+                contentWindowInsets = if (conversation && !searchOwnsInput)
+                    WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = { if (!searchOwnsInput) com.vector.messenger.feature.audio.FloatingAudioPlayer { chatId ->
                     closeSearch(); menu = false; profileOpen = false

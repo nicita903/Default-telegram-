@@ -1,7 +1,6 @@
 package com.vector.messenger.feature
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -40,9 +39,9 @@ import kotlin.math.roundToInt
 /** One inset owner below the editor; subtracts any IME/navigation space consumed by the parent. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ComposerEmojiDock(open: Boolean, fromIme: Boolean, keyboardHandoff: Boolean,
-    onKeyboardReady: () -> Unit, libraryOpen: Boolean, onTab: (Int) -> Unit,
-    chatId: Long, onInsert: (String, Long) -> Unit, returningFromLibrary: Boolean = false, onBounds: (Rect) -> Unit = {}) {
+internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replacingEmoji: Boolean,
+    onKeyboardReady: () -> Unit, onTab: (Int) -> Unit,
+    chatId: Long, onInsert: (String, Long) -> Unit, onBounds: (Rect) -> Unit = {}) {
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val settings = LocalAppearance.current
@@ -50,35 +49,43 @@ internal fun ComposerEmojiDock(open: Boolean, fromIme: Boolean, keyboardHandoff:
     val ime = WindowInsets.ime.getBottom(density)
     val destination = WindowInsets.imeAnimationTarget.getBottom(density)
     val navigation = WindowInsets.navigationBars.getBottom(density)
-    var lastIme by rememberSaveable(configuration.screenWidthDp, configuration.screenHeightDp) { mutableIntStateOf(0) }
-    LaunchedEffect(ime, destination) {
-        // Never learn the intermediate heights produced while a keyboard is opening/closing.
-        if (destination > navigation && ime >= destination) lastIme = ime
+    val source = WindowInsets.imeAnimationSource.getBottom(density)
+    var lastIme by rememberSaveable(configuration.orientation, configuration.screenWidthDp, configuration.densityDpi) { mutableIntStateOf(0) }
+    val measured = max(destination, source)
+    SideEffect {
+        if (measured > navigation) lastIme = measured
     }
     val fallback = with(density) { (configuration.screenHeightDp * .4f).coerceIn(220f, 320f).dp.toPx() } + navigation
-    val target = if (lastIme > navigation) lastIme.toFloat() else if (ime > navigation) ime.toFloat() else fallback
-    val height by animateFloatAsState(if (open) target else 0f,
+    val target = when {
+        measured > navigation -> measured.toFloat()
+        lastIme > navigation -> lastIme.toFloat()
+        ime > navigation -> ime.toFloat()
+        else -> fallback
+    }
+    val height by animateFloatAsState(if (open || replacingEmoji) target else 0f,
         ChatMotion.geometry(settings), label = "Emoji dock height")
-    val alpha by animateFloatAsState(if (open && ime <= navigation) 1f else 0f,
+    val alpha by animateFloatAsState(if (open || replacingEmoji) 1f else 0f,
         ChatMotion.fade(settings), label = "Emoji dock visibility")
     val ready by rememberUpdatedState(onKeyboardReady)
-    LaunchedEffect(keyboardHandoff, ime, destination) {
-        if (keyboardHandoff && destination > navigation && ime >= destination) ready()
+    LaunchedEffect(replacingEmoji, ime, destination) {
+        if (replacingEmoji && destination > navigation && ime >= destination) ready()
     }
-    LaunchedEffect(keyboardHandoff) {
+    LaunchedEffect(replacingEmoji) {
         // A dismissed/failed keyboard request must not leave an empty permanent dock.
-        if (keyboardHandoff) { delay(1200); ready() }
+        if (replacingEmoji) { delay(1200); ready() }
     }
-    val reserved = if ((open && fromIme) || keyboardHandoff) target else height
+    val reserved = if ((open && replacingKeyboard) || replacingEmoji) target else height
     val inset = max(ime.toFloat(), reserved).roundToInt()
+    val visibleHeight = with(density) { (reserved - max(ime, navigation)).coerceAtLeast(0f).toDp() }
     Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets(bottom = inset)).clipToBounds().excludeModuleGestures()
         .onGloballyPositioned { if (open && ime <= navigation && it.size.height > 0) onBounds(it.boundsInWindow()) }
         .testTag("composer_emoji_dock")) {
-        if (open || height > 1f) {
+        if (open || replacingEmoji || height > 1f) {
+            Box(Modifier.fillMaxWidth().height(visibleHeight).clipToBounds()) {
             Column(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
                 .height(with(density) { (target - navigation).coerceAtLeast(0f).toDp() })
-                .background(if (settings.amoledBlack) DefaultDesign.colors.base else DefaultDesign.colors.panel.copy(alpha = if (settings.interfaceStyle == InterfaceStyle.AuroraGlass) .86f else 1f))
                 .graphicsLayer { this.alpha = alpha }
+                .background(if (settings.amoledBlack) DefaultDesign.colors.base else DefaultDesign.colors.panel)
                 .then(if (!open || ime > navigation) Modifier.clearAndSetSemantics {} else Modifier)
                 .testTag("compact_emoji_panel")) {
                 Box(Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -90,6 +97,7 @@ internal fun ComposerEmojiDock(open: Boolean, fromIme: Boolean, keyboardHandoff:
                     EmojiLibraryButton("Stickers", Modifier.weight(1f)) { if (open && ime <= navigation) onTab(1) }
                     EmojiLibraryButton("GIFs", Modifier.weight(1f)) { if (open && ime <= navigation) onTab(2) }
                 }
+            }
             }
         }
     }
