@@ -103,14 +103,7 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
                                 onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate)
                         } else MediaPlaceholder(item, item.media.thumbnail?.let { state.files[it.id] }, state.session)
                     }
-                    MediaKind.Document -> if (item.media.isImageDocument()) {
-                        ZoomPhoto(item, file, item.media.thumbnail?.let { state.files[it.id] }, state.session,
-                            onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate, showControls = controls)
-                    } else Column(Modifier.align(Alignment.Center).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(item.media.name, color = DefaultDesign.colors.text)
-                        Text(item.media.mime, color = DefaultDesign.colors.secondary)
-                        if (file?.complete == true && item.exportAllowed) DefaultAction("Open document", { viewModel.external(context, item, false) })
-                    }
+                    MediaKind.Document -> Unit
                     MediaKind.Voice, MediaKind.Audio -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                         com.vector.messenger.feature.audio.VoiceAttachment(item, viewModel)
                     }
@@ -188,9 +181,7 @@ private fun ZoomPhoto(item: MediaItem, file: MediaFile?, thumbnail: MediaFile?, 
     onTap: () -> Unit, onClose: () -> Unit, onNavigate: (Int) -> Unit, showControls: Boolean = true) {
     val path = file?.path ?: thumbnail?.path
     val decoded by produceState<DecodedMediaImage?>(null, path, session) { value = path?.let { MediaImages.load(it, 2048, session) } }
-    val document = item.media.isImageDocument()
-    ZoomableImage(decoded, if (document) decoded?.width ?: 0 else item.media.width,
-        if (document) decoded?.height ?: 0 else item.media.height, if (document) null else file?.path, item.media.file.id, item.media.name,
+    ZoomableImage(decoded, item.media.width, item.media.height, file?.path, item.media.file.id, item.media.name,
         if (path == null) "Loading photo…" else "Preview unavailable. Download again or open externally.", onTap, onClose, onNavigate, showControls)
 }
 

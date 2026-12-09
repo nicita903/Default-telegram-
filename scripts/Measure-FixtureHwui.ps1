@@ -3,7 +3,7 @@ param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [string] $Adb = "adb",
     [ValidateRange(1, 10)] [int] $Iterations = 3,
-    [ValidateSet('chats', 'conversation', 'photos', 'animations', 'large-chats', 'large-history', 'paging', 'idle')] [string[]] $Scenarios = @('chats', 'conversation'),
+    [ValidateSet('chats', 'conversation', 'photos', 'animations', 'links-documents', 'large-chats', 'large-history', 'paging', 'idle')] [string[]] $Scenarios = @('chats', 'conversation'),
     [ValidateSet(0, 5, 15, 30)] [int] $DurationMinutes = 0,
     [ValidateSet('default', 'composer-blur-off', 'all-blur-off', 'aurora-static', 'gradient-wallpaper', 'solid-glass', 'motion-off')] [string] $Effect = 'default'
 )

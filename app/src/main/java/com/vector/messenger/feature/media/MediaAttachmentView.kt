@@ -42,8 +42,7 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
         .collectAsStateWithLifecycle(initialValue = MediaPresentation())
     val file = state.file
     val thumb = item.media.thumbnail
-    val imageDocument = item.media.isImageDocument()
-    val preview = file?.takeIf { (item.media.kind == MediaKind.Photo || imageDocument) && it.complete && it.path != null }
+    val preview = file?.takeIf { item.media.kind == MediaKind.Photo && it.complete && it.path != null }
         ?: state.thumbnail?.takeIf { it.complete && it.path != null }
     LaunchedEffect(state.session, item.media.file.id, thumb?.id, item.media.file.complete) {
         if (thumb != null) viewModel.preview(item.copy(media = item.media.copy(file = thumb, thumbnail = null)))
@@ -54,15 +53,11 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
     val image by produceState<DecodedMediaImage?>(null, preview?.path, state.session) {
         value = preview?.path?.let { MediaImages.load(it, 512, state.session) }
     }
-    if (item.media.kind in listOf(MediaKind.Photo, MediaKind.Video) || imageDocument) {
+    if (item.media.kind in listOf(MediaKind.Photo, MediaKind.Video)) {
         val maxHeight = (LocalConfiguration.current.screenHeightDp * .55f).coerceIn(160f, 400f)
         val corners = when (LocalAppearance.current.bubbleCorners) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }
         val transfer = file ?: item.media.file.copy(path = null)
         Column {
-        if (imageDocument) {
-            Text(item.media.name, maxLines = 1, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
-            Text("${fileSize(transfer.size)} · Original file", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
-        }
         BoxWithConstraints(Modifier.widthIn(max = MessageBubbleMetrics.mediaMaxWidth)) {
             val fitted = fitConversationMedia(item.media.width, item.media.height, maxWidth.value, maxHeight)
             Box(Modifier.size(fitted.width.dp, fitted.height.dp).clip(RoundedCornerShape(corners)).background(DefaultDesign.colors.raised)

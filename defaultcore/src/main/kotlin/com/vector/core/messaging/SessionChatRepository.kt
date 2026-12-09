@@ -232,7 +232,7 @@ class SessionChatRepository(
                     })) }
                 if (retainedChat == update.chatId) {
                     revision++; versions[update.messageId] = revision
-                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji, providerContentType = update.providerContentType ?: it.providerContentType, formattedText = update.formattedText) }; publishMessages()
+                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji, providerContentType = update.providerContentType ?: it.providerContentType, formattedText = update.formattedText, linkPreview = update.linkPreview) }; publishMessages()
                 }
             }
             is ChatUpdate.Edited -> if (retainedChat == update.chatId) {

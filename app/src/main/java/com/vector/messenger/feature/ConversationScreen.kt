@@ -67,17 +67,19 @@ import kotlin.math.max
 import com.vector.messenger.telegram.contextActions
 
 @Composable
-fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel, scrollState: androidx.compose.foundation.lazy.LazyListState? = null) {
+fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel, scrollState: androidx.compose.foundation.lazy.LazyListState? = null,
+    openLinkedChat: ((Long) -> Unit)? = null) {
     val session by viewModel.status.collectAsStateWithLifecycle()
     key(session.session) {
         CompositionLocalProvider(LocalExpressions provides if (session.live) viewModel.expressions else null) {
-            ConversationContent(chatId, viewModel, scrollState)
+            ConversationContent(chatId, viewModel, scrollState, openLinkedChat)
         }
     }
 }
 
 @Composable
-private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollState: androidx.compose.foundation.lazy.LazyListState?) {
+private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollState: androidx.compose.foundation.lazy.LazyListState?,
+    openLinkedChat: ((Long) -> Unit)?) {
     val allMessages by viewModel.messages.collectAsStateWithLifecycle()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -91,9 +93,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     var editId by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }
     var editDraft by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var replyTo by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }
-    var attachmentUri by rememberSaveable(chatId, status.session) { mutableStateOf<String?>(null) }
-    var attachmentName by rememberSaveable(chatId, status.session) { mutableStateOf<String?>(null) }
-    var attachmentMime by rememberSaveable(chatId, status.session) { mutableStateOf<String?>(null) }
+    var documents by rememberSaveable(chatId, status.session, stateSaver = DocumentDraftsSaver) {
+        mutableStateOf<List<DocumentDraft>>(emptyList())
+    }
     var documentPickerOwner by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }
     var fileError by remember(status.session) { mutableStateOf<String?>(null) }
     var actionsFor by remember(status.session) { mutableStateOf<Long?>(null) }
@@ -178,30 +180,81 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     }
     val mediaByMessage = remember(mediaItems) { mediaItems.associateBy { it.messageId } }
     val scope = rememberCoroutineScope()
-    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            val owner = documentPickerOwner
-            documentPickerOwner = null
-            if (owner == null || viewModel.status.value.session != owner) return@rememberLauncherForActivityResult
-            scope.launch {
-                try {
-                    val metadata = withContext(Dispatchers.IO) {
-                        // Some providers offer only a temporary grant; it is still usable now.
-                        try { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                        catch (_: SecurityException) { }
-                        val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-                            if (it.moveToFirst()) it.getString(0) else null
-                        } ?: "Document"
-                        name to (context.contentResolver.getType(uri) ?: "application/octet-stream")
-                    }
-                    if (viewModel.status.value.session == owner) {
-                        attachmentUri?.takeIf { it != uri.toString() }?.let { viewModel.releasePhotoSelection(listOf(it)) }
-                        attachmentUri = uri.toString(); attachmentName = metadata.first; attachmentMime = metadata.second
-                        fileError = null
-                    } else viewModel.releasePhotoSelection(listOf(uri.toString()))
-                } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-                catch (_: Exception) { if (viewModel.status.value.session == owner) fileError = "Unable to read this document. Select it again." }
+    val mediaErrors = mediaViewModel?.error?.collectAsStateWithLifecycle()
+    var fileToSave by remember(chatId, status.session) { mutableStateOf<MediaItem?>(null) }
+    var fileToInstall by remember(chatId, status.session) { mutableStateOf<MediaItem?>(null) }
+    var fileToShare by remember(chatId, status.session) { mutableStateOf<MediaItem?>(null) }
+    val saveFile = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val selected = fileToSave
+        fileToSave = null
+        val destination = result.data?.data
+        if (result.resultCode == android.app.Activity.RESULT_OK && selected != null && destination != null &&
+            mediaByMessage[selected.messageId]?.takeIf { it.exportAllowed }?.media?.file?.id == selected.media.file.id) {
+            mediaViewModel?.saveDocument(context, selected, destination)
+        }
+    }
+    fun openDocument(item: MediaItem) {
+        if (DocumentFormat.of(item.media.name, item.media.mime) == DocumentFormat.Apk) fileToInstall = item
+        else mediaViewModel?.external(context, item, share = false)
+    }
+    fun documentTap(item: MediaItem, transfer: DocumentTransfer) {
+        val vm = mediaViewModel ?: return
+        when (transfer.phase) {
+            DownloadPhase.Complete -> if (item.exportAllowed) openDocument(item)
+            DownloadPhase.Queued, DownloadPhase.Downloading -> vm.pause(item.media.file.id)
+            else -> if (transfer.canDownload) vm.download(item)
+        }
+    }
+    var linkActions by remember(chatId, status.session) { mutableStateOf<LinkActions?>(null) }
+    fun openLink(link: ConversationLink, canExport: Boolean, confirmed: Boolean = false) {
+        if (link.confirm && !confirmed) {
+            linkActions = LinkActions(link, canExport, confirmation = true)
+            return
+        }
+        linkActions = null
+        scope.launch {
+            try {
+                val client = viewModel.expressions
+                val linkedId = if (status.live && openLinkedChat != null && client != null) {
+                    try {
+                        when {
+                            link.userId != null -> client.rpc("createPrivateChat", "user_id" to link.userId, "force" to false).optLong("id")
+                            link.username != null -> client.rpc("searchPublicChat", "username" to link.username).optLong("id")
+                            else -> 0L
+                        }
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { 0L }
+                } else 0L
+                if (viewModel.status.value.session != status.session) return@launch
+                if (linkedId != 0L && openLinkedChat != null) openLinkedChat(linkedId)
+                else if (link.userId == null) context.launchConversationLink(link)
+                else fileError = "This Telegram profile is unavailable."
+            } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+            catch (_: Exception) { fileError = "No application could open this link." }
+        }
+    }
+    fun removeDocument(document: DocumentDraft) {
+        documents = documents.filterNot { it.uri == document.uri }
+        viewModel.releasePhotoSelection(listOf(document.uri))
+    }
+    val documentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val owner = documentPickerOwner
+        documentPickerOwner = null
+        if (uris.isEmpty() || owner == null || viewModel.status.value.session != owner) return@rememberLauncherForActivityResult
+        scope.launch {
+            val alreadySelected = documents.mapTo(HashSet()) { it.uri }
+            val candidates = uris.distinct().filterNot { it.toString() in alreadySelected }
+            val selected = withContext(Dispatchers.IO) {
+                candidates.mapNotNull { uri ->
+                    try { context.contentResolver.readDocumentDraft(uri) }
+                    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+                    catch (_: Exception) { null }
+                }
             }
+            if (viewModel.status.value.session == owner) {
+                documents = (documents + selected).distinctBy { it.uri }
+                fileError = if (selected.size == candidates.size) null else "Some files are unavailable. Select them again."
+            } else viewModel.releasePhotoSelection(selected.map { it.uri })
         }
     }
     val colors = DefaultDesign.colors
@@ -217,7 +270,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     }
     LaunchedEffect(toolRequest) {
         val request = toolRequest?.takeIf { it.chatId == chatId } ?: return@LaunchedEffect
-        if (request.name == "media") mediaSelection = mediaItems.lastOrNull()?.messageId
+        if (request.name == "media") mediaSelection = mediaItems.lastOrNull { it.media.kind != MediaKind.Document }?.messageId
         else if(request.name=="select") {
             val id=(listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? Long)?.takeIf {byId[it]?.isService==false} ?: messages.lastOrNull {!it.isService}?.id
             if(id!=null)enterSelection(id)
@@ -371,6 +424,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                         derivedStateOf { message.id in visibleStatusIds }
                     }
                     val bubbleCoordinates=remember(message.id) { arrayOfNulls<LayoutCoordinates>(1) }
+                    val linkHitTest = remember(message.id) { arrayOfNulls<(androidx.compose.ui.geometry.Offset) -> ConversationLink?>(1) }
+                    val canExportLink = message.canSave && chat?.protectedContent != true && !message.localCopy
                     val pressure=rememberMessagePressure(message.id)
                     DisposableEffect(bubbleCoordinates) { onDispose { bubbleCoordinates[0]=null } }
                     val openControl:()->Unit={
@@ -384,7 +439,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                     Box(Modifier.onGloballyPositioned { bubbleCoordinates[0]=it }.graphicsLayer { alpha=if(liftedMessage==message.id)0f else 1f }
                         .messagePressGestures(message.id,selection,pressure,
                             positionInWindow={point -> bubbleCoordinates[0]?.takeIf {it.isAttached}?.localToWindow(point) ?: point},
-                            onControl=openControl,onSelect={enterSelection(message.id,feedback=false)})) {
+                            onControl=openControl,onSelect={enterSelection(message.id,feedback=false)},
+                            onHoldAt = { point ->
+                                val link = if (selection.active) null else linkHitTest[0]?.invoke(point)
+                                if (link != null) linkActions = LinkActions(link, canExportLink) else openControl()
+                            })) {
                     Box(Modifier.messagePressureVisual(pressure,DefaultDesign.messageShape(position,outgoing))) {
                     ArchiveMessagePalette(message.localCopy && message.localHighlight) {
                     MessageBubble(message, byId[message.replyTo], position, statusVisible = statusVisible, videoAutoplay = automaticVideo == message.id,
@@ -395,6 +454,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                         onRetryUpload = { viewModel.retry(chatId, message.id) },
                         mediaViewModel = mediaViewModel, mediaItem = mediaByMessage[message.id],
                         callUser = chat?.userId,
+                        onDocument = ::documentTap,
+                        onLink = if (message.restricted || message.localCopy) null else { link -> openLink(link, canExportLink) },
+                        onLinkHitTest = { linkHitTest[0] = it },
                         onMedia = { mediaSelection = message.id },
                         onOpenAttachment = { attachment ->
                             try { context.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(attachment.uri.toUri(), attachment.mimeType).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)) }
@@ -465,9 +527,10 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             },
             contextText = if (editId != null) "" else reply?.let { it.text.ifEmpty { it.attachment?.name ?: it.media?.name.orEmpty() } }.orEmpty(),
             onCancelContext = { if (editId != null) { editId = null; editDraft = TextFieldValue() } else replyTo = null },
-            attachmentName = attachmentName,
-            onRemoveAttachment = { attachmentUri?.let { viewModel.releasePhotoSelection(listOf(it)) }; attachmentUri = null; attachmentName = null; attachmentMime = null },
-            error = fileError ?: error,
+            attachmentName = documents.firstOrNull()?.name,
+            onRemoveAttachment = {},
+            attachmentContent = { DocumentDrafts(documents, !busy, ::removeDocument) },
+            error = fileError ?: mediaErrors?.value ?: error,
             onAttach = {
                 attachmentKeyboard?.hide()
                 selectedPhotos = arrayListOf(); galleryOpen = true; previewOpen = false
@@ -493,20 +556,19 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 } else {
                     val submittedDraft = draft.text
                     val submittedReply = replyTo
-                    val submittedUri = attachmentUri
-                    val attachment = attachmentUri?.let { Attachment(attachmentName ?: "Document", it, attachmentMime ?: "application/octet-stream") }
                     val sent = {
                         // Preserve any draft/context entered while TDLib accepts the submission.
                         if (draft.text == submittedDraft) draft = TextFieldValue()
                         if (replyTo == submittedReply) replyTo = null
-                        if (attachmentUri == submittedUri) {
-                            submittedUri?.let { viewModel.releasePhotoSelection(listOf(it)) }
-                            attachmentUri = null; attachmentName = null; attachmentMime = null
-                        }
                     }
-                    if (draft.customEmoji().isNotEmpty() && attachment == null) viewModel.sendExpression(chatId,
+                    if (documents.isNotEmpty()) viewModel.sendDocuments(chatId, submittedDraft, submittedReply,
+                        documents, draft.customEmoji()) { document, first ->
+                        removeDocument(document)
+                        if (first) sent()
+                    }
+                    else if (draft.customEmoji().isNotEmpty()) viewModel.sendExpression(chatId,
                         ExpressionMessage.Text(submittedDraft, draft.customEmoji()), submittedReply, sent)
-                    else viewModel.send(chatId, submittedDraft, submittedReply, attachment, draft.customEmoji(), sent)
+                    else viewModel.send(chatId, submittedDraft, submittedReply, onSent = sent)
                 }
             },
         )
@@ -574,7 +636,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             com.vector.messenger.feature.video.FloatingVideoNoteViewer(mediaItems, id, mediaViewModel,
                 history.hasMore, history.loading, history.error, { viewModel.older(chatId) }, { mediaSelection = null })
         else MediaViewer(if (mediaItems.find { it.messageId == id }?.media?.kind == MediaKind.Photo)
-            mediaItems.filter { it.media.kind == MediaKind.Photo } else mediaItems.filter { it.media.kind != MediaKind.VideoNote }, id, mediaViewModel,
+            mediaItems.filter { it.media.kind == MediaKind.Photo } else mediaItems.filter { it.media.kind !in setOf(MediaKind.VideoNote, MediaKind.Document) }, id, mediaViewModel,
             loadActions = { item ->
                 val message = byId[item.messageId]
                 val client = viewModel.expressions
@@ -605,6 +667,28 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             }) { mediaSelection = null }
     } }
     preservedPhoto?.let { id -> viewModel.antiDelete?.let { store -> com.vector.messenger.feature.antidelete.PreservedPhotoViewer(store,chatId,id) { preservedPhoto=null } } }
+    fileToShare?.let { item ->
+        if (mediaViewModel != null) MediaShareOverlay(true, item, mediaViewModel, canExport = item.exportAllowed,
+            downloaded = rememberDocumentTransfer(item, mediaViewModel).phase == DownloadPhase.Complete,
+            external = { mediaViewModel.external(context, item, true) }, dismiss = { fileToShare = null })
+    }
+    fileToInstall?.let { item ->
+        if (mediaViewModel != null) DocumentInstallDialog(item, mediaViewModel, { fileToInstall = null }) {
+            mediaByMessage[item.messageId]?.takeIf { it.exportAllowed }?.media?.file?.id == item.media.file.id
+        }
+    }
+    linkActions?.let { actions ->
+        ConversationLinkDialog(actions, { linkActions = null },
+            open = { openLink(actions.link, actions.canExport, actions.confirmation) },
+            copy = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(actions.link.target)); linkActions = null },
+            share = {
+                linkActions = null
+                try {
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, actions.link.target), "Share link"))
+                } catch (_: ActivityNotFoundException) { fileError = "No application can share this link." }
+            })
+    }
     MessageContextMenu(byId[actionsFor],actionAnchor,chats,status.live,viewModel.expressions,!busy && !recording,
         sourceBounds={if(liftedMessage in byId)actionSource?.invoke() else null},
         onReleased={liftedMessage=null;actionSource=null},
@@ -625,6 +709,57 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 mediaViewModel=mediaViewModel,mediaItem=mediaByMessage[selected.id],onMedia={},statusVisible=false,
                 statusTransitions=viewModel.messageStatusTransitions,statusSession=status.session,videoAutoplay=false,preview=true)
         },extraActions={selected ->
+            val item = mediaByMessage[selected.id]?.takeIf { it.media.kind == MediaKind.Document }
+            if (item != null && mediaViewModel != null && selected.delivery !in setOf(Delivery.Sending, Delivery.Failed)) {
+                val transfer = rememberDocumentTransfer(item, mediaViewModel)
+                fun finish(action: () -> Unit) {
+                    actionsFor = null
+                    fileError = null
+                    mediaViewModel.clearError()
+                    action()
+                }
+                when (transfer.phase) {
+                    DownloadPhase.Complete -> if (item.exportAllowed) {
+                        val apk = remember(item.media.name, item.media.mime) {
+                            DocumentFormat.of(item.media.name, item.media.mime) == DocumentFormat.Apk
+                        }
+                        MenuAction(if (apk) "Install" else "Open file", VectorIcons.Views) { finish { openDocument(item) } }
+                        if (!apk) MenuAction("Open with", VectorIcons.Views) {
+                            finish { mediaViewModel.external(context, item, share = false, chooseApp = true) }
+                        }
+                        MenuAction("Save file", VectorIcons.Download) {
+                            finish {
+                                fileToSave = item
+                                try {
+                                    saveFile.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                                        .setType(item.media.mime.ifBlank { "application/octet-stream" })
+                                        .putExtra(Intent.EXTRA_TITLE, item.media.name))
+                                } catch (_: ActivityNotFoundException) {
+                                    fileToSave = null
+                                    fileError = "No file picker is available."
+                                }
+                            }
+                        }
+                        MenuAction("Share externally", VectorIcons.Attach) { finish { mediaViewModel.external(context, item, share = true) } }
+                        if (transfer.canDownload) MenuAction("Download again", VectorIcons.Refresh) {
+                            finish { mediaViewModel.download(item) }
+                        }
+                    }
+                    DownloadPhase.Queued, DownloadPhase.Downloading ->
+                        MenuAction("Cancel download", VectorIcons.Check) { finish { documentTap(item, transfer) } }
+                    else -> if (transfer.canDownload) {
+                        val label = when (transfer.phase) {
+                            DownloadPhase.Paused -> "Resume download"
+                            DownloadPhase.Failed -> "Retry download"
+                            else -> "Download"
+                        }
+                        MenuAction(label, VectorIcons.Download) { finish { documentTap(item, transfer) } }
+                    }
+                }
+                if (item.exportAllowed && mediaViewModel.sharing != null) {
+                    MenuAction("Share with contacts", VectorIcons.Forward) { finish { fileToShare = item } }
+                }
+            }
             if(status.live && !selected.localCopy && !selected.restricted) selected.media?.takeIf {it.kind in listOf(MediaKind.Sticker,MediaKind.Animation)}?.let {media ->
                 ConversationExpressionActions(chatId,selected.id,media,!busy && !recording && editId==null,showPreview=false) {content ->
                     val reply=replyTo
@@ -654,6 +789,9 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     onActions: () -> Unit, onReply: () -> Unit, onReaction: (String) -> Unit, onCancelUpload: () -> Unit, onRetryUpload: () -> Unit, onOpenAttachment: (Attachment) -> Unit,
     mediaViewModel: MediaViewModel?, mediaItem: MediaItem?, onMedia: () -> Unit, statusVisible: Boolean,
     statusTransitions: MessageStatusTransitions, statusSession: Long, videoAutoplay: Boolean = false, preview: Boolean = false, pressHandled: Boolean = false, selectionMode:Boolean=false, callUser: Long? = null,
+    onLink: ((ConversationLink) -> Unit)? = null,
+    onLinkHitTest: (((androidx.compose.ui.geometry.Offset) -> ConversationLink?)?) -> Unit = {},
+    onDocument: ((MediaItem, DocumentTransfer) -> Unit)? = null,
 ) {
     val outgoing = message.outgoing
     val videoCircle = message.media?.kind == MediaKind.VideoNote
@@ -722,7 +860,12 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
                     }
                 }
             }
-            if (mediaItem != null && mediaViewModel != null) {
+            if (mediaItem?.media?.kind == MediaKind.Document) {
+                DocumentMessage(mediaItem, mediaViewModel.takeUnless { preview }, message.delivery,
+                    interactive = !preview && !selectionMode && onDocument != null, visible = statusVisible,
+                    onTransferAction = { onDocument?.invoke(mediaItem, it) }, onCancelUpload = onCancelUpload,
+                    canRetryUpload = message.canRetry, retryAt = message.retryAt, onRetryUpload = onRetryUpload)
+            } else if (mediaItem != null && mediaViewModel != null) {
                 if (mediaItem.media.kind == MediaKind.VideoNote) Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.Bottom) {
                     Box(Modifier.weight(1f, fill = false)) {
@@ -755,9 +898,13 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
             // reply previews above retain their width and existing interactive controls.
             if (!videoCircle && !overlayStatus) Row(Modifier.align(Alignment.End).then(if (visualMedia) Modifier.padding(horizontal = 12.dp, vertical = 8.dp) else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                 if (message.text.isNotEmpty()) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = false),
-                    active = statusVisible, color = if (message.localCopy && message.localHighlight) colors.text else messageForeground(outgoing), style = messageTypography())
+                    active = statusVisible, color = if (message.localCopy && message.localHighlight) colors.text else messageForeground(outgoing),
+                    style = messageTypography(), formatted = message.formattedText,
+                    onLink = onLink.takeUnless { preview || selectionMode }, onLinkHitTest = onLinkHitTest)
                 MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession)
             }
+            if (!message.localCopy && !message.restricted) ConversationLinkPreview(message, mediaViewModel, statusVisible && !preview,
+                onLink.takeUnless { preview || selectionMode })
         }
         }
     }

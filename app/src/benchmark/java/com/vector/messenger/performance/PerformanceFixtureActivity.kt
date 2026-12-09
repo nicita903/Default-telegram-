@@ -24,6 +24,8 @@ import com.vector.core.*
 import com.vector.core.auth.*
 import com.vector.core.demo.DemoChatRepository
 import com.vector.core.media.*
+import com.vector.core.model.CoreText
+import com.vector.core.model.CoreTextEntity
 import com.vector.messenger.design.DefaultTheme
 import com.vector.messenger.design.LocalComposerBackdropEnabled
 import com.vector.messenger.feature.*
@@ -63,6 +65,7 @@ class PerformanceFixtureActivity : ComponentActivity() {
             "large-chats" -> fixtures.useLargeChatList()
             "paging" -> fixtures.startPaged(5_000)
             "large-history" -> fixtures.startPaged(50_000)
+            "links-documents" -> fixtures.useLinksAndDocuments()
         }
         if (scenario == "context") fixtures.status.value = ChatStatus(session = 1)
         setContent {
@@ -70,8 +73,9 @@ class PerformanceFixtureActivity : ComponentActivity() {
             var chat by remember { mutableStateOf(if (chatListScenario || scenario == "appearance") null else 1L) }
             val chatList = rememberLazyListState()
             val messageList = rememberLazyListState()
-            val usesMedia = scenario in listOf("photos", "animations")
-            var ready by remember { mutableStateOf(!usesMedia) }
+            val usesImages = scenario in listOf("photos", "animations")
+            val usesMedia = usesImages || scenario == "links-documents"
+            var ready by remember { mutableStateOf(!usesImages) }
             LaunchedEffect(runToken, ready) {
                 if (runToken != null && ready) {
                     delay(2000)
@@ -116,10 +120,20 @@ class PerformanceFixtureActivity : ComponentActivity() {
             }
             BackHandler(chat != null) { chat?.let(chats::leave); chat = null }
             LaunchedEffect(scenario) {
-                if (usesMedia) {
+                if (usesImages) {
                     val files = withContext(Dispatchers.IO) { mediaFixtures(scenario == "animations") }
                     fixtures.useMedia(files)
                     ready = true
+                }
+                if (scenario == "links-documents") {
+                    val files = fixtures.messages.value.mapNotNull { it.media?.file }.filter { it.active }
+                    var step = 0
+                    while (true) {
+                        for (file in files) mediaClient.updates.emit(MediaEvent.File(
+                            file.copy(downloaded = file.size * ((step + file.id) % 100) / 100)))
+                        step = (step + 1) % 100
+                        delay(160)
+                    }
                 }
                 if (scenario == "incoming") {
                     delay(1500)
@@ -216,6 +230,23 @@ class PerformanceFixtureActivity : ComponentActivity() {
         fun useMedia(files: List<TelegramMedia>) {
             messages.value = historyRows.takeLast(120).mapIndexed { index, row ->
                 row.copy(text = "", media = files[index % files.size])
+            }
+        }
+
+        fun useLinksAndDocuments() {
+            val url = "https://example.org/notes"
+            val text = "Project notes · $url"
+            val formatted = CoreText(text, listOf(CoreTextEntity(0, 13, "bold"),
+                CoreTextEntity(text.indexOf(url), url.length, "url")))
+            val preview = MessageLinkPreview(url, "Project notes", "An example preview supplied by the fixture.")
+            val filenames = listOf("Project requirements.pdf", "Build package.apk", "Archive.zip", "Tables.xlsx", "Notes.kt", "Original image.png")
+            messages.value = historyRows.takeLast(250).mapIndexed { index, row ->
+                if (index % 4 == 0) row.copy(text = text, formattedText = formatted, linkPreview = preview)
+                else {
+                    val file = MediaFile(100_000 + index, 30_000_000L, active = index >= 230 && index % 3 == 0)
+                    row.copy(text = if (index % 5 == 0) text else "", formattedText = formatted.takeIf { index % 5 == 0 },
+                        media = TelegramMedia(MediaKind.Document, file, filenames[index % filenames.size], "application/octet-stream"))
+                }
             }
         }
 

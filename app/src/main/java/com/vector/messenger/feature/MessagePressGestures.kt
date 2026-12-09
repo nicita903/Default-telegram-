@@ -47,8 +47,9 @@ private suspend fun AwaitPointerEventScope.watchMessagePress(id:PointerId,start:
 /** Ordinary holds dispatch on release so a longer hold can select without first opening Message Control. */
 @Composable
 internal fun Modifier.messagePressGestures(key:Long,selection:MessageSelection,pressure:MessagePressureHold,
-    positionInWindow:(Offset)->Offset,onControl:()->Unit,onSelect:()->Boolean):Modifier {
+    positionInWindow:(Offset)->Offset,onControl:()->Unit,onSelect:()->Boolean,onHoldAt:((Offset)->Unit)?=null):Modifier {
     val control by rememberUpdatedState(onControl)
+    val holdAt by rememberUpdatedState(onHoldAt)
     val select by rememberUpdatedState(onSelect)
     val windowPosition by rememberUpdatedState(positionInWindow)
     val view=LocalView.current
@@ -104,7 +105,7 @@ internal fun Modifier.messagePressGestures(key:Long,selection:MessageSelection,p
                         if(first.released && first.duration>=extended) {
                             acknowledgeMenu();selected=select();if(selected){pressure.settle();selectionTick()}
                         } else if(first.released && first.duration>=normal) {
-                            acknowledgeMenu();pressure.reset();control()
+                            acknowledgeMenu();pressure.reset();holdAt?.invoke(origin) ?: control()
                         }
                         return@awaitEachGesture
                     }
@@ -113,7 +114,7 @@ internal fun Modifier.messagePressGestures(key:Long,selection:MessageSelection,p
                     val held=withTimeoutOrNull(rest){watchMessagePress(down.id,origin,down.uptimeMillis,viewConfiguration.touchSlop,normal,windowPosition)}
                     if(selection.active)return@awaitEachGesture
                     if(held!=null && (!held.released || held.duration<extended)) {
-                        if(held.released && held.duration>=normal){pressure.reset();control()}
+                        if(held.released && held.duration>=normal){pressure.reset();holdAt?.invoke(origin) ?: control()}
                         return@awaitEachGesture
                     }
                     selected=select()

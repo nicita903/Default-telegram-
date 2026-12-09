@@ -95,17 +95,7 @@ class PhotoUploadStore @Inject constructor(@ApplicationContext private val conte
         val output = File(directory, name)
         try {
             context.contentResolver.openInputStream(source)?.use { input -> output.outputStream().use { target ->
-                val buffer = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    check(total <= 2_000_000_000L) { "Original file exceeds the supported size" }
-                    target.write(buffer, 0, count)
-                }
-                check(total > 0)
+                check(copyDocumentBytes(input, target, limit = 2_000_000_000L) > 0)
             } } ?: error("Original file unavailable")
             currentCoroutineContext().ensureActive()
             return UploadPhoto(output.path, 0, 0, document = true)

@@ -169,6 +169,27 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
             else repository.send(id, text, replyTo, attachment)
         }, onSuccess = onSent, caption = attachment != null)
     }
+    internal fun sendDocuments(id: Long, text: String, replyTo: Long?, documents: List<DocumentDraft>,
+        customEmoji: List<CustomEmoji>, submitted: (DocumentDraft, Boolean) -> Unit) {
+        if (documents.isEmpty()) return
+        val session = status.value.session
+        submit(id, editing = false, operation = operation@{
+            for ((index, document) in documents.withIndex()) {
+                if (status.value.session != session) return@operation SendResult.Rejected(com.vector.core.provider.ProviderError.AccountUnavailable)
+                val caption = if (index == 0) text else ""
+                val result = if (status.value.live) sendDocument(id, caption, replyTo, document.attachment(),
+                    if (index == 0) customEmoji else emptyList())
+                else repository.send(id, caption, replyTo, document.attachment())
+                if (status.value.session != session) return@operation SendResult.Rejected(com.vector.core.provider.ProviderError.AccountUnavailable)
+                if (result == SendResult.Sent || result == SendResult.Uncertain) submitted(document, index == 0)
+                if (result != SendResult.Sent) {
+                    if (index > 0) requestLatest(id)
+                    return@operation result
+                }
+            }
+            SendResult.Sent
+        }, onSuccess = {}, caption = true)
+    }
     private suspend fun sendDocument(id: Long, text: String, replyTo: Long?, attachment: Attachment,
         customEmoji: List<CustomEmoji>): SendResult {
         if (text.length > 1024) return SendResult.TooLong

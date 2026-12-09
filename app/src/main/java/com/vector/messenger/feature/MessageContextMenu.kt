@@ -247,7 +247,7 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                                     val current=actions ?: return@MenuAction
                                     act {client?.contextPin(current.account,selected.chatId,selected.id,current.pinned) ?: throw IllegalStateException()}
                                 }
-                                if(selected.media!=null && actions?.save==true && !selected.localCopy) {
+                                if(selected.media?.kind?.let { it != com.vector.core.media.MediaKind.Document } == true && actions?.save==true && !selected.localCopy) {
                                     if(onDownload!=null)MenuAction("Save to Downloads",VectorIcons.Download){onDownload(selected);closeMenu()}
                                     if(onOpenMedia!=null)MenuAction("Open media",VectorIcons.Views){onOpenMedia(selected);closeMenu()}
                                 }

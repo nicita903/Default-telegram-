@@ -369,7 +369,10 @@ private fun VectorNavigationHost(
                     if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch) else ContactsScreen(allChats.filter { it.isContact }, open)
                 }
                 composable(Routes.Conversation, arguments = listOf(navArgument("chatId") { type = NavType.LongType })) { entry ->
-                    ConversationScreen(entry.arguments!!.getLong("chatId"), chats)
+                    ConversationScreen(entry.arguments!!.getLong("chatId"), chats, openLinkedChat = { id ->
+                        chats.open(id)
+                        nav.navigate(Routes.conversation(id)) { launchSingleTop = true }
+                    })
                 }
             }
             AppModule.Music -> {

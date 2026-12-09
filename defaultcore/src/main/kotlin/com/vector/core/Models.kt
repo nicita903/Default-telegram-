@@ -18,6 +18,10 @@ enum class Delivery { Received, LocalDemo, Sending, Sent, Read, Failed }
 data class MessageReaction(val emoji: String, val count: Int, val chosen: Boolean = false)
 data class Attachment(val name: String, val uri: String, val mimeType: String) { override fun toString() = "Attachment([redacted])" }
 data class MessageCallEvent(val video: Boolean, val seconds: Int, val outcome: String)
+data class MessageLinkPreview(val url: String, val title: String, val description: String,
+    val thumbnail: com.vector.core.media.MediaFile? = null) {
+    override fun toString() = "MessageLinkPreview([redacted])"
+}
 data class Message(
     val id: Long, val chatId: Long, val text: String, val time: String, val delivery: Delivery,
     val replyTo: Long? = null, val reaction: String? = null, val attachment: Attachment? = null,
@@ -33,6 +37,7 @@ data class Message(
     val providerContentType: String? = null, val editedAtEpochSeconds: Long? = null, val forwarded: Boolean = false,
     val formattedText: com.vector.core.model.CoreText? = null,
     val callEvent: MessageCallEvent? = null,
+    val linkPreview: MessageLinkPreview? = null,
 ) { override fun toString() = "Message([redacted])" }
 data class GhostPreferences(
     val suppressTyping: Boolean = false, val suppressRecording: Boolean = false,

@@ -42,6 +42,12 @@ class DefaultBenchmark {
     @Test fun rapidAdaptiveInput() = typing(false)
     @Test fun rapidMessageInput() = typing(true)
     @Test fun photoHeavyScrolling() = frames("photos") { swipeList("message_list") }
+    @Test fun linksAndActiveDocuments() = frames("links-documents") {
+        repeat(3) {
+            swipeList("message_list", 3)
+            swipeList("message_list", 3, towardHistory = false)
+        }
+    }
     @Test fun animatedMedia() = frames("animations") {
         swipeList("message_list", 3)
         android.os.SystemClock.sleep(1200)

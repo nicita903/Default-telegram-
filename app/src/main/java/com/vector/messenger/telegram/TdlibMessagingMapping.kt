@@ -15,6 +15,23 @@ internal fun telegramTime(date: Long): String = if (date <= 0) "" else
 
 internal fun JSONArray.objects(): List<JSONObject> = (0 until length()).mapNotNull { optJSONObject(it) }
 internal fun JSONObject.safeText(key: String) = if (isNull(key)) "" else optString(key)
+
+internal fun mapLinkPreview(content: JSONObject): com.vector.core.MessageLinkPreview? {
+    val preview = content.optJSONObject("link_preview") ?: content.optJSONObject("web_page") ?: return null
+    val url = preview.safeText("url").takeIf(String::isNotBlank) ?: return null
+    val type = preview.optJSONObject("type")
+    val photo = type?.optJSONObject("photo") ?: type?.optJSONObject("thumbnail") ?: preview.optJSONObject("photo")
+    val thumbnail = photo?.optJSONArray("sizes")?.objects()
+        ?.filter { it.optInt("width") in 1..512 && it.optInt("height") in 1..512 }
+        ?.minByOrNull { kotlin.math.abs(maxOf(it.optInt("width"), it.optInt("height")) - 128) }
+        ?.optJSONObject("photo") ?: photo?.optJSONObject("small")
+        ?: listOf("animation", "audio", "video", "document").firstNotNullOfOrNull {
+            type?.optJSONObject(it)?.optJSONObject("thumbnail")?.optJSONObject("file")
+        }
+    val description = preview.optJSONObject("description")?.safeText("text") ?: preview.safeText("description")
+    return com.vector.core.MessageLinkPreview(url, preview.safeText("title").ifBlank { preview.safeText("site_name") },
+        description, thumbnail?.takeIf { it.optInt("id") > 0 }?.let(::mapMediaFile))
+}
 // Android JSONObject.optLong converts strings through Double and can round TDLib's int64 orders.
 internal fun JSONObject.exactLong(key: String): Long = when (val value = opt(key)) {
     is String -> value.toLongOrNull() ?: 0L
@@ -98,6 +115,7 @@ internal fun mapTelegramMessage(json: JSONObject): Message {
         mediaAlbumId = json.exactLong("media_album_id"),
         customEmoji = if (blocked) emptyList() else mapCustomEmoji(content),
         formattedText = if (blocked) null else mapFormattedText(content),
+        linkPreview = if (blocked) null else mapLinkPreview(content),
         callEvent = if (blocked) null else com.vector.messenger.calling.mapTelegramCall(json)?.let { com.vector.core.MessageCallEvent(it.video,it.seconds,it.outcome) },
         reactions = if (blocked) emptyList() else mapMessageReactions(json.optJSONObject("interaction_info")),
         senderIsChat = json.optJSONObject("sender_id")?.optString("@type") == "messageSenderChat",
@@ -165,7 +183,7 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
         "updateChatHasProtectedContent" -> ChatUpdate.Protection(id, json.optBoolean("has_protected_content"))
         "updateNewMessage" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), isNew = true)
         "updateMessageSendSucceeded", "updateMessageSendFailed" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), json.optLong("old_message_id"))
-        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it), it.optString("@type").takeIf(String::isNotBlank), mapFormattedText(it)) }
+        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it), it.optString("@type").takeIf(String::isNotBlank), mapFormattedText(it), mapLinkPreview(it)) }
         "updateMessageEdited" -> ChatUpdate.Edited(id, json.optLong("message_id"), json.optLong("edit_date").takeIf { it > 0 })
         "updateMessageInteractionInfo" -> ChatUpdate.Reactions(id, json.optLong("message_id"), mapMessageReactions(json.optJSONObject("interaction_info")))
         "updateDeleteMessages" -> if (json.optBoolean("is_permanent") && !json.optBoolean("from_cache")) ChatUpdate.Deleted(id,

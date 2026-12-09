@@ -80,6 +80,7 @@ fun AdaptiveMessageInput(
     active: Boolean = true,
     onCoreHeight: (Int) -> Unit = {},
     onBackdropHeight: (Int) -> Unit = {},
+    attachmentContent: (@Composable () -> Unit)? = null,
 ) {
     val video = com.vector.messenger.feature.video.LocalVideoNotes.current
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
@@ -177,7 +178,8 @@ fun AdaptiveMessageInput(
         AnimatedVisibility(attachmentName != null && !editing,
             enter = androidx.compose.animation.fadeIn(ChatMotion.fade(settings)) + expandVertically(ChatMotion.geometry(settings), expandFrom = Alignment.Bottom),
             exit = androidx.compose.animation.fadeOut(ChatMotion.fade(settings)) + shrinkVertically(ChatMotion.geometry(settings), shrinkTowards = Alignment.Bottom)) {
-            InputContext("Local attachment", attachmentName.orEmpty(), onRemoveAttachment, !busy)
+            if (attachmentContent != null) attachmentContent()
+            else InputContext("Local attachment", attachmentName.orEmpty(), onRemoveAttachment, !busy)
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }

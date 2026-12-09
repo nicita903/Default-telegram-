@@ -192,11 +192,19 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit) 
         selected?.let { id ->
             val source = state.pages[SharedCategory.valueOf(viewerCategory)] ?: ContactCategoryState()
             val entries = source.entries.mapNotNull { it.media(detail?.protectedContent ?: true) }
-            if (entries.any { it.messageId == id }) {
-                if (SharedCategory.valueOf(viewerCategory) == SharedCategory.Circles) FloatingVideoNoteViewer(
+            val item = entries.firstOrNull { it.messageId == id }
+            if (item != null) {
+                if (item.media.kind == MediaKind.Document) {
+                    if (DocumentFormat.of(item.media.name, item.media.mime) == DocumentFormat.Apk)
+                        DocumentInstallDialog(item, media, { selected = null })
+                    else LaunchedEffect(item) {
+                        selected = null
+                        media.external(context, item, share = false)
+                    }
+                } else if (SharedCategory.valueOf(viewerCategory) == SharedCategory.Circles) FloatingVideoNoteViewer(
                     source.entries.sortedWith(compareBy<SharedEntry> { it.message.date }.thenBy { it.message.id }).mapNotNull { it.media(detail?.protectedContent ?: true) }, id, media, source.more, source.loading, source.error,
                     { vm.load(SharedCategory.Circles) }, { selected = null })
-                else MediaViewer(entries, id, media) { selected = null }
+                else MediaViewer(entries.filter { it.media.kind != MediaKind.Document }, id, media) { selected = null }
             } else LaunchedEffect(id) { selected = null }
         }
         }
@@ -275,20 +283,14 @@ private fun SharedThumbnail(entry: SharedEntry, protectedContent: Boolean, media
 
 @Composable
 private fun SharedFile(item: MediaItem, media: MediaViewModel, onOpen: () -> Unit) {
-    val presentation by remember(item.media.file.id) { media.observe(item) }.collectAsStateWithLifecycle(initialValue = MediaPresentation())
-    val file = presentation.file
-    Column(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 4.dp)) {
-        Text(item.media.name, maxLines = 2, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
-        Text("${item.media.mime} · ${fileSize(file?.size ?: item.media.file.size)}", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DefaultAction(if (file?.active == true) "Pause ${(file.progress * 100).toInt()}%" else if (file?.complete == true) "View" else "Download / retry",
-                { if (file?.active == true) media.pause(item.media.file.id) else if (file?.complete == true) onOpen() else media.download(item) }, compact = true)
-            if (file?.complete == true && item.exportAllowed) {
-                val context = LocalContext.current
-                DefaultAction("Open file", { media.external(context, item, false) }, compact = true)
+    DocumentMessage(item, media, com.vector.core.Delivery.Received, interactive = true, visible = true,
+        onTransferAction = { transfer ->
+            when (transfer.phase) {
+                DownloadPhase.Complete -> if (item.exportAllowed) onOpen()
+                DownloadPhase.Queued, DownloadPhase.Downloading -> media.pause(item.media.file.id)
+                else -> if (transfer.canDownload) media.download(item)
             }
-        }
-    }
+        }, onCancelUpload = {}, canRetryUpload = false, retryAt = 0, onRetryUpload = {})
 }
 
 @Composable

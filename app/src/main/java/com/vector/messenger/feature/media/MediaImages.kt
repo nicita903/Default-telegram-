@@ -114,8 +114,3 @@ internal object MediaImages {
         }
     }
 }
-
-private val ImageDocumentExtensions = setOf("jpg", "jpeg", "png", "heic", "heif", "avif", "webp", "gif", "bmp")
-internal fun com.vector.core.media.TelegramMedia.isImageDocument(): Boolean =
-    kind == com.vector.core.media.MediaKind.Document && (mime.startsWith("image/") ||
-        name.substringAfterLast('.', "").lowercase() in ImageDocumentExtensions)

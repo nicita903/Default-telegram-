@@ -22,6 +22,7 @@ fun DownloadManagerScreen() {
     val context = LocalContext.current
     val colors = DefaultDesign.colors
     var selected by remember(state.session) { mutableStateOf<MediaItem?>(null) }
+    var install by remember(state.session) { mutableStateOf<MediaItem?>(null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Telegram downloads", color = colors.text, style = MaterialTheme.typography.titleMedium) }
         item { Text("Remove hides the entry. Cached files are retained and managed by Telegram.", color = colors.secondary, style = MaterialTheme.typography.bodySmall) }
@@ -42,8 +43,12 @@ fun DownloadManagerScreen() {
                         when (entry.phase) {
                             DownloadPhase.Downloading, DownloadPhase.Queued -> DefaultAction("Pause", { viewModel.pause(entry.file.id) }, compact = true)
                             DownloadPhase.Complete -> {
-                                DefaultAction("View", { selected = entry.item }, compact = true)
-                                DefaultAction("Open", { viewModel.external(context, entry.item, false) }, compact = true)
+                                val document = entry.item.media.kind == MediaKind.Document
+                                val apk = document && DocumentFormat.of(entry.item.media.name, entry.item.media.mime) == DocumentFormat.Apk
+                                if (!document) DefaultAction("View", { selected = entry.item }, compact = true)
+                                DefaultAction(if (apk) "Install" else "Open", {
+                                    if (apk) install = entry.item else viewModel.external(context, entry.item, false)
+                                }, compact = true)
                                 DefaultAction("Share", { viewModel.external(context, entry.item, true) }, compact = true)
                             }
                             else -> DefaultAction(if (entry.phase == DownloadPhase.Paused) "Resume" else "Retry", { viewModel.download(entry.item) }, compact = true)
@@ -58,4 +63,5 @@ fun DownloadManagerScreen() {
         if (state.more) item { DefaultAction("Load more", viewModel::loadMore, enabled = !state.loading) }
     }
     selected?.let { item -> MediaViewer(listOf(item), item.messageId, viewModel) { selected = null } }
+    install?.let { item -> DocumentInstallDialog(item, viewModel, { install = null }) }
 }

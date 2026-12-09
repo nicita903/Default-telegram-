@@ -22,7 +22,7 @@ sealed interface ChatUpdate {
     data class Upsert(val message: Message, val oldId: Long? = null, val isNew: Boolean = false) : ChatUpdate
     data class Content(val chatId: Long, val messageId: Long, val text: String, val media: com.vector.core.media.TelegramMedia? = null,
         val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(), val providerContentType: String? = null,
-        val formattedText: com.vector.core.model.CoreText? = null) : ChatUpdate
+        val formattedText: com.vector.core.model.CoreText? = null, val linkPreview: MessageLinkPreview? = null) : ChatUpdate
     data class Edited(val chatId: Long, val messageId: Long, val date: Long?) : ChatUpdate
     data class Deleted(val chatId: Long, val ids: List<Long>, val preserved: List<Message> = emptyList()) : ChatUpdate
     data class LocalCopiesChanged(val chatId: Long? = null) : ChatUpdate

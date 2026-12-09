@@ -16,6 +16,15 @@ import com.vector.core.media.*
 import com.vector.messenger.feature.media.*
 import kotlinx.coroutines.*
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import com.vector.core.model.CoreText
+import com.vector.messenger.design.DefaultDesign
 
 internal fun customEmojiTransformation(value: androidx.compose.ui.text.input.TextFieldValue, visibleIds: Set<Long>) =
     androidx.compose.ui.text.input.VisualTransformation { original ->
@@ -46,6 +55,7 @@ internal fun BoxScope.CustomEmojiEditorOverlays(value: androidx.compose.ui.text.
 
 @Composable
 internal fun rememberCustomEmoji(entities: List<CustomEmoji>): Map<Long, TelegramMedia> {
+    if (entities.isEmpty()) return emptyMap()
     val client = LocalExpressions.current
     val connection by (client?.connection ?: remember {
         kotlinx.coroutines.flow.MutableStateFlow(com.vector.core.profile.ProfileConnection.Ready)
@@ -63,11 +73,38 @@ internal fun rememberCustomEmoji(entities: List<CustomEmoji>): Map<Long, Telegra
 
 @Composable
 internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier: Modifier = Modifier,
-    active: Boolean = true, color: Color = MaterialTheme.colorScheme.onSurface, style: TextStyle = MaterialTheme.typography.bodyLarge) {
+    active: Boolean = true, color: Color = MaterialTheme.colorScheme.onSurface, style: TextStyle = MaterialTheme.typography.bodyLarge,
+    formatted: CoreText? = null, onLink: ((ConversationLink) -> Unit)? = null,
+    onLinkHitTest: (((Offset) -> ConversationLink?)?) -> Unit = {},
+) {
     val media = rememberCustomEmoji(entities)
     val vm = LocalMediaViewModel.current
+    val links = remember(text, formatted) { messageLinks(text, formatted) }
+    val currentOpen by rememberUpdatedState(onLink)
+    val reportHitTest by rememberUpdatedState(onLinkHitTest)
+    val accent = DefaultDesign.colors.accent
+    val hitTest = onLink != null && links.isNotEmpty()
+    val coordinates = remember { arrayOfNulls<LayoutCoordinates>(1) }
+    val layout = remember { arrayOfNulls<TextLayoutResult>(1) }
+    if (hitTest) DisposableEffect(links) {
+        reportHitTest { point ->
+            val coords = coordinates[0]?.takeIf { it.isAttached }
+            val result = layout[0]
+            if (coords == null || result == null) null else {
+                val local = coords.windowToLocal(point)
+                val insertion = result.getOffsetForPosition(local)
+                // Text layout reports the nearest caret. The trailing half of a glyph
+                // can belong to the previous character, especially at a link boundary.
+                links.firstOrNull { range ->
+                    (insertion in range.start until range.end && result.getBoundingBox(insertion).contains(local)) ||
+                        (insertion - 1 in range.start until range.end && result.getBoundingBox(insertion - 1).contains(local))
+                }?.link
+            }
+        }
+        onDispose { reportHitTest(null) }
+    }
     val valid = remember(text, entities) { entities.sortedBy { it.offset }.filter { it.offset >= 0 && it.length > 0 && it.offset + it.length <= text.length } }
-    val annotated = remember(text, valid, media, vm) { buildAnnotatedString {
+    val annotated = remember(text, valid, media, vm, formatted, links, accent, hitTest) { buildAnnotatedString {
         var position = 0
         for (entity in valid) {
             if (entity.offset < position || media[entity.id] == null || vm == null) continue
@@ -76,6 +113,26 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
             position = entity.offset + entity.length
         }
         append(text.substring(position))
+        formatted?.takeIf { it.text == text }?.entities?.forEach { entity ->
+            val start = entity.offset
+            if (start !in 0..text.length || entity.length !in 1..(text.length - start)) return@forEach
+            val span = when (entity.type) {
+                "bold" -> SpanStyle(fontWeight = FontWeight.Bold)
+                "italic" -> SpanStyle(fontStyle = FontStyle.Italic)
+                "underline" -> SpanStyle(textDecoration = TextDecoration.Underline)
+                "strikethrough" -> SpanStyle(textDecoration = TextDecoration.LineThrough)
+                "code", "pre", "preCode" -> SpanStyle(fontFamily = FontFamily.Monospace)
+                else -> return@forEach
+            }
+            addStyle(span, start, start + entity.length)
+        }
+        val linkStyle = SpanStyle(color = accent, textDecoration = TextDecoration.Underline)
+        for (range in links) {
+            if (hitTest) addLink(LinkAnnotation.Clickable(range.start.toString(), TextLinkStyles(style = linkStyle)) {
+                currentOpen?.invoke(range.link)
+            }, range.start, range.end)
+            else addStyle(linkStyle, range.start, range.end)
+        }
     } }
     val inline = remember(valid, media, vm, active) { valid.mapNotNull { entity -> media[entity.id]?.let { sticker ->
         "${entity.offset}:${entity.id}" to InlineTextContent(Placeholder(1.15.em, 1.15.em, PlaceholderVerticalAlign.TextCenter)) {
@@ -85,5 +142,6 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
             }
         }
     } }.toMap() }
-    Text(annotated, modifier, color = color, style = style, inlineContent = inline)
+    Text(annotated, if (hitTest) modifier.onGloballyPositioned { coordinates[0] = it } else modifier,
+        color = color, style = style, inlineContent = inline, onTextLayout = { if (hitTest) layout[0] = it })
 }
