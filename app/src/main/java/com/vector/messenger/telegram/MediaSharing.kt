@@ -43,4 +43,16 @@ data class MediaRecipient(val key: String, val title: String, val chat: Long? = 
         val sent=TdlibMessagingClient(manager,s.account).forwardMessages(item.chatId,listOf(item.messageId),destination)
         checkSession(s);check(sent.size==1 && sent.none {it.delivery==com.vector.core.Delivery.Failed}) {"Forwarding was not confirmed. Check the destination before retrying."}
     }
+    internal suspend fun sendProfileLink(s: MediaShareSession, username: String, target: MediaRecipient) {
+        val own = call(s, "getMe")
+        val active = own.optJSONObject("usernames")?.optJSONArray("active_usernames")
+        check(own.optLong("id") == s.account && (0 until (active?.length() ?: 0)).any {
+            active?.optString(it).equals(username, ignoreCase = true)
+        })
+        val destination = target.chat ?: call(s, "createPrivateChat", "user_id" to requireNotNull(target.user),
+            "force" to false).getLong("id")
+        val sent = TdlibMessagingClient(manager, s.account).sendText(destination, "https://t.me/$username", null)
+        checkSession(s)
+        check(sent.delivery != com.vector.core.Delivery.Failed)
+    }
 }

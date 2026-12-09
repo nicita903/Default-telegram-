@@ -14,16 +14,21 @@ import java.util.concurrent.ConcurrentHashMap
 
 /** Read-only, expiring content grants. No URI contains a path, file ID or account ID. */
 class TelegramContentProvider : ContentProvider() {
-    private data class Grant(val path: String, val name: String, val mime: String, val expires: Long)
+    private data class Grant(val path: String, val name: String, val mime: String, val expires: Long, val story: Boolean)
     companion object {
         private val grants = ConcurrentHashMap<String, Grant>()
         fun clear() { grants.clear() }
-        fun uri(context: Context, path: String, name: String, mime: String): Uri {
+        fun uri(context: Context, path: String, name: String, mime: String): Uri = grantUri(context, path, name, mime, false)
+        /** Only called after TelegramStories.export verifies the current Story's provider permissions. */
+        internal fun storyUri(context: Context, path: String, name: String, mime: String): Uri =
+            grantUri(context, path, name, mime, true)
+
+        private fun grantUri(context: Context, path: String, name: String, mime: String, story: Boolean): Uri {
             val now = SystemClock.elapsedRealtime()
             grants.entries.removeIf { it.value.expires < now }
             if (grants.size >= 64) grants.clear()
             val token = UUID.randomUUID().toString()
-            grants[token] = Grant(path, name, mime, now + 10 * 60_000)
+            grants[token] = Grant(path, name, mime, now + 10 * 60_000, story)
             return Uri.Builder().scheme("content").authority("${context.packageName}.media").appendPath(token).build()
         }
     }
@@ -31,9 +36,12 @@ class TelegramContentProvider : ContentProvider() {
     private fun grant(uri: Uri): Pair<Grant, File> {
         val grant = grants[uri.lastPathSegment] ?: throw FileNotFoundException("File unavailable")
         if (grant.expires < SystemClock.elapsedRealtime()) throw FileNotFoundException("File unavailable")
-        val root = File(requireNotNull(context).noBackupFilesDir, "telegram/files").canonicalFile
+        val directory = requireNotNull(context).noBackupFilesDir
+        val root = File(directory, "telegram/files").canonicalFile
         val file = File(grant.path).canonicalFile
-        if (!file.toPath().startsWith(root.toPath()) || !file.isFile || !file.canRead()) throw FileNotFoundException("File unavailable")
+        val allowed = file.toPath().startsWith(root.toPath()) || grant.story &&
+            file.toPath().startsWith(File(directory, "telegram/database/stories").canonicalFile.toPath())
+        if (!allowed || !file.isFile || !file.canRead()) throw FileNotFoundException("File unavailable")
         return grant to file
     }
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {

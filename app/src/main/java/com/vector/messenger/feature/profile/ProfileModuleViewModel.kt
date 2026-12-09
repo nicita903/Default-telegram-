@@ -44,6 +44,7 @@ internal class ProfileModuleViewModel @Inject constructor(private val profile: P
     val last = saved.getStateFlow("last", "")
     val username = saved.getStateFlow("username", "")
     val bio = saved.getStateFlow("bio", "")
+    val editDirty = saved.getStateFlow("editDirty", false)
     val text = saved.getStateFlow("postText", "")
     val media = saved.getStateFlow("postMedia", arrayListOf<String>())
     private val contactList = MutableStateFlow<List<AvatarIdentity>>(emptyList())

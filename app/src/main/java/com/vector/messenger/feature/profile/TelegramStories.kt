@@ -30,6 +30,7 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
     private val files = linkedMapOf<Int, ProfilePhoto>()
     private val fileVersions = mutableMapOf<Int, Long>()
     private val downloads = mutableSetOf<Int>()
+    private val visiblePreviews = mutableMapOf<Int, Int>()
     private val retry = mutableMapOf<Int, Long>()
     private var viewingId = 0
     private var pendingId = 0
@@ -40,7 +41,7 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
     init {
         scope.launch {
             account.state.map { if (it.authenticated) it.profile?.id else null }.distinctUntilChanged().collectLatest { id ->
-                epoch++; loadingJob = null; cursor = 0; records.clear(); versions.clear(); files.clear(); fileVersions.clear(); downloads.clear(); retry.clear(); pendingResults.clear(); confirmedIds.clear(); sourcePath = null; viewingId = 0
+                epoch++; loadingJob = null; cursor = 0; records.clear(); versions.clear(); files.clear(); fileVersions.clear(); downloads.clear(); visiblePreviews.clear(); retry.clear(); pendingResults.clear(); confirmedIds.clear(); sourcePath = null; viewingId = 0
                 mutable.value = StoryState(account = id ?: 0)
                 if (id == null) return@collectLatest
                 pendingId = markers.getInt(id.toString(), 0)
@@ -53,7 +54,7 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
                             client.connection.collect { connection ->
                                 if (connection == ProfileConnection.Ready) {
                                     if (state.value.error != null && !state.value.loading) refresh()
-                                    records.values.mapNotNull { it.thumbnail?.fileId ?: if (!it.video) it.file?.fileId else null }.distinct().forEach { download(it, force = true) }
+                                    visiblePreviews.keys.toList().forEach { download(it, force = true) }
                                 }
                             }
                         }
@@ -71,6 +72,34 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
         if (post.posted && !post.pending) records[post.id] = post else records.remove(post.id)
         listOfNotNull(post.file, post.thumbnail).filter { it.localPath != null }.forEach { files[it.fileId] = it }
         publishRecords()
+    }
+    fun observeFile(initial: ProfilePhoto, requestPreview: Boolean = false): Flow<ProfilePhoto> = flow {
+        val id = initial.fileId
+        val session = epoch
+        if (requestPreview) {
+            visiblePreviews[id] = (visiblePreviews[id] ?: 0) + 1
+            if (initial.localPath == null) download(id)
+        }
+        try {
+            emitAll(state.map { it.files[id] ?: initial }.distinctUntilChanged())
+        } finally {
+            if (requestPreview && session == epoch) {
+                val count = visiblePreviews[id] ?: 0
+                if (count <= 1) visiblePreviews.remove(id) else visiblePreviews[id] = count - 1
+            }
+        }
+    }
+
+    suspend fun export(post: TelegramPost): ProfilePhoto? {
+        val session = epoch
+        val current = state.value
+        if (current.account <= 0 || current.chat != post.chat || post.protected || post.pending) return null
+        val result = withContext(Dispatchers.IO) {
+            val fresh = client.map(client.get(post.chat, post.id))
+            if (fresh.protected || fresh.pending || fresh.file?.fileId != post.file?.fileId) return@withContext null
+            fresh.file?.let { client.file(client.call(request("getFile", "file_id" to it.fileId))) }
+        }
+        return result?.takeIf { it.localPath != null && session == epoch && state.value.account == current.account }
     }
     private suspend fun handle(update: JSONObject) {
         when (update.optString("@type")) {
@@ -121,10 +150,11 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
         val current = state.value
         val owner = current.account.takeIf { it > 0 } ?: return
         if (more && (current.loading || !current.more)) return
+        val scope = sessionScope ?: return
         val session = epoch; val from = if (more) cursor else 0; val started = revision
         loadingJob?.cancel()
         mutable.update { it.copy(loading = true, error = null) }
-        loadingJob = sessionScope?.launch {
+        loadingJob = scope.launch {
             try {
                 val chat = state.value.chat.takeIf { it != 0L } ?: client.selfChat(owner)
                 ensureActive(); if (epoch != session) return@launch
@@ -156,7 +186,7 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
             if (photo.localPath == null) retry[photo.fileId] = android.os.SystemClock.elapsedRealtime() + 30_000 else retry.remove(photo.fileId)
         }
         while (files.size > 1024) { val id = files.keys.first(); files.remove(id); fileVersions.remove(id) }
-        publishRecords()
+        mutable.update { it.copy(files = files.toMap()) }
     }
     fun download(id: Int, force: Boolean = false) {
         if (id <= 0 || files[id]?.localPath != null || id in downloads || !force && (retry[id] ?: 0) > android.os.SystemClock.elapsedRealtime()) return

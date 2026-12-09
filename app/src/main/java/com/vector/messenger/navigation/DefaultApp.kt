@@ -37,6 +37,7 @@ import com.vector.messenger.design.LocalConversationHeaderInset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import com.vector.messenger.feature.*
 import com.vector.messenger.feature.profile.*
+import com.vector.messenger.design.VectorIcons
 import com.vector.messenger.navigation.gesture.*
 import kotlinx.coroutines.launch
 import com.vector.messenger.feature.search.*
@@ -60,8 +61,20 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     var transientChats by rememberSaveable { mutableStateOf(false) }
     var profileOpen by rememberSaveable { mutableStateOf(false) }
     val profileNav = rememberNavController()
+    val profileModule = LocalProfileModuleViewModel.current
+    var discardProfileEdit by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun leaveProfileEditor(leave: () -> Unit) {
+        val editor = profileModule
+        if (profileOpen && profileNav.currentDestination?.route == Routes.ProfileEdit && editor != null) {
+            if (editor.state.value.saving) return
+            if (editor.editDirty.value) { discardProfileEdit = leave; return }
+        }
+        leave()
+    }
     fun openProfile() { if (!profileOpen) { profileNav.popBackStack(Routes.Profile, false); profileOpen = true } }
-    fun profileBack() { if (profileNav.previousBackStackEntry != null) profileNav.popBackStack() else profileOpen = false }
+    fun profileBack() = leaveProfileEditor {
+        if (profileNav.previousBackStackEntry != null) profileNav.popBackStack() else profileOpen = false
+    }
     val displayedModule = if (transientChats) AppModule.Chats else navigation.module
     val nav = if (profileOpen) profileNav else controllers.getValue(displayedModule)
     val entry by nav.currentBackStackEntryAsState()
@@ -79,7 +92,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val view = LocalView.current
     fun closeSearch() { keyboard?.hide(); focusManager.clearFocus(); searchOpen = false }
     val appearance = LocalAppearance.current
-    val profileModule = LocalProfileModuleViewModel.current
     val chatQuery by search.chatQuery.collectAsStateWithLifecycle()
     val musicQuery by search.musicQuery.collectAsStateWithLifecycle()
     var blockedAttempt by remember { mutableIntStateOf(0) }
@@ -195,10 +207,12 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = { if (!searchOwnsInput) com.vector.messenger.feature.audio.FloatingAudioPlayer { chatId ->
+                    leaveProfileEditor {
                     closeSearch(); menu = false; profileOpen = false
                     if (navigation.module != AppModule.Chats) transientChats = true
                     chats.open(chatId)
                     controllers.getValue(AppModule.Chats).navigate(Routes.conversation(chatId)) { launchSingleTop = true }
+                    }
                 } },
                 topBar = { if (!searchOwnsInput) {
                     val internalBack = profileOpen || nav.previousBackStackEntry != null
@@ -250,6 +264,13 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     val posting by editor.state.collectAsStateWithLifecycle()
                                     DefaultAction(if (posting.posting) "Saving…" else "Post", editor::publish,
                                         Modifier.excludeModuleGestures(), compact = true, enabled = !posting.posting)
+                                }
+                                if (route == Routes.ProfileEdit && editor != null) {
+                                    val editing by editor.state.collectAsStateWithLifecycle()
+                                    val dirty by editor.editDirty.collectAsStateWithLifecycle()
+                                    DefaultIconControl(VectorIcons.Check, "Save profile", editor::saveProfile,
+                                        Modifier.excludeModuleGestures(), enabled = dirty && editing.details != null &&
+                                            !editing.saving && !editing.loading, quiet = true)
                                 }
                             }
                             else if (conversation && contact != null) {
@@ -319,12 +340,27 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     } else closeSearch()
                 } else if (nav.previousBackStackEntry != null) nav.popBackStack() else previousModule()
             }
-            VectorModuleMenu(menu, displayedModule, onDismiss = { menu = false }, onSelect = { profileOpen = false; transientChats = false; navigation.select(it); menu = false }, onAccount = { menu = false; onAccount() }, onProfile = { menu = false; openProfile() }, onSearch = {
+            VectorModuleMenu(menu, displayedModule, onDismiss = { menu = false }, onSelect = { module ->
+                menu = false; leaveProfileEditor { profileOpen = false; transientChats = false; navigation.select(module) }
+            }, onAccount = { menu = false; onAccount() }, onProfile = { menu = false; openProfile() }, onSearch = {
+                menu = false
+                leaveProfileEditor {
                 profileOpen = false
                 if (displayedModule != AppModule.Chats) transientChats = true
                 controllers.getValue(AppModule.Chats).popBackStack(AppModule.Chats.name, false)
                 searchScopeName = SearchScope.Chats.name; searchOpen = true; menu = false
+                }
             })
+            discardProfileEdit?.let { leave ->
+                DefaultDialog("Discard profile edits?", { discardProfileEdit = null }) {
+                    DefaultAction("Keep editing", { discardProfileEdit = null })
+                    DefaultAction("Discard changes", {
+                        discardProfileEdit = null
+                        profileModule?.beginEdit(reset = true)
+                        leave()
+                    }, destructive = true)
+                }
+            }
             contactProfileChat?.let { id ->
                 ContactProfileScreen(id, onClose = { contactProfileChat = null },
                     onSearch = { contactProfileChat = null; chats.showChatTool(id, "search") })

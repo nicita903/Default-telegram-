@@ -17,19 +17,32 @@ val LocalShareChats = staticCompositionLocalOf<ChatsViewModel?> { null }
 
 @Composable internal fun MediaShareOverlay(visible: Boolean, item: MediaItem, vm: MediaViewModel, canExport: Boolean,
     downloaded: Boolean, external: () -> Unit, dismiss: () -> Unit) {
-    val service=vm.sharing;val chats=LocalShareChats.current
+    RecipientShareOverlay(visible, "Share media", item.chatId to item.messageId, vm.sharing,
+        authorize = { service, session -> service.canForward(session, item) },
+        send = { service, session, recipient -> service.forward(session, item, recipient) },
+        canExport = canExport, readyToExport = downloaded, external = external,
+        requestExport = { vm.download(item) }, dismiss = dismiss)
+}
+
+@Composable internal fun RecipientShareOverlay(visible: Boolean, title: String, source: Any, service: MediaSharing?,
+    authorize: suspend (MediaSharing, MediaShareSession) -> Boolean,
+    send: suspend (MediaSharing, MediaShareSession, MediaRecipient) -> Unit,
+    canExport: Boolean, readyToExport: Boolean, external: () -> Unit, requestExport: () -> Unit = {}, dismiss: () -> Unit) {
+    val chats=LocalShareChats.current
+    val currentAuthorize by rememberUpdatedState(authorize)
+    val currentSend by rememberUpdatedState(send)
     val loaded by (chats?.chats ?: remember {kotlinx.coroutines.flow.MutableStateFlow(emptyList<com.vector.core.Chat>())}).collectAsStateWithLifecycle()
-    val session=remember(item.chatId,item.messageId,visible) {service?.session()}
-    var query by remember(item.chatId,item.messageId) {mutableStateOf("")};var remote by remember(item.chatId,item.messageId) {mutableStateOf(emptyList<MediaRecipient>())}
-    var saved by remember(item.chatId,item.messageId) {mutableStateOf<MediaRecipient?>(null)}
-    val selected=remember(item.chatId,item.messageId){mutableStateMapOf<String,MediaRecipient>()}
-    val accepted=remember(item.chatId,item.messageId){mutableStateMapOf<String,Boolean>()};val uncertain=remember(item.chatId,item.messageId){mutableStateMapOf<String,Boolean>()}
-    var allowed by remember(item.chatId,item.messageId){mutableStateOf(false)};var loading by remember(item.chatId,item.messageId){mutableStateOf(false)}
-    var working by remember {mutableStateOf(false)};var error by remember(item.chatId,item.messageId){mutableStateOf<String?>(null)}
+    val session=remember(source,visible,service) {service?.session()}
+    var query by remember(source) {mutableStateOf("")};var remote by remember(source) {mutableStateOf(emptyList<MediaRecipient>())}
+    var saved by remember(source) {mutableStateOf<MediaRecipient?>(null)}
+    val selected=remember(source){mutableStateMapOf<String,MediaRecipient>()}
+    val accepted=remember(source){mutableStateMapOf<String,Boolean>()};val uncertain=remember(source){mutableStateMapOf<String,Boolean>()}
+    var allowed by remember(source){mutableStateOf(false)};var loading by remember(source){mutableStateOf(false)}
+    var working by remember {mutableStateOf(false)};var error by remember(source){mutableStateOf<String?>(null)}
     val scope=rememberCoroutineScope()
-    LaunchedEffect(visible,item.messageId,service) {
+    LaunchedEffect(visible,source,service) {
         if(visible && service!=null && session!=null){loading=true;allowed=false;query="";selected.clear();accepted.clear();uncertain.clear();error=null
-            try {allowed=service.canForward(session,item);if(allowed)saved=service.saved(session)}
+            try {allowed=currentAuthorize(service,session);if(allowed)saved=service.saved(session)}
             catch(cancelled:CancellationException){throw cancelled}
             catch(_:Exception){error="Internal sharing is unavailable for this message or session."}
             finally {loading=false}
@@ -43,7 +56,7 @@ val LocalShareChats = staticCompositionLocalOf<ChatsViewModel?> { null }
     }
     val rows=(listOfNotNull(saved)+loaded.filter {it.canSend}.map {MediaRecipient(it.userId?.let {u->"u:$u"} ?: "c:${it.id}",it.title,it.id,it.userId)}+remote)
         .distinctBy {it.key}.filter {it.title.contains(query,true)}
-    DefaultActionOverlay(visible,"Share media",{if(!working)dismiss()}) {
+    DefaultActionOverlay(visible,title,{if(!working)dismiss()}) {
         if(allowed){
             DefaultInput(query,{query=it},"Search contacts and conversations",Modifier.fillMaxWidth())
             LazyColumn(Modifier.fillMaxWidth().height(260.dp)) {
@@ -62,16 +75,16 @@ val LocalShareChats = staticCompositionLocalOf<ChatsViewModel?> { null }
                 working=true;error=null
                 scope.launch {
                     try {for(target in targets){
-                        try {requireNotNull(service).forward(requireNotNull(session),item,target);accepted[target.key]=true}
+                        try {currentSend(requireNotNull(service),requireNotNull(session),target);accepted[target.key]=true}
                         catch(cancelled:CancellationException){throw cancelled}
                         catch(_:Exception){uncertain[target.key]=true;error="Sending to ${target.title} was not confirmed. Check that chat before retrying; no automatic retry was made.";break}
                     };if(targets.isNotEmpty() && targets.all {accepted[it.key]==true})dismiss()}
                     finally {working=false}
                 }
             }
-        }else Text(if(loading)"Checking forwarding permissions…" else "Telegram does not allow internal forwarding for this media.",color=DefaultDesign.colors.secondary)
-        if(canExport)MenuAction(if(downloaded)"Share externally through Android" else "Download for external sharing",if(downloaded)VectorIcons.Share else VectorIcons.Download,enabled=!working) {
-            if(downloaded)external() else vm.download(item)
+        }else if (service != null) Text(if(loading)"Checking sharing permissions…" else "Internal sharing is unavailable.",color=DefaultDesign.colors.secondary)
+        if(canExport)MenuAction(if(readyToExport)"Share externally through Android" else "Download for external sharing",if(readyToExport)VectorIcons.Share else VectorIcons.Download,enabled=!working) {
+            if(readyToExport)external() else requestExport()
         }
         if(working)Text("Sending…",color=DefaultDesign.colors.secondary)
         error?.let {Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}

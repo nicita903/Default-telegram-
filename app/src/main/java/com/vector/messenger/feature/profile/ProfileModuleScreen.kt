@@ -1,6 +1,9 @@
 package com.vector.messenger.feature.profile
 
+import android.content.Intent
+import android.content.ClipData
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -10,6 +13,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import com.vector.messenger.telegram.TelegramPost
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -18,10 +26,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -31,10 +43,18 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.compose.LifecycleStartEffect
 import com.vector.messenger.design.*
+import com.vector.messenger.feature.ComposerControl
+import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.avatar.*
 import com.vector.messenger.feature.media.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
-import com.vector.messenger.telegram.AvatarOwner
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -46,10 +66,10 @@ internal val LocalProfileModuleViewModel = staticCompositionLocalOf<ProfileModul
 internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onEdit: () -> Unit, onNew: () -> Unit, onPost: (String) -> Unit) {
     val identities by vm.identities.collectAsStateWithLifecycle()
     val selected by vm.displayedProfile.collectAsStateWithLifecycle()
-    val account by vm.account.collectAsStateWithLifecycle()
     val login = LocalAccountAction.current
     if (identities.isEmpty()) {
-        Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val account by vm.account.collectAsStateWithLifecycle()
+        Column(Modifier.fillMaxSize().background(profileCanvas()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(if (account.loading) "Loading…" else "Sign in to view your profile.", color = DefaultDesign.colors.secondary)
             if (!account.loading) DefaultAction("Telegram account", login)
         }
@@ -60,84 +80,160 @@ internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onEdit: () -> Unit, o
         if (identity.key.providerId == TelegramProfileIdentityAdapter.Provider) {
             TelegramProfilePage(vm, identity, onEdit, onNew, onPost)
         } else {
-            // Future connected providers supply only their real identity/capabilities. No fake
-            // Posts section or Telegram editing is attached to another provider's account.
-            Column(Modifier.fillMaxSize().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) { ProfileIdentityContent(identity) }
+            Column(Modifier.fillMaxSize().background(profileCanvas()).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                PersonalProfileHeader(identity, showProvider = identities.size > 1)
+            }
         }
     }
 }
 
 @Composable
-private fun ProfileIdentityContent(identity: ProfileIdentity) {
-    when (val avatar = identity.avatar) {
-        is ProfileAvatar.Telegram -> TelegramAvatar(identity.displayName, avatar.photo, 96.dp, avatar.userId, user = true)
-        is ProfileAvatar.LocalFile -> {
-            val decoded by produceState<DecodedMediaImage?>(null, identity.key, avatar.path) {
-                value = MediaImages.load(avatar.path, 320, identity.key.saveKey.hashCode().toLong())
+internal fun profileCanvas(): Color = DefaultDesign.colors.canvas.compositeOver(DefaultDesign.colors.base.copy(alpha = 1f))
+
+@Composable
+internal fun PersonalProfileHeader(identity: ProfileIdentity, showProvider: Boolean, changePhoto: (() -> Unit)? = null,
+    edit: (() -> Unit)? = null, editEnabled: Boolean = true, share: (() -> Unit)? = null, create: (() -> Unit)? = null,
+    phone: String? = null) {
+    val colors = DefaultDesign.colors
+    Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        PersonalAvatar(identity, changePhoto)
+        Text(identity.displayName, color = colors.text, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        if (showProvider) Text(identity.key.providerId.replaceFirstChar { it.uppercase() }, color = colors.secondary,
+            style = MaterialTheme.typography.labelSmall)
+        if (edit != null || share != null || create != null) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (edit != null) ProfileAction(Icons.Default.Edit, "Edit profile", edit, Modifier.weight(1f), editEnabled)
+                if (share != null) ProfileAction(VectorIcons.Share, "Share profile", share, Modifier.weight(1f))
+                if (create != null) ProfileAction(VectorIcons.Plus, "Create post", create, Modifier.weight(1f))
             }
-            if (decoded == null) ChatAvatar(identity.displayName, 96.dp, identity.key.saveKey.hashCode().toLong())
-            else Image(decoded!!.bitmap.asImageBitmap(), "${identity.displayName} profile picture", Modifier.size(96.dp).clip(DefaultDesign.avatarShape), contentScale = ContentScale.Crop)
         }
-        null -> ChatAvatar(identity.displayName, 96.dp, identity.key.saveKey.hashCode().toLong())
+        identity.username?.takeIf(String::isNotBlank)?.let { ContactInfoRow(Icons.Default.AccountCircle, "@$it", "username") }
+        phone?.takeIf(String::isNotBlank)?.let { ContactInfoRow(com.vector.messenger.calling.CallIcons.Phone, "+${it.trimStart('+')}", "phone number") }
+        identity.biography?.takeIf(String::isNotBlank)?.let { ContactInfoRow(Icons.Default.Info, it) }
     }
-    Text(identity.displayName, color = DefaultDesign.colors.text, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
-    identity.username?.takeIf { it.isNotBlank() }?.let { Text("@$it", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodyMedium) }
-    identity.biography?.takeIf { it.isNotBlank() }?.let { Text(it, color = DefaultDesign.colors.secondary, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium) }
+}
+
+@Composable
+private fun PersonalAvatar(identity: ProfileIdentity, change: (() -> Unit)?) {
+    Box {
+        when (val avatar = identity.avatar) {
+            is ProfileAvatar.Telegram -> TelegramAvatar(identity.displayName, avatar.photo, 108.dp, avatar.userId, user = true)
+            is ProfileAvatar.LocalFile -> {
+                val edge = with(LocalDensity.current) { 108.dp.roundToPx() }
+                val decoded by produceState<DecodedMediaImage?>(null, identity.key, avatar.path, edge) {
+                    value = MediaImages.load(avatar.path, edge, identity.key.saveKey.hashCode().toLong())
+                }
+                val image = decoded
+                if (image == null) ChatAvatar(identity.displayName, 108.dp, identity.key.saveKey.hashCode().toLong())
+                else Image(image.bitmap.asImageBitmap(), "${identity.displayName} profile picture",
+                    Modifier.size(108.dp).clip(DefaultDesign.avatarShape), contentScale = ContentScale.Crop)
+            }
+            null -> ChatAvatar(identity.displayName, 108.dp, identity.key.saveKey.hashCode().toLong())
+        }
+        if (change != null) Box(Modifier.align(Alignment.BottomEnd).offset(x = 6.dp, y = 5.dp)
+            .background(profileCanvas(), DefaultDesign.avatarShape)) {
+            ProfileAction(VectorIcons.Plus, "Change profile photo", change, Modifier.width(42.dp))
+        }
+    }
+}
+
+@Composable
+internal fun ProfileAction(icon: ImageVector, label: String, click: () -> Unit, modifier: Modifier, enabled: Boolean = true) {
+    Box(modifier.height(48.dp).excludeModuleGestures()) {
+        ComposerControl(icon, label, click, enabled, inset = { 0.dp }, customColor = LocalAppearance.current.composer.buttons)
+    }
 }
 
 @Composable
 private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIdentity, onEdit: () -> Unit, onNew: () -> Unit, onPost: (String) -> Unit) {
+    val account by vm.account.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
-    val storyState by vm.storyState.collectAsStateWithLifecycle()
-    val colors = DefaultDesign.colors
-    val posts = if (storyState.account.toString() == identity.key.accountId) storyState.posts else emptyList()
-    val grid = rememberLazyGridState()
-    LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize(), state = grid, contentPadding = PaddingValues(20.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item(key = "identity", span = { GridItemSpan(maxLineSpan) }) {
-            Column(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 8.dp), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProfileIdentityContent(identity)
-                if (identity.capabilities.canEdit) Text("EDIT PROFILE", Modifier.heightIn(min = 40.dp).excludeModuleGestures()
-                    .clickable(enabled = state.details != null && !state.loading, role = Role.Button) { vm.beginEdit(); onEdit() }
-                    .padding(horizontal = 12.dp, vertical = 10.dp), color = colors.accent, style = MaterialTheme.typography.labelLarge)
-                if (state.loading && state.details == null) Text("Loading…", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
-                state.error?.let { Text(it, color = colors.secondary, style = MaterialTheme.typography.bodySmall) }
-                if (state.error != null) DefaultAction("Retry", vm::reload, compact = true)
+    val stories by remember(vm) { vm.storyState.map { it.copy(files = emptyMap()) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(StoryState(loading = true))
+    val story = stories.takeIf { it.account.toString() == identity.key.accountId } ?: StoryState(loading = true)
+    val context = LocalContext.current
+    val avatars = LocalAvatarViewModel.current
+    val sharing = LocalMediaViewModel.current?.sharing
+    val owner = account.profile?.takeIf { account.authenticated && it.id.toString() == identity.key.accountId }
+    val username = identity.username?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{2,31}")) }
+    var shareOpen by remember(identity.key, username) { mutableStateOf(false) }
+    PersonalPostsGrid(identity.key.saveKey, story.posts, identity.capabilities.canReadPosts, story.loading, story.error,
+        story.more && story.chat != 0L, onMore = { vm.stories.refresh(more = true) },
+        retry = { vm.stories.refresh(more = story.posts.isNotEmpty()) }, onPost = { onPost(it.id.toString()) },
+        thumbnailPath = { post ->
+            val initial = post.thumbnail ?: post.file?.takeUnless { post.video }
+            if (initial == null) null else {
+                val photo by remember(vm, initial) { vm.stories.observeFile(initial, requestPreview = true) }
+                    .collectAsStateWithLifecycle(initial)
+                photo.localPath
             }
+        }) {
+        PersonalProfileHeader(identity, showProvider = true,
+            changePhoto = avatars?.takeIf { owner != null && ProfileFieldCapability.Photo in identity.capabilities.fields }?.let { it::changeOwnPhoto },
+            edit = if (identity.capabilities.canEdit) ({ vm.beginEdit(); onEdit() }) else null,
+            editEnabled = owner != null && state.details?.account == owner.id && !state.loading,
+            share = if (username != null && owner != null) ({ shareOpen = true }) else null,
+            create = if (identity.capabilities.canPublish && owner != null) onNew else null, phone = owner?.phoneNumber)
+        if (state.loading && state.details == null) Text("Loading profile…", color = DefaultDesign.colors.secondary)
+        state.error?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            DefaultAction("Retry profile", vm::reload, compact = true)
         }
-        if (identity.capabilities.canReadPosts) {
+    }
+    if (username != null && owner != null && shareOpen) {
+        RecipientShareOverlay(true, "Share profile", identity.key, sharing,
+            authorize = { _, session -> session.account == owner.id },
+            send = { service, session, recipient -> service.sendProfileLink(session, username, recipient) },
+            canExport = true, readyToExport = true, external = {
+                runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, "https://t.me/$username"), "Share profile")) }
+            }, dismiss = { shareOpen = false })
+    }
+}
+
+@Composable
+internal fun PersonalPostsGrid(identityKey: String, posts: List<TelegramPost>, showPosts: Boolean, loading: Boolean,
+    error: String?, more: Boolean, onMore: () -> Unit, retry: () -> Unit, onPost: (TelegramPost) -> Unit,
+    thumbnailPath: @Composable (TelegramPost) -> String?, header: @Composable ColumnScope.() -> Unit) {
+    val colors = DefaultDesign.colors
+    val grid = rememberLazyGridState()
+    val load by rememberUpdatedState(onMore)
+    LaunchedEffect(grid, more, loading, error, posts.size) {
+        if (!showPosts || !more || loading || error != null || posts.isEmpty()) return@LaunchedEffect
+        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.first { it >= posts.size - 3 }
+        load()
+    }
+    LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().background(profileCanvas()).testTag("personal_profile_grid"),
+        state = grid, contentPadding = PaddingValues(20.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "identity", span = { GridItemSpan(maxLineSpan) }) { Column(content = header) }
+        if (showPosts) {
             item(key = "posts_heading", span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    DefaultRule()
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text("POSTS", Modifier.weight(1f), color = colors.text, style = MaterialTheme.typography.titleMedium)
-                        if (storyState.loading) Text("Loading…", color = colors.secondary, style = MaterialTheme.typography.labelSmall)
-                        else DefaultIconControl(VectorIcons.Refresh, "Refresh posts", { vm.stories.refresh() }, quiet = true)
-                        if (identity.capabilities.canPublish) DefaultAction("+ Add", onNew, compact = true)
-                    }
-                    storyState.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                }
+                Text("POSTS", color = colors.text, style = MaterialTheme.typography.titleMedium)
             }
-            if (posts.isEmpty() && !storyState.loading && storyState.error == null) item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                Text("No posts yet.", Modifier.fillMaxWidth().padding(vertical = 24.dp), textAlign = TextAlign.Center, color = colors.secondary)
-            }
-            items(posts, key = { "${identity.key.saveKey}:${it.id}" }, contentType = { "telegram_story" }) { post ->
-                val preview = post.thumbnail ?: post.file?.takeUnless { post.video }
-                LaunchedEffect(identity.key, preview?.fileId) { preview?.let { vm.stories.download(it.fileId) } }
-                Column(Modifier.clickable(onClickLabel = "Open Telegram profile Story") { onPost(post.id.toString()) }) {
-                    Box(Modifier.aspectRatio(1f).clip(RoundedCornerShape(16.dp))) {
-                        PostImage(preview?.let { storyState.files[it.fileId] ?: it }?.localPath, storyState.account, Modifier.fillMaxSize(), if (post.video) "Video" else "Photo")
-                        if (post.video) Text("▶", Modifier.align(Alignment.TopEnd).padding(8.dp), color = androidx.compose.ui.graphics.Color.White, fontSize = 14.sp)
+            items(posts, key = { "$identityKey:${it.id}" }, contentType = { "telegram_story" }) { post ->
+                val path = thumbnailPath(post)
+                Column(Modifier.clickable(onClickLabel = "Open Telegram profile Story") { onPost(post) }) {
+                    BoxWithConstraints(Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(colors.raised)) {
+                        val edge = with(LocalDensity.current) { maxWidth.roundToPx().coerceIn(48, 512) }
+                        PostImage(path, post.chat, Modifier.fillMaxSize(), if (post.video) "Video" else "Photo", edge)
+                        if (post.video) Box(Modifier.align(Alignment.BottomEnd).padding(5.dp)
+                            .background(Color.Black.copy(alpha = .55f), RoundedCornerShape(4.dp)).padding(4.dp)) {
+                            DesignIcon(VectorIcons.Play, null, Modifier.size(15.dp), tint = Color.White)
+                        }
                     }
                     StoryInteractionCounts(post, Modifier.padding(top = 4.dp))
                     if (post.caption.isNotBlank()) Text(post.caption, Modifier.padding(top = 2.dp), color = colors.secondary,
                         style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (storyState.more && storyState.error == null && !storyState.loading) item(key = "story_more", span = { GridItemSpan(maxLineSpan) }) {
-                DefaultAction("Load more", { vm.stories.refresh(more = true) }, compact = true)
+            if (loading || error != null || posts.isEmpty()) item(key = "story_status", span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    Text(error ?: if (loading) "Loading posts…" else "No posts yet.", color = colors.secondary,
+                        style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
+                    if (error != null) DefaultAction("Retry posts", retry, compact = true)
+                }
             }
         }
     }
@@ -174,29 +270,29 @@ internal fun EditProfileScreen(vm: ProfileModuleViewModel, onDone: () -> Unit) {
     LaunchedEffect(state.saved) { if (state.saved != savedVersion) { savedVersion = state.saved; onDone() } }
     LaunchedEffect(state.details?.account) { vm.beginEdit() }
     if (own == null) { Text("Sign in to edit your Telegram profile.", Modifier.padding(24.dp), color = DefaultDesign.colors.secondary); return }
-    Column(Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
+    Column(Modifier.fillMaxSize().background(profileCanvas()).imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        TelegramAvatar(own.displayName, own.photo, 96.dp, own.id, user = true)
-        DefaultAction("Change profile photo", { avatars?.changeOwnPhoto() }, compact = true, enabled = !state.saving)
-        if (own.photo != null) DefaultAction("View / remove profile photo", { avatars?.open(AvatarOwner(own.id), own.displayName, own.photo) }, compact = true, enabled = !state.saving)
-        ProfileEditorField("FIRST NAME", first, { vm.field("first", it) }, !state.saving)
-        ProfileEditorField("LAST NAME", last, { vm.field("last", it) }, !state.saving)
-        ProfileEditorField("USERNAME", username, { vm.field("username", it) }, !state.saving)
-        ProfileEditorField("BIO", bio, { vm.field("bio", it) }, !state.saving, multiline = true)
-        state.details?.let { Text("${bio.codePointCount(0, bio.length)} / ${it.bioLimit}", Modifier.align(Alignment.End), color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall) }
+        val identity = TelegramProfileIdentityAdapter.connected(account, state.details).first()
+        PersonalAvatar(identity, avatars?.takeUnless { state.saving }?.let { it::changeOwnPhoto })
+        ProfileEditorField("First name", first, { vm.field("first", it) }, !state.saving, 64)
+        ProfileEditorField("Last name", last, { vm.field("last", it) }, !state.saving, 64)
+        ProfileEditorField("Username", username, { vm.field("username", it) }, !state.saving, 32)
+        ProfileEditorField("Biography", bio, { vm.field("bio", it) }, !state.saving, state.details?.bioLimit, multiline = true)
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        DefaultAction(if (state.saving) "Saving to Telegram…" else "Save", vm::saveProfile, enabled = state.details != null && !state.saving && !state.loading)
+        if (state.saving) Text("Saving to Telegram…", color = DefaultDesign.colors.secondary)
         if (state.error != null) DefaultAction("Refresh Telegram values", vm::reload, enabled = !state.saving, compact = true)
     }
 }
 
 @Composable
-private fun ProfileEditorField(label: String, value: String, onChange: (String) -> Unit, enabled: Boolean, multiline: Boolean = false) {
+private fun ProfileEditorField(label: String, value: String, onChange: (String) -> Unit, enabled: Boolean,
+    limit: Int?, multiline: Boolean = false) {
     Column(Modifier.fillMaxWidth().excludeModuleGestures(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
         Text(label, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
-        DefaultInput(value, { if (enabled) onChange(it) }, if (label == "BIO") "Write something about yourself…" else label.lowercase(),
+        DefaultInput(value, { if (enabled) onChange(it) }, label,
             Modifier.fillMaxWidth(), singleLine = !multiline, maxLines = if (multiline) 5 else 1, framed = false)
-        DefaultRule()
+        if (limit != null) Text("${value.codePointCount(0, value.length)} / $limit", Modifier.align(Alignment.End),
+            color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -204,7 +300,8 @@ private fun ProfileEditorField(label: String, value: String, onChange: (String) 
 internal fun NewPostScreen(vm: ProfileModuleViewModel, onDone: () -> Unit) {
     val account by vm.account.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
-    val story by vm.storyState.collectAsStateWithLifecycle()
+    val story by remember(vm) { vm.storyState.map { it.copy(files = emptyMap()) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(vm.storyState.value)
     val text by vm.text.collectAsStateWithLifecycle(); val media by vm.media.collectAsStateWithLifecycle()
     val visibility by vm.visibility.collectAsStateWithLifecycle(); val selected by vm.selectedUsers.collectAsStateWithLifecycle()
     val contacts by vm.contacts.collectAsStateWithLifecycle(); val query by vm.contactQuery.collectAsStateWithLifecycle()
@@ -270,7 +367,8 @@ internal fun NewPostScreen(vm: ProfileModuleViewModel, onDone: () -> Unit) {
 
 @Composable
 internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () -> Unit) {
-    val story by vm.storyState.collectAsStateWithLifecycle()
+    val story by remember(vm) { vm.storyState.map { it.copy(files = emptyMap()) }.distinctUntilChanged() }
+        .collectAsStateWithLifecycle(vm.storyState.value)
     val account by vm.account.collectAsStateWithLifecycle()
     var currentId by rememberSaveable(story.account, id) { mutableIntStateOf(id) }
     val available = if (story.account == account.profile?.id && account.authenticated) story.posts else emptyList()
@@ -279,7 +377,7 @@ internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () 
         val index = available.indexOfFirst { it.id == currentId }
         available.getOrNull(index + delta)?.takeIf { index >= 0 }?.let { currentId = it.id }
     }
-    var confirmDelete by remember { mutableStateOf<Boolean?>(null) }
+    var confirmDelete by remember(currentId) { mutableStateOf<Boolean?>(null) }
     var footerHeight by remember(id) { mutableIntStateOf(0) }
     val footerPadding = with(LocalDensity.current) { footerHeight.toDp() }
     var controls by rememberSaveable(id) { mutableStateOf(true) }
@@ -288,7 +386,13 @@ internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () 
         vm.stories.open(openedId)
         onStopOrDispose { vm.stories.close(openedId) }
     }
-    LaunchedEffect(post?.file?.fileId) { post?.file?.let { vm.stories.download(it.fileId) }; post?.thumbnail?.let { vm.stories.download(it.fileId) } }
+    LaunchedEffect(post?.file?.fileId, post?.thumbnail?.fileId) {
+        post?.let { item ->
+            listOfNotNull(item.file, item.thumbnail).distinctBy { it.fileId }
+                .filter { it.localPath == null }.forEach { vm.stories.download(it.fileId) }
+        }
+    }
+
     if (post == null) {
         Column(Modifier.padding(24.dp)) {
             Text(story.error ?: "This Telegram profile Story is unavailable.", color = DefaultDesign.colors.secondary)
@@ -307,21 +411,15 @@ internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () 
         if (added) window?.addFlags(flag)
         onDispose { if (added) window?.clearFlags(flag) }
     }
-    val file = post.file?.let { story.files[it.fileId] ?: it }
-    val thumb = post.thumbnail?.let { story.files[it.fileId] ?: it }
-    Box(Modifier.fillMaxSize().excludeModuleGestures()) {
-        key(post.id, post.chat) {
-            val mediaPath = file?.localPath
-            if (post.video && file != null && mediaPath != null) VideoMedia(mediaPath, file.fileId, false, PaddingValues(bottom = footerPadding),
-                Modifier.storyVideoGestures(post.id, ::navigate, onBack))
-            else {
-                val path = file?.localPath ?: thumb?.localPath
-                val decoded by produceState<DecodedMediaImage?>(null, path, post.chat) { value = path?.let { MediaImages.load(it, 2048, post.chat) } }
-                ZoomableImage(decoded, post.width, post.height, if (!post.video) file?.localPath else null, post.id,
-                    "Telegram Story", if (post.video) "Downloading video…" else "Downloading photo…", { controls = !controls }, onBack, ::navigate)
-            }
-        }
-        if (controls || post.video) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = 280.dp)
+    val file = StoryViewerFile(vm.stories, post.file)
+    val thumb = StoryViewerFile(vm.stories, post.thumbnail)
+    val settings = LocalAppearance.current
+    Box(Modifier.fillMaxSize().background(profileCanvas()).excludeModuleGestures().testTag("personal_story_viewer")) {
+        PersonalStoryMedia(post, file?.localPath, thumb?.localPath, controls, PaddingValues(bottom = footerPadding),
+            { controls = !controls }, onBack, ::navigate)
+        AnimatedVisibility(controls, Modifier.align(Alignment.BottomCenter), enter = VectorMotionSpec.lockEnter(settings),
+            exit = VectorMotionSpec.lockExit(settings)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = 240.dp)
             .onSizeChanged { footerHeight = it.height }.background(DefaultDesign.colors.base.copy(alpha = .84f)).verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val date = remember(post.date) { DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM).withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(post.date)) }
@@ -331,13 +429,15 @@ internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () 
                 Text(post.caption, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyLarge)
             }
             story.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (file?.localPath == null) DefaultAction("Download / retry", { post.file?.let { vm.stories.download(it.fileId, force = true) } }, compact = true)
-            if (available.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DefaultAction("Previous", { navigate(-1) }, compact = true, enabled = available.indexOf(post) > 0)
-                DefaultAction("Next", { navigate(1) }, compact = true, enabled = available.indexOf(post) < available.lastIndex)
+            if (file?.localPath == null && post.file != null) DefaultAction("Retry media",
+                { vm.stories.download(post.file.fileId, force = true) }, compact = true)
+        }
+        }
+        AnimatedVisibility(controls, Modifier.align(Alignment.TopEnd), enter = VectorMotionSpec.lockEnter(settings),
+            exit = VectorMotionSpec.lockExit(settings)) {
+            key(story.account, post.id) {
+                StoryViewerActions(vm.stories, post, file?.localPath != null, story.account, story.posting) { confirmDelete = it }
             }
-            if (post.canRemove) DefaultAction("Remove from profile", { confirmDelete = false }, compact = true, enabled = !story.posting)
-            if (post.canDelete) DefaultAction("Delete Story", { confirmDelete = true }, destructive = true, compact = true, enabled = !story.posting)
         }
         confirmDelete?.let { delete -> DefaultDialog(if (delete) "Delete Telegram Story?" else "Remove from profile?", { confirmDelete = null }) {
             Text(if (delete) "Permanently delete this Story from Telegram?" else "Make this Story private after expiration by removing it from your Telegram profile?", color = DefaultDesign.colors.secondary)
@@ -348,11 +448,93 @@ internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () 
 }
 
 @Composable
-private fun PostImage(path: String?, account: Long, modifier: Modifier, fallback: String) {
+private fun StoryViewerFile(stories: TelegramStories, initial: com.vector.core.profile.ProfilePhoto?): com.vector.core.profile.ProfilePhoto? {
+    if (initial == null) return null
+    val file by remember(stories, initial) { stories.observeFile(initial) }.collectAsStateWithLifecycle(initial)
+    return file
+}
+
+@Composable
+internal fun PersonalStoryMedia(post: TelegramPost, filePath: String?, thumbnailPath: String?, controls: Boolean,
+    videoPadding: PaddingValues, onTap: () -> Unit, onBack: () -> Unit, navigate: (Int) -> Unit) {
+    key(post.id, post.chat) {
+        if (post.video && filePath != null && post.file != null) {
+            VideoMedia(filePath, post.file.fileId, false, videoPadding, showControls = controls,
+                sourceWidth = post.width, sourceHeight = post.height, onTap = onTap, onClose = onBack, onNavigate = navigate)
+        } else {
+            val path = filePath ?: thumbnailPath
+            val decoded by produceState<DecodedMediaImage?>(null, path, post.chat) { value = path?.let { MediaImages.load(it, 2048, post.chat) } }
+            ZoomableImage(decoded, post.width, post.height, filePath.takeUnless { post.video }, post.id, "Telegram Story",
+                if (post.video) "Downloading video…" else "Downloading photo…", onTap, onBack, navigate, showControls = controls)
+        }
+    }
+}
+
+@Composable
+private fun StoryViewerActions(stories: TelegramStories, post: TelegramPost, downloaded: Boolean, account: Long,
+    busy: Boolean, confirm: (Boolean) -> Unit) {
     val context = LocalContext.current
-    val decoded by produceState<DecodedMediaImage?>(null, path, account) {
-        value = path?.let { MediaImages.load(it, 320, account) ?: if (fallback == "Video")
-            MediaImages.loadVideoUri(context, Uri.fromFile(java.io.File(it)).toString(), account, 320) else null }
+    val scope = rememberCoroutineScope()
+    val mime = if (post.video) "video/mp4" else "image/jpeg"
+    val name = "Default Story ${post.id}.${if (post.video) "mp4" else "jpg"}"
+    var menu by remember(post.id) { mutableStateOf(false) }
+    var exporting by remember(account, post.id) { mutableStateOf(false) }
+    fun toast(message: String) = android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument(mime)) { destination ->
+        if (destination != null && !post.protected) scope.launch {
+            exporting = true
+            try {
+                val path = stories.export(post)?.localPath ?: error("Story unavailable")
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(destination)?.use { out ->
+                        java.io.File(path).inputStream().use { input ->
+                            copyDocumentBytes(input, out) { check(stories.state.value.account == account) }
+                        }
+                    } ?: error("Destination unavailable")
+                }
+                toast("Story saved")
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { toast("Unable to save this Story") }
+            finally { exporting = false }
+        }
+    }
+    Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (!post.protected && post.file != null) {
+            ProfileAction(VectorIcons.Share, "Share Story", {
+                exporting = true
+                scope.launch {
+                    try {
+                        val path = stories.export(post)?.localPath ?: error("Story unavailable")
+                        check(stories.state.value.account == account)
+                        val uri = TelegramContentProvider.storyUri(context, path, name, mime)
+                        val intent = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        intent.clipData = ClipData.newRawUri("Story", uri)
+                        context.startActivity(Intent.createChooser(intent, "Share Story"))
+                    } catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { toast("Unable to share this Story") }
+                    finally { exporting = false }
+                }
+            }, Modifier.width(48.dp), enabled = downloaded && !exporting)
+            ProfileAction(VectorIcons.Download, "Save Story", {
+                if (downloaded) save.launch(name) else stories.download(post.file.fileId, force = true)
+            }, Modifier.width(48.dp), enabled = !exporting)
+        }
+        if (post.canRemove || post.canDelete) Box {
+            ProfileAction(Icons.Default.MoreVert, "Story actions", { menu = true }, Modifier.width(48.dp))
+            DefaultActionMenu(menu, { menu = false }) {
+                if (post.canRemove) DefaultAction("Remove from profile", { menu = false; confirm(false) }, compact = true, enabled = !busy)
+                if (post.canDelete) DefaultAction("Delete Story", { menu = false; confirm(true) }, destructive = true, compact = true, enabled = !busy)
+            }
+        }
+    }
+}
+@Composable
+private fun PostImage(path: String?, account: Long, modifier: Modifier, fallback: String, edge: Int) {
+    val context = LocalContext.current
+    val decoded by produceState<DecodedMediaImage?>(null, path, account, edge) {
+        value = path?.let { MediaImages.load(it, edge, account) ?: if (fallback == "Video")
+            MediaImages.loadVideoUri(context, Uri.fromFile(java.io.File(it)).toString(), account, edge) else null }
     }
     Box(modifier, contentAlignment = Alignment.Center) {
         val image = decoded

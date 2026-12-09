@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
@@ -26,6 +27,7 @@ internal fun ProfileIdentityPager(identities: List<ProfileIdentity>, selected: S
     val pager = rememberPagerState(initialPage = identities.indexOfFirst { it.key.saveKey == selected }.coerceAtLeast(0), pageCount = { identities.size })
     val appearance = LocalAppearance.current
     val scope = rememberCoroutineScope()
+    val pageState = rememberSaveableStateHolder()
     val keys = remember(identities) { identities.map { it.key.saveKey } }
     // Reorders/disconnections restore the selected identity rather than its old numeric index.
     LaunchedEffect(keys) {
@@ -54,7 +56,8 @@ internal fun ProfileIdentityPager(identities: List<ProfileIdentity>, selected: S
         }
         HorizontalPager(state = pager, key = { identities[it].key.saveKey }, userScrollEnabled = identities.size > 1,
             modifier = Modifier.weight(1f).then(if (identities.size > 1) Modifier.excludeModuleGestures() else Modifier)) { index ->
-            key(identities[index].key.saveKey) { page(identities[index]) }
+            val identity = identities[index]
+            pageState.SaveableStateProvider(identity.key.saveKey) { page(identity) }
         }
     }
 }

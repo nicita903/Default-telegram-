@@ -59,6 +59,27 @@ class DefaultBenchmark {
             device.swipe(x, profile.top + profile.height() / 4, x, profile.bottom - profile.height() / 6, 36)
         }
     }
+    @Test fun myProfileScrollingAndSwitching() = frames("my-profile") {
+        repeat(3) {
+            swipeList("personal_profile_grid", 2)
+            val grid = requireNode("personal_profile_grid").visibleBounds
+            device.swipe(grid.right - grid.width() / 6, grid.centerY(), grid.left + grid.width() / 6, grid.centerY(), 24)
+            device.swipe(grid.left + grid.width() / 6, grid.centerY(), grid.right - grid.width() / 6, grid.centerY(), 24)
+        }
+    }
+    @Test fun myProfileNavigationAndStoryViewer() = frames("my-profile", iterations = 3) {
+        repeat(4) {
+            swipeList("personal_profile_grid", 1)
+            val grid = requireNode("personal_profile_grid").visibleBounds
+            device.click(grid.left + grid.width() / 4, grid.centerY())
+            val viewer = requireNode("personal_story_viewer").visibleBounds
+            device.click(viewer.centerX(), viewer.centerY())
+            device.swipe(viewer.right - viewer.width() / 5, viewer.centerY(), viewer.left + viewer.width() / 5, viewer.centerY(), 24)
+            device.pressBack()
+            device.pressBack()
+            requireNotNull(device.wait(Until.findObject(By.text("Open fixture profile")), 5000)).click()
+        }
+    }
     @Test fun animatedMedia() = frames("animations") {
         swipeList("message_list", 3)
         android.os.SystemClock.sleep(1200)

@@ -101,7 +101,7 @@ private fun ContactPresence(presence: State<ConversationSubtitle>) {
 }
 
 @Composable
-private fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String? = null) {
+internal fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String? = null) {
     val colors = DefaultDesign.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {

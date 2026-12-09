@@ -83,11 +83,12 @@ class PerformanceFixtureActivity : ComponentActivity() {
             val messageList = rememberLazyListState()
             val usesImages = scenario in listOf("photos", "animations")
             val usesProfile = scenario == "contact-profile"
+            val usesPersonalProfile = scenario == "my-profile"
             val usesMedia = usesImages || scenario == "links-documents"
-            var ready by remember { mutableStateOf(!usesImages && !usesProfile) }
+            var ready by remember { mutableStateOf(!usesImages && !usesProfile && !usesPersonalProfile) }
             var profilePhotos by remember { mutableStateOf(emptyList<TelegramMedia>()) }
             LaunchedEffect(runToken, ready) {
-                if (runToken != null && ready && !usesProfile) {
+                if (runToken != null && ready && !usesProfile && !usesPersonalProfile) {
                     delay(2000)
                     val list = if (chatListScenario) chatList else messageList
                     check(list.layoutInfo.totalItemsCount > 0)
@@ -130,7 +131,7 @@ class PerformanceFixtureActivity : ComponentActivity() {
             }
             BackHandler(chat != null) { chat?.let(chats::leave); chat = null }
             LaunchedEffect(scenario) {
-                if (usesProfile) {
+                if (usesProfile || usesPersonalProfile) {
                     profilePhotos = withContext(Dispatchers.IO) { mediaFixtures(animated = false) }
                     ready = true
                 }
@@ -162,6 +163,8 @@ class PerformanceFixtureActivity : ComponentActivity() {
                         .semantics { testTagsAsResourceId = true }.then(if (ready) Modifier.testTag("performance_fixture") else Modifier)) {
                         val selected = chat
                         when {
+                            usesPersonalProfile && ready -> PersonalProfileFixture(profilePhotos)
+                            usesPersonalProfile -> Unit
                             usesProfile && ready -> ProfileFixture(profilePhotos)
                             usesProfile -> Unit
                             scenario == "appearance" -> InteractivePersonalizationPage(preferences, {}, "")
