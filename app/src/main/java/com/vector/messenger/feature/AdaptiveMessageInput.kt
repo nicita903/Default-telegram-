@@ -8,7 +8,6 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -86,7 +85,6 @@ fun AdaptiveMessageInput(
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val settings = LocalAppearance.current
     val colors = DefaultDesign.colors
-    val sendLift = remember { androidx.compose.animation.core.Animatable(0f) }
     val sendScope = rememberCoroutineScope()
     val showSend = editing || value.text.isNotEmpty() || attachmentName != null
     val showMic = !showSend || recording
@@ -224,13 +222,13 @@ fun AdaptiveMessageInput(
                         .background(draftFill)
                         .padding(horizontal = if (value.text.isEmpty()) 0.dp else MessageBubbleMetrics.horizontalPadding) else Modifier)
                         .focusProperties { canFocus = active && (editorVisible || editingRequested || imeVisible) }
-                        .graphicsLayer { translationY = -8.dp.toPx() * sendLift.value; alpha = 1f - .18f * sendLift.value }.testTag("message_composer").focusRequester(focus).pointerInput(chatId) {
+                        .testTag("message_composer").focusRequester(focus).pointerInput(chatId) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                             if (emojiOpen) { keyboardHandoff = true; emojiOpen = false; keyboard?.show() }
                         }
                     }.semantics { contentDescription = if (editing) "Edit message" else "Message" },
-                    textStyle = textStyle, cursorBrush = SolidColor(if (sendLift.value > .01f) androidx.compose.ui.graphics.Color.Transparent else colors.accent), singleLine = false, minLines = 1, maxLines = 6,
+                    textStyle = textStyle, cursorBrush = SolidColor(colors.accent), singleLine = false, minLines = 1, maxLines = 6,
                     onTextLayout = { editorLayout = it },
                     visualTransformation = customEmojiTransformation(value, if (mediaVm != null) emojiMedia.keys else emptySet()),
                     readOnly = !enabled || recording || (editing && busy),
@@ -263,11 +261,6 @@ fun AdaptiveMessageInput(
                     if (!showMic) Box(Modifier.fillMaxSize().graphicsLayer { alpha = actionAlpha.value }) {
                         ComposerControl(if (editing) VectorIcons.Check else VectorIcons.Send,
                             if (editing) "Save message edit" else if (live) "Send message" else "Send demo message", {
-                                if (settings.composer.style == ComposerStyle.Message && VectorMotionSpec.strength(settings) > 0f) sendScope.launch {
-                                    sendLift.stop()
-                                    sendLift.animateTo(.4f * VectorMotionSpec.strength(settings), tween(VectorMotionSpec.duration(110, settings), easing = ChatMotion.easing))
-                                    sendLift.animateTo(0f, ChatMotion.fade(settings))
-                                }
                                 onSubmit()
                             },
                             enabled = enabled && !busy && !recording && (value.text.isNotBlank() || (!editing && attachmentName != null)), emphasized = true, customColor = settings.composer.send)
@@ -284,7 +277,7 @@ fun AdaptiveMessageInput(
         }
     }
     // This is the second child of the owning Column, below the persistent editor.
-    ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, { keyboardHandoff = false },
+    ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, libraryOpen && returnToEmoji, { keyboardHandoff = false },
         onTab = { if (it == 0) openEmoji() else openLibrary(it) }, chatId = chatId,
         onInsert = { emoji, id -> if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id)) },
         onBounds = { compactBounds = it })

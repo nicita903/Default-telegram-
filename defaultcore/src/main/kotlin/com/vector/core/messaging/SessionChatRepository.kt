@@ -50,8 +50,7 @@ class SessionChatRepository(
     private val access = mutableMapOf<Pair<Long, Boolean>, ChatUpdate.Access>()
     private var orderDirty = true
     private var ordered = emptyList<Pair<Long, ChatPosition>>()
-    private val window = mutableMapOf<Long, Message>()
-    private var messageOrder = emptyList<Long>()
+    private val window = java.util.TreeMap<Long, Message>()
     private val versions = mutableMapOf<Long, Long>()
     private val replaced = linkedSetOf<Long>()
     private var revision = 0L
@@ -156,7 +155,7 @@ class SessionChatRepository(
         if (message.chatId != retainedChat || message.id in replaced) return
         // Once newer pages have been evicted, don't stitch distant live messages onto old history.
         // The explicit Latest action restores a contiguous newest window from TDLib.
-        val newNewest = message.id !in window && message.id > (window.keys.maxOrNull() ?: 0)
+        val newNewest = message.id !in window && message.id > (window.lastEntry()?.key ?: 0)
         if (event && newNewest && !viewportNearLatest && window.size >= WINDOW) {
             atLatest = false
             historyState.update { it.copy(atLatest = false) }
@@ -170,14 +169,13 @@ class SessionChatRepository(
         window[message.id] = normalize(message).let { it.copy(senderName = access[it.senderId to false]?.displayName ?: it.senderName) }
     }
     private fun publishMessages(older: Boolean = false, newer: Boolean = false) {
-        // Reactions, read receipts and media progress do not change message ordering.
-        if (messageOrder.size != window.size || messageOrder.any { it !in window }) messageOrder = window.keys.sorted()
-        if (older && messageOrder.size > WINDOW) atLatest = false
-        if (messageOrder.size > WINDOW) {
-            messageOrder = if (!newer && (older || !atLatest)) messageOrder.take(WINDOW) else messageOrder.takeLast(WINDOW)
-            window.keys.retainAll(messageOrder.toHashSet())
+        // Keep IDs ordered at insertion so updates can publish without sorting the whole window.
+        if (older && window.size > WINDOW) atLatest = false
+        val preserveOlder = !newer && (older || !atLatest)
+        while (window.size > WINDOW) {
+            if (preserveOlder) window.pollLastEntry() else window.pollFirstEntry()
         }
-        val bounded = messageOrder.mapNotNull(window::get)
+        val bounded = window.values.toList()
         historyState.update { it.copy(atLatest = atLatest) }
         visibleReads.retainAll(window.keys)
         if (versions.size > WINDOW * 3) versions.keys.retainAll(window.keys)
@@ -248,7 +246,7 @@ class SessionChatRepository(
                 publishMessages()
             }
             is ChatUpdate.Deleted -> if (retainedChat == update.chatId) {
-                val low = window.keys.minOrNull() ?: 0L; val high = window.keys.maxOrNull() ?: Long.MAX_VALUE
+                val low = window.firstEntry()?.key ?: 0L; val high = window.lastEntry()?.key ?: Long.MAX_VALUE
                 val visible = window.keys.toSet()
                 update.ids.forEach { id -> revision++; versions[id] = revision; window.remove(id) }
                 update.preserved.filter { it.id in visible || it.id in low..high || (atLatest && it.id > high) }.forEach { put(it,event=false) }
@@ -256,7 +254,7 @@ class SessionChatRepository(
                 publishMessages()
             }
             is ChatUpdate.LocalCopiesChanged -> retainedChat?.takeIf { update.chatId == null || update.chatId == it }?.let { chat ->
-                val generation = historyGeneration; val startedAt = revision; val low = window.keys.minOrNull() ?: 0L; val high = window.keys.maxOrNull() ?: Long.MAX_VALUE
+                val generation = historyGeneration; val startedAt = revision; val low = window.firstEntry()?.key ?: 0L; val high = window.lastEntry()?.key ?: Long.MAX_VALUE
                 sessionScope?.launch {
                     try {
                         val local = client.preserved(chat,low,high,WINDOW)
@@ -345,7 +343,7 @@ class SessionChatRepository(
         fun result(stage: CoreHistoryStage, error: ProviderError? = null): RepositoryHistoryResult {
             val same = retainedChat == chatId && session == epoch
             return RepositoryHistoryResult(stage, history.value.takeIf { same && it.chatId == chatId } ?: HistoryState(chatId),
-                window.keys.minOrNull().takeIf { same }, window.keys.maxOrNull().takeIf { same }, error)
+                window.firstEntry()?.key.takeIf { same }, window.lastEntry()?.key.takeIf { same }, error)
         }
         if (!live) return result(CoreHistoryStage.Failed, ProviderError.AuthenticationRequired)
         if (command == HistoryCommand.Close) { closeConversation(chatId); return result(CoreHistoryStage.Canceled) }
@@ -464,7 +462,7 @@ class SessionChatRepository(
     }
     override fun loadNewer(chatId: Long) {
         if (!live || active != chatId || historyJob?.isActive == true || !history.value.hasNewer || history.value.initializing) return
-        val from = window.keys.maxOrNull() ?: return
+        val from = window.lastEntry()?.key ?: return
         val generation = historyGeneration
         val startedAt = revision
         historyJob = sessionScope?.launch {
@@ -495,7 +493,7 @@ class SessionChatRepository(
             historyState.value = HistoryState(chatId, hasMore = false, error = "Content unavailable in this client."); return
         }
         val generation = historyGeneration
-        val from = window.keys.minOrNull() ?: 0
+        val from = window.firstEntry()?.key ?: 0
         val startedAt = revision
         historyJob = sessionScope?.launch {
             historyState.update { it.copy(chatId = chatId, loading = true, atLatest = atLatest, error = null) }

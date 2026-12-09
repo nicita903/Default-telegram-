@@ -22,6 +22,13 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     buildFeatures { compose = true }
+    buildTypes.create("benchmark") {
+        initWith(buildTypes.getByName("release"))
+        signingConfig = signingConfigs.getByName("debug")
+        matchingFallbacks += "release"
+    }
+    sourceSets["benchmark"].java.srcDir("src/release/java")
+    sourceSets["benchmark"].assets.srcDir("src/androidTest/assets/stickers")
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/telegramAssets"))
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/firebaseAssets"))
     sourceSets["main"].res.srcDir(layout.buildDirectory.dir("generated/firebaseRes"))

@@ -21,7 +21,7 @@ import androidx.compose.ui.geometry.Size
 /** Shared measure/placement path for real input and the isolated appearance editor. */
 @Composable internal fun ComposerFrame(compactHeight: Int, expandedTextHeight: Int, progress: () -> Float,
     modifier: Modifier = Modifier, draftWidth: Int? = null, messageEditorVisible: Boolean = true,
-    keyboardHidden: Float = 0f, onGeometry: (Map<ComposerPart, Rect>) -> Unit = {}, content: @Composable () -> Unit) {
+    keyboardHidden: Float = 0f, onGeometry: ((Map<ComposerPart, Rect>) -> Unit)? = null, content: @Composable () -> Unit) {
     val a = LocalAppearance.current
     val c = a.composer
     val surface = c.background?.let { Color(it) } ?: DefaultDesign.colors.panel
@@ -70,7 +70,7 @@ import androidx.compose.ui.geometry.Size
             val rowY = if (c.draftBelow) 0 else editorHeight + spacing
             val editorX = width - inset - bubbleWidth
             return@Layout layout(width, height) {
-                onGeometry(buildMap {
+                onGeometry?.invoke(buildMap {
                     put(ComposerPart.Text, Rect(editorX.toFloat(), editorY.toFloat(), (editorX + bubbleWidth).toFloat(), (editorY + editorHeight).toFloat()))
                     parts.forEach { part -> val left = positions.getValue(part); put(part, Rect(left.toFloat(), rowY.toFloat(), (left + sizes.getValue(part)).toFloat(), (rowY + action).toFloat())) }
                 })
@@ -109,7 +109,7 @@ import androidx.compose.ui.geometry.Size
         val keyboard = children[4].measure(Constraints.fixed(0, 0))
         val y = blend((height - action) / 2, height - action - 2.dp.roundToPx())
         layout(width, height) {
-            val geometry = mutableMapOf(ComposerPart.Text to Rect(left.toFloat(), 0f, (left + editor.width).toFloat(), editorHeight.toFloat()))
+            val geometry = if (onGeometry != null) mutableMapOf(ComposerPart.Text to Rect(left.toFloat(), 0f, (left + editor.width).toFloat(), editorHeight.toFloat())) else null
             val below = c.style == ComposerStyle.Message && c.draftBelow
             editor.placeRelative(left, if (below) action else 0)
             parts.forEachIndexed { index, part ->
@@ -119,10 +119,10 @@ import androidx.compose.ui.geometry.Size
                     else -> width - edge - action
                 } else blend(compactPositions.getValue(part), expandedPositions.getValue(part))
                 buttons[index].placeRelative(x, if (below) 0 else y)
-                geometry[part] = Rect(x.toFloat(), y.toFloat(), (x + buttons[index].width).toFloat(), (y + action).toFloat())
+                geometry?.set(part, Rect(x.toFloat(), y.toFloat(), (x + buttons[index].width).toFloat(), (y + action).toFloat()))
             }
             keyboard.place(0, 0)
-            onGeometry(geometry)
+            if (geometry != null) onGeometry?.invoke(geometry)
         }
     }
 }

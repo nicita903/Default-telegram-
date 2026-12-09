@@ -37,14 +37,18 @@ import com.vector.messenger.R
 import com.vector.messenger.feature.LocalAppearance
 
 private class BackdropEffectCache {
-    private var radius = -1f
-    private var effect: BlurEffect? = null
-    fun at(value: Float): BlurEffect? {
-        if (value != radius) {
-            radius = value
-            effect = if (value > .01f) BlurEffect(value, value, TileMode.Clamp) else null
+    private val effects = arrayOfNulls<BlurEffect>(13)
+    private var radius = 0f
+    fun at(value: Float, maxRadius: Float): BlurEffect? {
+        if (maxRadius <= 0f || value <= 0f) return null
+        if (radius != maxRadius) {
+            effects.fill(null)
+            radius = maxRadius
         }
-        return effect
+        val step = (value / radius * effects.lastIndex + .5f).toInt().coerceIn(0, effects.lastIndex)
+        if (step == 0) return null
+        val stepRadius = radius * step / effects.lastIndex
+        return effects[step] ?: BlurEffect(stepRadius, stepRadius, TileMode.Clamp).also { effects[step] = it }
     }
 }
 private class FloatingBackdrop {
@@ -69,10 +73,10 @@ fun FloatingBackdropHost(content: @Composable () -> Unit) {
     val animated = animateFloatAsState(if (backdrop.windows > 0 && available) radius else 0f,
         VectorMotionSpec.transition(settings), label = "Floating backdrop")
     CompositionLocalProvider(LocalFloatingBackdrop provides backdrop) {
-        Box(Modifier.fillMaxSize().graphicsLayer {
+        Box(Modifier.fillMaxSize().then(if (available) Modifier.graphicsLayer {
             val value = maxOf(animated.value, explicitStrength * radius)
-            renderEffect = effects.at(if (available) value else 0f)
-        }) { content() }
+            renderEffect = effects.at(value, radius)
+        } else Modifier)) { content() }
     }
 }
 
@@ -153,6 +157,7 @@ private fun ConfigureFloatingWindow(progress: Float? = null) {
 fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> Unit, originBounds: Rect? = null,
     onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     val settings = LocalAppearance.current
+    val lightweightEffects = useLightweightEffects()
     val state = remember { MutableTransitionState(false) }
     state.targetState = visible
     val transition = updateTransition(state, label = "Floating workspace")
@@ -169,18 +174,20 @@ fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> U
                 Box(Modifier.matchParentSize().clickable(interactionSource = interaction, indication = null) { dismiss() })
                 val expandedHeight = maxHeight * .92f
                 val expandedWidth = (maxWidth - 24.dp).coerceAtLeast(1.dp)
-                val origin = originBounds?.takeIf { it.height > 0f && it.width > 0f }
-                val startHeight = origin?.let { with(density) { it.height.toDp() } }?.coerceAtMost(expandedHeight) ?: expandedHeight
-                val startWidth = origin?.let { with(density) { it.width.toDp() } }?.coerceAtMost(maxWidth) ?: expandedWidth
-                val height = startHeight + (expandedHeight - startHeight) * progress
-                val width = startWidth + (expandedWidth - startWidth) * progress
+                // Keep media grids at their final size on the lighter rendering path.
+                val origin = originBounds?.takeIf { !lightweightEffects && it.height > 0f && it.width > 0f }
+                val originScaleY = origin?.let { with(density) { it.height / expandedHeight.toPx().coerceAtLeast(1f) } }?.coerceIn(.35f, 1f)
+                val originScaleX = origin?.let { with(density) { it.width / expandedWidth.toPx().coerceAtLeast(1f) } }?.coerceIn(.35f, 1f)
                 val offset = if (origin != null && containerBounds != null) origin.center.y - containerBounds!!.center.y else 0f
                 // Preview dialogs register with this scoped host, blurring the workspace once.
-                Box(Modifier.width(width).height(height).graphicsLayer { translationY = offset * (1f - progress) }) { FloatingBackdropHost {
+                Box(Modifier.width(expandedWidth).height(expandedHeight).graphicsLayer { translationY = offset * (1f - progress) }) { FloatingBackdropHost {
                     Box(Modifier.fillMaxSize()
                         .graphicsLayer {
                             alpha = progress
-                            scaleX = (if (origin == null) .97f else .99f) + (if (origin == null) .03f else .01f) * progress; scaleY = scaleX
+                            val startScaleX = originScaleX ?: if (lightweightEffects) 1f else .97f
+                            val startScaleY = originScaleY ?: startScaleX
+                            scaleX = startScaleX + (1f - startScaleX) * progress
+                            scaleY = startScaleY + (1f - startScaleY) * progress
                             translationY = if (origin == null) with(density) { 12.dp.toPx() } * (1f - progress) else 0f
                         }.clip(RoundedCornerShape(24.dp))
                         .background(if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = if (LocalFlatSurfaces.current) 1f else .94f))) {

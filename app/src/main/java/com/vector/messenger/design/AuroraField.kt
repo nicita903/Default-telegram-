@@ -44,7 +44,7 @@ fun AuroraField(modifier: Modifier = Modifier, static: Boolean = false) {
     val appearance = LocalAppearance.current
     var active by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     androidx.lifecycle.compose.LifecycleStartEffect(Unit) { active = true; onStopOrDispose { active = false } }
-    val moving = !static && active && !appearance.reducedMotion && appearance.intensity > 0
+    val moving = !static && active && !appearance.reducedMotion && appearance.intensity > 0 && !useLightweightEffects()
     val drift = if (moving) rememberInfiniteTransition(label = "Aurora field").animateFloat(
         initialValue = 0f, targetValue = 1f,
         animationSpec = infiniteRepeatable(tween(DriftMillis, easing = LinearEasing), RepeatMode.Reverse),

@@ -31,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -66,15 +67,17 @@ import kotlin.math.max
 import com.vector.messenger.telegram.contextActions
 
 @Composable
-fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel) {
+fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel, scrollState: androidx.compose.foundation.lazy.LazyListState? = null) {
     val session by viewModel.status.collectAsStateWithLifecycle()
     key(session.session) {
-        CompositionLocalProvider(LocalExpressions provides if (session.live) viewModel.expressions else null) { ConversationContent(chatId, viewModel) }
+        CompositionLocalProvider(LocalExpressions provides if (session.live) viewModel.expressions else null) {
+            ConversationContent(chatId, viewModel, scrollState)
+        }
     }
 }
 
 @Composable
-private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
+private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollState: androidx.compose.foundation.lazy.LazyListState?) {
     val allMessages by viewModel.messages.collectAsStateWithLifecycle()
     val chats by viewModel.chats.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -125,7 +128,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     var qualityName by rememberSaveable(chatId, status.session) { mutableStateOf(PhotoQuality.STANDARD.name) }
     val photoQuality = PhotoQuality.valueOf(qualityName)
     var photoAccessError by remember(chatId, status.session) { mutableStateOf<String?>(null) }
-    val listState = key(chatId, status.session) { rememberLazyListState() }
+    val listState = scrollState ?: key(chatId, status.session) { rememberLazyListState() }
     var composerHeight by remember(chatId, status.session) { mutableIntStateOf(0) }
     var composerChromeHeight by remember(chatId, status.session) { mutableIntStateOf(0) }
     val headerInset = LocalConversationHeaderInset.current
@@ -222,8 +225,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         onStopOrDispose { viewModel.leave(chatId) }
     }
     val visibilityMessages by rememberUpdatedState(newestFirst)
-    val visibilityIds by rememberUpdatedState(remember(messages) { messages.map { it.id } })
-    val visibilityIdSet by rememberUpdatedState(remember(messages) { messages.map { it.id }.toSet() })
+    val messageIds = remember(messages) { messages.map { it.id } }
+    val visibilityIds by rememberUpdatedState(messageIds)
+    val visibilityIdSet by rememberUpdatedState(remember(messageIds) { messageIds.toHashSet() })
     val visibilityHistory by rememberUpdatedState(history)
     val visibilityLive by rememberUpdatedState(status.live)
     val conversationLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
@@ -234,13 +238,22 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                 val page = visibilityHistory
                 val layout = listState.layoutInfo
                 val ready = !autoScroll.restoring && autoScroll.positionedIds == visibilityIds && !page.initializing && (page.chatId == null || page.chatId == chatId)
-                val ids = if (!ready) emptyList() else layout.visibleItemsInfo
-                    .filter { val visible = conversationVisiblePixels(it.offset, it.size, layout.viewportStartOffset, layout.viewportEndOffset, visibleTop.toInt(), composerHeight)
-                        val readableHeight = minOf(it.size, (layout.viewportEndOffset - layout.viewportStartOffset - visibleTop.toInt() - composerHeight).coerceAtLeast(1))
-                        readableHeight > 0 && visible.toFloat() / readableHeight >= .65f }
-                    .mapNotNull { item -> (item.key as? Long)?.takeIf { it in visibilityIdSet } }
+                val bottom = composerHeight
+                val top = visibleTop.toInt()
+                val readableViewport = (layout.viewportEndOffset - layout.viewportStartOffset - top - bottom).coerceAtLeast(1)
+                var oldestVisibleIndex = -1
+                val ids = if (!ready) emptyList() else buildList {
+                    for (item in layout.visibleItemsInfo) {
+                        val visible = conversationVisiblePixels(item.offset, item.size, layout.viewportStartOffset, layout.viewportEndOffset, top, bottom)
+                        if (visible == 0) continue
+                        oldestVisibleIndex = maxOf(oldestVisibleIndex, item.index)
+                        val readableHeight = minOf(item.size, readableViewport)
+                        val id = item.key as? Long
+                        if (id != null && id in visibilityIdSet && readableHeight > 0 && visible.toFloat() / readableHeight >= .65f) add(id)
+                    }
+                }
                 Triple(ids,
-                    visibilityLive && shouldPrefetchHistory(layout.visibleItemsInfo.filter { conversationVisiblePixels(it.offset,it.size,layout.viewportStartOffset,layout.viewportEndOffset,visibleTop.toInt(),composerHeight) > 0 }.maxOfOrNull { it.index } ?: -1,
+                    visibilityLive && shouldPrefetchHistory(oldestVisibleIndex,
                         current.size, ready, page.hasMore, page.loading, page.error != null),
                     ready && visibilityLive && ids.any { it == current.firstOrNull()?.id } && !page.loading && page.error == null && page.hasNewer)
             }.collect { (ids, older, newer) ->
@@ -288,10 +301,30 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         ChatMotion.fade(appearance), label = "Restored conversation")
     // Both keyboards share the measured dock. Exclude it from the wallpaper crop
     // so the image fits the same viewport throughout a keyboard-to-emoji handoff.
-    val wallpaperInputInset = with(LocalDensity.current) { (composerHeight - composerChromeHeight).coerceAtLeast(0).toDp() }
+    val density = LocalDensity.current
+    val lightweightEffects = useLightweightEffects()
+    val visibleStatusIds by remember(listState, visibleTop) {
+        derivedStateOf {
+            listState.layoutInfo.visibleItemsInfo.mapNotNullTo(HashSet()) { item ->
+                (item.key as? Long)?.takeIf { item.offset + item.size > visibleTop }
+            }
+        }
+    }
+    val chatPadding = remember(chatId, status.session, headerInset, density) {
+        object : PaddingValues {
+            override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = MessageBubbleMetrics.conversationMargin
+            override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = MessageBubbleMetrics.conversationMargin
+            override fun calculateTopPadding() = headerInset + 20.dp
+            override fun calculateBottomPadding() = with(density) { composerHeight.toDp() } + 20.dp
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxSize().conversationComposerBlur({ composerHeight.toFloat() }, { composerChromeHeight.toFloat() })) {
-    ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize().padding(bottom = wallpaperInputInset))
+    ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize().layout { measurable, constraints ->
+        val dockHeight = (composerHeight - composerChromeHeight).coerceIn(0, constraints.maxHeight)
+        val wallpaper = measurable.measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight - dockHeight))
+        layout(constraints.maxWidth, constraints.maxHeight) { wallpaper.place(0, 0) }
+    })
         Box(Modifier.fillMaxSize().designCanvas(colors.canvas).pointerInput(chatId) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -299,7 +332,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
             }
         }) {
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = historyAlpha.value }.conversationMessageDissolve().testTag("message_list"),
-            contentPadding = PaddingValues(start = MessageBubbleMetrics.conversationMargin, end = MessageBubbleMetrics.conversationMargin, top = headerInset + 20.dp, bottom = with(LocalDensity.current) { composerHeight.toDp() } + 20.dp)) {
+            contentPadding = chatPadding) {
             itemsIndexed(newestFirst, key = { _, it -> it.id }, contentType = { _, message -> if (message.isService) "service" else message.media?.kind ?: if (message.attachment != null) "attachment" else "text" }) { index, message ->
                 val outgoing = message.outgoing
                 val previous = newestFirst.getOrNull(index + 1)
@@ -310,7 +343,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                     MessageGrouping.position(previous, message, next)
                 }
                 val grouped = position == MessageGroupPosition.MIDDLE || position == MessageGroupPosition.LAST
-                Column(Modifier.animateItem(fadeInSpec = if (autoScroll.restoring) null else ChatMotion.fade(appearance),
+                Column(if (lightweightEffects) Modifier else Modifier.animateItem(
+                    fadeInSpec = if (autoScroll.restoring) null else ChatMotion.fade(appearance),
                     placementSpec = null, fadeOutSpec = ChatMotion.fade(appearance))) {
                 MessageDateSeparator(message.date, previous?.date)
                 if (history.chatId == chatId && history.unreadMessageId == message.id) {
@@ -321,8 +355,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                     if (!outgoing && chat?.kind == ChatKind.Group) { TelegramAvatar(message.senderName ?: chat.title, if (message.senderId != 0L) null else chat.photo, 28.dp, if (message.senderId != 0L) message.senderId else chat.id, user = message.senderId != 0L && !message.senderIsChat); Spacer(Modifier.width(8.dp)) }
                     Column {
                     if (!outgoing && !grouped && chat?.kind == ChatKind.Group) message.senderName?.let { Text(it, color = colors.accent, style = MaterialTheme.typography.labelSmall) }
-                    val statusVisible by remember(listState, message.id, visibleTop) {
-                        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == message.id && it.offset + it.size > visibleTop } }
+                    val statusVisible by remember(message.id, listState, visibleTop) {
+                        derivedStateOf { message.id in visibleStatusIds }
                     }
                     val bubbleCoordinates=remember(message.id) { arrayOfNulls<LayoutCoordinates>(1) }
                     val pressure=rememberMessagePressure(message.id)
@@ -375,8 +409,13 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
         }
     }
         androidx.compose.animation.AnimatedVisibility(visible = autoScroll.away || autoScroll.pending > 0 || !history.atLatest,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = with(LocalDensity.current) { composerHeight.toDp() } + 10.dp),
-            enter = VectorMotionSpec.searchEnter(LocalAppearance.current), exit = VectorMotionSpec.searchExit(LocalAppearance.current)) {
+            modifier = Modifier.align(Alignment.BottomCenter).layout { measurable, constraints ->
+                val bottom = (composerHeight + 10.dp.roundToPx()).coerceAtMost(constraints.maxHeight)
+                val button = measurable.measure(constraints.copy(minHeight = 0, maxHeight = constraints.maxHeight - bottom))
+                layout(button.width, constraints.constrainHeight(button.height + bottom)) { button.place(0, 0) }
+            },
+            enter = androidx.compose.animation.fadeIn(ChatMotion.fade(appearance)),
+            exit = androidx.compose.animation.fadeOut(ChatMotion.fade(appearance))) {
             Box(Modifier.clip(RoundedCornerShape(16.dp)).background(colors.raised.copy(alpha = .94f)).excludeModuleGestures()
                 .clickable(role = Role.Button, onClickLabel = "Go to latest messages") { autoScroll.latest() }.padding(horizontal = 14.dp, vertical = 9.dp)) {
                 Text(if (autoScroll.pending > 0) "↓ ${autoScroll.pending} new messages" else "↓ Latest messages", color = colors.accent, style = MaterialTheme.typography.labelLarge)

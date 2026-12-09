@@ -33,6 +33,9 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
     val headerPixels = with(LocalDensity.current) { com.vector.messenger.design.LocalConversationHeaderInset.current.toPx() }
     val scope = rememberCoroutineScope()
     val currentMessages by rememberUpdatedState(messages)
+    val messageIds = remember(messages) { messages.map { it.id } }
+    val currentMessageIds by rememberUpdatedState(messageIds)
+    val currentOrder by rememberUpdatedState(remember(messages) { messages.asReversed() })
     val currentHistory by rememberUpdatedState(history)
     val appearance by rememberUpdatedState(LocalAppearance.current)
     val paused by rememberUpdatedState(suspended)
@@ -72,7 +75,6 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
     }
     // Initial fresh chats are already index zero. On return restore by message ID, not an index
     // potentially shifted by newer messages. History loading remains bounded by the existing window.
-    val messageIds = remember(messages) { messages.map { it.id } }
     LaunchedEffect(chatId, session, messageIds, history.loading, history.hasMore, history.initializing, history.initialMessageId) {
         if (!control.restoring) return@LaunchedEffect
         if (messages.isEmpty() || (history.chatId != null && history.chatId != chatId) || history.initializing) return@LaunchedEffect
@@ -100,7 +102,7 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
         snapshotFlow { Triple(list.layoutInfo, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset, list.isScrollInProgress) }.collect { (layout, position, scrolling) ->
             layout.visibleItemsInfo.forEach { item -> (item.key as? Long)?.let { heights[it] = item.size } }
             while (heights.size > 160) heights.remove(heights.keys.first())
-            val ordered = currentMessages.asReversed()
+            val ordered = currentOrder
             var distance = position.second.toFloat()
             if (position.first > 0) {
                 for (index in 0 until position.first) {
@@ -113,10 +115,10 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
             near = position.first == 0 && position.second <= 1
             if (scrolling && scrollJob?.isActive != true) following = near
             val realLatest = near && currentHistory.atLatest
-            control.away = !realLatest
+            control.away = !currentHistory.atLatest || (distance > threshold && !scrollRequested && scrollJob?.isActive != true)
             vm.viewport(chatId, realLatest && !protectedUnread() && !control.restoring && !paused, scrolling)
             if (realLatest && !protectedUnread() && !control.restoring && !paused) { pendingIds.clear(); control.pending = 0 }
-            if (!control.restoring && ordered.isNotEmpty() && control.positionedIds == currentMessages.map { it.id }) {
+            if (!control.restoring && ordered.isNotEmpty() && control.positionedIds == currentMessageIds) {
                 val anchor = layout.visibleItemsInfo.firstOrNull { it.index == position.first }?.key as? Long
                 if (anchor != null) {
                     vm.scrollBookmarks[session to chatId] = ConversationBookmark(anchor, position.second, realLatest)
@@ -181,7 +183,7 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
                 if (com.vector.messenger.design.VectorMotionSpec.strength(appearance) == 0f) list.scrollToItem(0)
                 else if (list.firstVisibleItemIndex > 8) list.animateScrollToItem(0)
                 else {
-                    val ordered = currentMessages.asReversed()
+                    val ordered = currentOrder
                     var distance = list.firstVisibleItemScrollOffset.toFloat()
                     var known = true
                     for (index in 0 until list.firstVisibleItemIndex) {

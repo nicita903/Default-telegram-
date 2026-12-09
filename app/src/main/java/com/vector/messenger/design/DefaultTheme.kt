@@ -182,10 +182,12 @@ fun DefaultTheme(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalDefaultColors provides colors, LocalFlatSurfaces provides flat,
         LocalDensity provides Density(density.density, density.fontScale * appearance.typeScale / 100f)) {
         MaterialTheme(colorScheme = scheme, typography = AuroraTypography, shapes = AuroraShapes) {
+            GraphicsBudgetHost(enableSampling = appearance.glassBlur > 0) {
             FloatingBackdropHost {
             Box(Modifier.fillMaxSize().designCanvas()) {
                 if (!appearance.amoledBlack && appearance.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) AuroraField(Modifier.matchParentSize(), static = appearance.appBackground == AppBackground.Aurora)
                 content()
+            }
             }
             }
         }

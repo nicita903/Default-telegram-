@@ -39,7 +39,7 @@ import kotlin.math.roundToInt
 /** One inset owner below the editor; subtracts any IME/navigation space consumed by the parent. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replacingEmoji: Boolean,
+internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replacingEmoji: Boolean, behindLibrary: Boolean,
     onKeyboardReady: () -> Unit, onTab: (Int) -> Unit,
     chatId: Long, onInsert: (String, Long) -> Unit, onBounds: (Rect) -> Unit = {}) {
     val density = LocalDensity.current
@@ -51,7 +51,7 @@ internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replac
     val navigation = WindowInsets.navigationBars.getBottom(density)
     val source = WindowInsets.imeAnimationSource.getBottom(density)
     var lastIme by rememberSaveable(configuration.orientation, configuration.screenWidthDp, configuration.densityDpi) { mutableIntStateOf(0) }
-    val measured = max(destination, source)
+    val measured = if (destination > navigation) destination else source
     SideEffect {
         if (measured > navigation) lastIme = measured
     }
@@ -62,9 +62,10 @@ internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replac
         ime > navigation -> ime.toFloat()
         else -> fallback
     }
-    val height by animateFloatAsState(if (open || replacingEmoji) target else 0f,
+    val keepPanel = open || replacingEmoji || behindLibrary
+    val height by animateFloatAsState(if (keepPanel) target else 0f,
         ChatMotion.geometry(settings), label = "Emoji dock height")
-    val alpha by animateFloatAsState(if (open || replacingEmoji) 1f else 0f,
+    val alpha by animateFloatAsState(if (keepPanel && ime <= navigation) 1f else 0f,
         ChatMotion.fade(settings), label = "Emoji dock visibility")
     val ready by rememberUpdatedState(onKeyboardReady)
     LaunchedEffect(replacingEmoji, ime, destination) {
@@ -74,18 +75,18 @@ internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replac
         // A dismissed/failed keyboard request must not leave an empty permanent dock.
         if (replacingEmoji) { delay(1200); ready() }
     }
-    val reserved = if ((open && replacingKeyboard) || replacingEmoji) target else height
+    val reserved = if ((open && replacingKeyboard) || replacingEmoji || behindLibrary) target else height
     val inset = max(ime.toFloat(), reserved).roundToInt()
     val visibleHeight = with(density) { (reserved - max(ime, navigation)).coerceAtLeast(0f).toDp() }
     Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets(bottom = inset)).clipToBounds().excludeModuleGestures()
         .onGloballyPositioned { if (open && ime <= navigation && it.size.height > 0) onBounds(it.boundsInWindow()) }
         .testTag("composer_emoji_dock")) {
-        if (open || replacingEmoji || height > 1f) {
-            Box(Modifier.fillMaxWidth().height(visibleHeight).clipToBounds()) {
+        if (keepPanel || height > 1f) {
+            val panelColor = if (settings.amoledBlack) DefaultDesign.colors.base else DefaultDesign.colors.panel
+            Box(Modifier.fillMaxWidth().height(visibleHeight).clipToBounds().background(panelColor)) {
             Column(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
                 .height(with(density) { (target - navigation).coerceAtLeast(0f).toDp() })
-                .graphicsLayer { this.alpha = alpha }
-                .background(if (settings.amoledBlack) DefaultDesign.colors.base else DefaultDesign.colors.panel)
+                .graphicsLayer { this.alpha = if (ime <= navigation) alpha else 0f }
                 .then(if (!open || ime > navigation) Modifier.clearAndSetSemantics {} else Modifier)
                 .testTag("compact_emoji_panel")) {
                 Box(Modifier.weight(1f).padding(horizontal = 4.dp)) {
