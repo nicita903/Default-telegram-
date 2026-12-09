@@ -15,7 +15,8 @@ enum class SharedCategory(val label: String, val filter: String = "") {
 }
 data class ContactDetails(val chat: Long, val name: String, val user: Long? = null, val username: String? = null,
     val bio: String? = null, val phone: String? = null, val photo: ProfilePhoto? = null,
-    val kind: ChatKind = ChatKind.Contact, val protectedContent: Boolean = false, val muted: Boolean = false, val canMute: Boolean = true) { override fun toString() = "ContactDetails([redacted])" }
+    val kind: ChatKind = ChatKind.Contact, val protectedContent: Boolean = false, val muted: Boolean = false,
+    val canMute: Boolean = true, val canCall: Boolean = false) { override fun toString() = "ContactDetails([redacted])" }
 data class SharedLink(val url: String, val title: String? = null, val image: TelegramMedia? = null) { override fun toString() = "SharedLink([redacted])" }
 data class SharedEntry(val message: Message, val links: List<SharedLink> = emptyList()) {
     override fun toString() = "SharedEntry([redacted])"
@@ -46,7 +47,8 @@ class ContactLibraryRepository @Inject constructor(private val manager: TdlibCli
             full?.optJSONObject("bio")?.safeText("text")?.takeIf(String::isNotBlank),
             userJson?.safeText("phone_number")?.takeIf(String::isNotBlank),
             identity?.small ?: json.optJSONObject("photo")?.optJSONObject("small")?.let(manager::messagingPhoto),
-            kind, json.optBoolean("has_protected_content"), effectiveMute, user != account)
+            kind, json.optBoolean("has_protected_content"), effectiveMute, user != account,
+            canCall = user != null && user != account && full?.optBoolean("can_be_called") == true)
     }
     fun updated(details: ContactDetails, update: JSONObject): ContactDetails {
         val user = update.optJSONObject("user")
@@ -56,7 +58,8 @@ class ContactLibraryRepository @Inject constructor(private val manager: TdlibCli
                 phone = user.safeText("phone_number").takeIf(String::isNotBlank))
         }
         if (update.optLong("user_id") == details.user) update.optJSONObject("user_full_info")?.let {
-            return details.copy(bio = it.optJSONObject("bio")?.safeText("text")?.takeIf(String::isNotBlank))
+            return details.copy(bio = it.optJSONObject("bio")?.safeText("text")?.takeIf(String::isNotBlank),
+                canCall = details.canMute && it.optBoolean("can_be_called"))
         }
         return details
     }

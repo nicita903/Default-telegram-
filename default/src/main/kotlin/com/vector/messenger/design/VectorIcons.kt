@@ -51,6 +51,12 @@ object VectorIcons {
     } }
     val Microphone by lazy { icon("Microphone") { moveTo(9f, 11f); lineTo(9f, 5f); curveTo(9f, 1f, 15f, 1f, 15f, 5f); lineTo(15f, 11f); curveTo(15f, 15f, 9f, 15f, 9f, 11f); moveTo(6f, 10f); curveTo(6f, 20f, 18f, 20f, 18f, 10f); moveTo(12f, 18f); lineTo(12f, 22f); moveTo(8f, 22f); lineTo(16f, 22f) } }
     val Minus by lazy { icon("Decrease") { moveTo(6f, 12f); lineTo(18f, 12f) } }
+    val Muted by lazy { icon("Notifications muted") {
+        moveTo(14f, 20f); quadTo(12f, 23f, 10f, 20f)
+        moveTo(7f, 8f); lineTo(7f, 13f); lineTo(4f, 17f); lineTo(17f, 17f)
+        moveTo(10f, 4f); curveTo(14f, 1f, 17f, 5f, 17f, 8f); lineTo(17f, 12f)
+        moveTo(3f, 3f); lineTo(21f, 21f)
+    } }
     private fun icon(name: String, block: PathBuilder.() -> Unit) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
         path(fill = null, stroke = SolidColor(Color.Black), strokeLineWidth = 1.7f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round, pathBuilder = block)
     }.build()

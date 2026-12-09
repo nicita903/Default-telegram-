@@ -1,0 +1,131 @@
+package com.vector.messenger
+
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.*
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import com.vector.core.*
+import com.vector.core.auth.*
+import com.vector.core.media.*
+import com.vector.messenger.design.DefaultTheme
+import com.vector.messenger.feature.media.MediaViewModel
+import com.vector.messenger.feature.profile.ContactCategoryState
+import com.vector.messenger.feature.profile.ContactProfileContent
+import com.vector.messenger.feature.profile.ContactProfileState
+import com.vector.messenger.telegram.ContactDetails
+import com.vector.messenger.telegram.SharedCategory
+import com.vector.messenger.telegram.SharedEntry
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class ContactProfileRefinementUiTest {
+    @get:Rule val compose = createComposeRule()
+    private val details = mutableStateOf(ContactDetails(1, "Fixture Contact", 2, "fixture_handle",
+        "A fixture bio", "12025550123"))
+    private var returned = false
+    private var paginated = false
+    private val scrolls = List(SharedCategory.entries.size) { LazyListState() }
+
+    @Test fun headerOwnsNoHorizontalPagingAndStaysStillDuringAContentDrag() {
+        open()
+        val name = compose.onNodeWithText("Fixture Contact")
+        val original = name.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("contact_profile_header").performTouchInput { swipeLeft() }
+        compose.onNodeWithText("All").assertIsSelected()
+        val pager = compose.onNodeWithTag("contact_profile_pager")
+        compose.mainClock.autoAdvance = false
+        try {
+            pager.performTouchInput {
+                down(Offset(width * .86f, height * .5f))
+                moveTo(Offset(width * .42f, height * .5f), delayMillis = 180)
+            }
+            compose.mainClock.advanceTimeBy(32)
+            assertEquals(original, name.fetchSemanticsNode().boundsInRoot)
+            pager.performTouchInput {
+                moveTo(Offset(width * .10f, height * .5f), delayMillis = 60)
+                up()
+            }
+        } finally { compose.mainClock.autoAdvance = true }
+        compose.onNodeWithText("Media").assertIsSelected()
+        assertEquals(original, name.fetchSemanticsNode().boundsInRoot)
+    }
+
+    @Test fun verticalScrollPinsTabsAndCategoryListsRestoreTheirPositions() {
+        open()
+        val tabs = compose.onNodeWithTag("contact_profile_categories")
+        val initialTop = tabs.fetchSemanticsNode().boundsInRoot.top
+        val pager = compose.onNodeWithTag("contact_profile_pager")
+        pager.performTouchInput { swipeUp() }
+        val pinnedTop = tabs.fetchSemanticsNode().boundsInRoot.top
+        assertTrue(pinnedTop < initialTop)
+        compose.onNodeWithText("Media").performClick().assertIsSelected()
+        val media = compose.onNodeWithTag("contact_profile_page_Media")
+        media.performScrollToIndex(8)
+        compose.runOnIdle { assertTrue(paginated) }
+        val list = scrolls[SharedCategory.Media.ordinal]
+        val position = compose.runOnIdle { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }
+        compose.onNodeWithText("Circles").performClick().assertIsSelected()
+        compose.onNodeWithText("Media").performClick().assertIsSelected()
+        assertEquals(position, compose.runOnIdle { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset })
+        assertEquals(pinnedTop, tabs.fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test fun iconOnlyActionsAndViewAllWork() {
+        open()
+        compose.onNodeWithText("Message").assertDoesNotExist()
+        compose.onNodeWithText("Mute").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Mute notifications").performClick()
+        compose.onNodeWithContentDescription("Unmute notifications").assertExists()
+        compose.onNodeWithContentDescription("Copy username").assertHasClickAction()
+        compose.onNodeWithContentDescription("Message").performClick()
+        compose.runOnIdle { assertTrue(returned) }
+        val overview = compose.onNodeWithTag("contact_profile_page_All")
+        overview.performScrollToNode(hasText("View All →"))
+        compose.onAllNodesWithText("View All →").onFirst().performClick()
+        compose.onNodeWithText("Media").assertIsSelected()
+    }
+
+    private fun open() {
+        val pages = SharedCategory.entries.filterNot { it == SharedCategory.All }.associateWith { category ->
+            val entries = if (category in listOf(SharedCategory.Media, SharedCategory.Circles)) List(30) { index ->
+                val type = if (category == SharedCategory.Media) MediaKind.Photo else MediaKind.VideoNote
+                SharedEntry(Message(index + 1L, 1, "", "12:00", Delivery.Received,
+                    media = TelegramMedia(type, MediaFile(index + 1), "Fixture photo", "image/jpeg")))
+            } else emptyList()
+            ContactCategoryState(entries, loaded = true, more = category == SharedCategory.Media)
+        }
+        compose.setContent {
+            val scope = rememberCoroutineScope()
+            val media = remember { MediaViewModel(MediaRepository(FixtureAuth(), FixtureFiles(), scope)) }
+            val presence = remember { mutableStateOf(ConversationSubtitle("online", online = true)) }
+            DefaultTheme {
+                ContactProfileContent(1, ContactProfileState(chat = 1, details = details.value, pages = pages),
+                    presence, media, Color.Black, onClose = { returned = true }, onSearch = {},
+                    onMute = { details.value = details.value.copy(muted = !details.value.muted) },
+                    onRefresh = {}, onLoad = { category, _ -> if (category == SharedCategory.Media) paginated = true },
+                    listStates = scrolls)
+            }
+        }
+    }
+
+    private class FixtureAuth : AuthenticationRepository {
+        override val state = MutableStateFlow(AuthState(AuthStep.Ready))
+        override fun start() = Unit
+        override suspend fun submit(action: AuthAction) = Unit
+    }
+
+    private class FixtureFiles : TelegramFileClient {
+        override val updates = MutableSharedFlow<MediaEvent>()
+        override suspend fun downloads(offset: String) = DownloadPage(emptyList(), "")
+        override suspend fun start(item: MediaItem, managed: Boolean, priority: Int) = item.media.file
+        override suspend fun pause(id: Int, managed: Boolean) = Unit
+        override suspend fun remove(id: Int) = Unit
+        override suspend fun validate(file: MediaFile) = file
+        override suspend fun exportFile(item: MediaItem): MediaFile? = null
+    }
+}

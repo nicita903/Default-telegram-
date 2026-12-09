@@ -48,6 +48,17 @@ class DefaultBenchmark {
             swipeList("message_list", 3, towardHistory = false)
         }
     }
+    @Test fun contactProfileScrollAndCategorySwipes() = frames("contact-profile", iterations = 5) {
+        val profile = requireNode("contact_profile").visibleBounds
+        val x = profile.centerX()
+        repeat(3) {
+            val pager = requireNode("contact_profile_pager").visibleBounds
+            device.swipe(pager.right - pager.width() / 6, pager.centerY(), pager.left + pager.width() / 6, pager.centerY(), 24)
+            device.swipe(pager.left + pager.width() / 6, pager.centerY(), pager.right - pager.width() / 6, pager.centerY(), 24)
+            device.swipe(x, profile.bottom - profile.height() / 6, x, profile.top + profile.height() / 4, 36)
+            device.swipe(x, profile.top + profile.height() / 4, x, profile.bottom - profile.height() / 6, 36)
+        }
+    }
     @Test fun animatedMedia() = frames("animations") {
         swipeList("message_list", 3)
         android.os.SystemClock.sleep(1200)

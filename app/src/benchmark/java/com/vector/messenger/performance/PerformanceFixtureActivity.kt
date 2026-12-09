@@ -28,9 +28,17 @@ import com.vector.core.model.CoreText
 import com.vector.core.model.CoreTextEntity
 import com.vector.messenger.design.DefaultTheme
 import com.vector.messenger.design.LocalComposerBackdropEnabled
+import com.vector.messenger.design.DefaultDesign
+import androidx.compose.ui.graphics.compositeOver
 import com.vector.messenger.feature.*
 import com.vector.messenger.feature.media.LocalMediaViewModel
 import com.vector.messenger.feature.media.MediaViewModel
+import com.vector.messenger.feature.profile.ContactCategoryState
+import com.vector.messenger.feature.profile.ContactProfileContent
+import com.vector.messenger.feature.profile.ContactProfileState
+import com.vector.messenger.telegram.ContactDetails
+import com.vector.messenger.telegram.SharedCategory
+import com.vector.messenger.telegram.SharedEntry
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -74,10 +82,12 @@ class PerformanceFixtureActivity : ComponentActivity() {
             val chatList = rememberLazyListState()
             val messageList = rememberLazyListState()
             val usesImages = scenario in listOf("photos", "animations")
+            val usesProfile = scenario == "contact-profile"
             val usesMedia = usesImages || scenario == "links-documents"
-            var ready by remember { mutableStateOf(!usesImages) }
+            var ready by remember { mutableStateOf(!usesImages && !usesProfile) }
+            var profilePhotos by remember { mutableStateOf(emptyList<TelegramMedia>()) }
             LaunchedEffect(runToken, ready) {
-                if (runToken != null && ready) {
+                if (runToken != null && ready && !usesProfile) {
                     delay(2000)
                     val list = if (chatListScenario) chatList else messageList
                     check(list.layoutInfo.totalItemsCount > 0)
@@ -120,6 +130,10 @@ class PerformanceFixtureActivity : ComponentActivity() {
             }
             BackHandler(chat != null) { chat?.let(chats::leave); chat = null }
             LaunchedEffect(scenario) {
+                if (usesProfile) {
+                    profilePhotos = withContext(Dispatchers.IO) { mediaFixtures(animated = false) }
+                    ready = true
+                }
                 if (usesImages) {
                     val files = withContext(Dispatchers.IO) { mediaFixtures(scenario == "animations") }
                     fixtures.useMedia(files)
@@ -148,6 +162,8 @@ class PerformanceFixtureActivity : ComponentActivity() {
                         .semantics { testTagsAsResourceId = true }.then(if (ready) Modifier.testTag("performance_fixture") else Modifier)) {
                         val selected = chat
                         when {
+                            usesProfile && ready -> ProfileFixture(profilePhotos)
+                            usesProfile -> Unit
                             scenario == "appearance" -> InteractivePersonalizationPage(preferences, {}, "")
                             selected != null && ready -> key(selected) { ConversationScreen(selected, chats, if (runToken != null) messageList else null) }
                             selected != null -> Unit
@@ -157,6 +173,37 @@ class PerformanceFixtureActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun ProfileFixture(photos: List<TelegramMedia>) {
+        var muted by remember { mutableStateOf(false) }
+        val pages = remember(photos) {
+            SharedCategory.entries.filterNot { it == SharedCategory.All }.associateWith { category ->
+                val items = when (category) {
+                    SharedCategory.Media, SharedCategory.Circles -> List(72) { index ->
+                        photos[index % photos.size].let { photo ->
+                            if (category == SharedCategory.Circles) photo.copy(kind = MediaKind.VideoNote, duration = 12) else photo
+                        }
+                    }
+                    SharedCategory.Files -> List(48) { index ->
+                        TelegramMedia(MediaKind.Document, MediaFile(91_000 + index, size = 200_000),
+                            "Document ${index + 1}.pdf", "application/pdf")
+                    }
+                    else -> emptyList()
+                }
+                ContactCategoryState(items.mapIndexed { index, item ->
+                    SharedEntry(Message(index + 1L, 1, "", "12:00", Delivery.Received, media = item))
+                }, loaded = true, more = false)
+            }
+        }
+        val detail = remember(muted) { ContactDetails(1, "Fixture Contact", 2, "fixture_contact",
+            "A synthetic profile for gesture testing.", "12025550123", muted = muted) }
+        val presence = remember { mutableStateOf(ConversationSubtitle("online", online = true)) }
+        val colors = DefaultDesign.colors
+        val canvas = colors.canvas.compositeOver(colors.base.copy(alpha = 1f))
+        ContactProfileContent(1, ContactProfileState(chat = 1, details = detail, pages = pages), presence, media, canvas,
+            onClose = { finish() }, onSearch = {}, onMute = { muted = !muted }, onRefresh = {}, onLoad = { _, _ -> })
     }
 
     private fun logGc(token: String) {
