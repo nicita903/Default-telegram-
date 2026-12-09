@@ -323,7 +323,15 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         }
     }
     Box(Modifier.fillMaxSize()) {
-    Box(Modifier.fillMaxSize().conversationComposerBlur({ composerHeight.toFloat() }, { composerChromeHeight.toFloat() })) {
+    val ime = WindowInsets.ime
+    val navigationBars = WindowInsets.navigationBars
+    Box(Modifier.fillMaxSize().conversationComposerBlur(
+        totalHeight = { composerHeight.toFloat() },
+        blurHeight = {
+            val keyboardHeight = (ime.getBottom(density) - navigationBars.getBottom(density)).coerceAtLeast(0)
+            (composerChromeHeight + keyboardHeight).coerceAtMost(composerHeight).toFloat()
+        },
+    )) {
     ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize().layout { measurable, constraints ->
         val dockHeight = (composerHeight - composerChromeHeight).coerceIn(0, constraints.maxHeight)
         val wallpaper = measurable.measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight - dockHeight))

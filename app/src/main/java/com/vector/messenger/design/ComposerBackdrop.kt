@@ -19,9 +19,9 @@ import kotlin.math.roundToInt
 /** Allows a profileable fixture to isolate just this effect. */
 internal val LocalComposerBackdropEnabled = staticCompositionLocalOf { true }
 
-/** Same retained-command sampling used by ConversationHeaderBlur, scoped to the composer
- * strip. Controls are a separate sibling. No bitmap capture or timer-driven recording. */
-@Composable fun Modifier.conversationComposerBlur(totalHeight: () -> Float, chromeHeight: () -> Float): Modifier {
+/** Samples only the area beneath the input and the keyboard space owned by this window.
+ * The composer controls are drawn separately. */
+@Composable fun Modifier.conversationComposerBlur(totalHeight: () -> Float, blurHeight: () -> Float): Modifier {
     if (!LocalComposerBackdropEnabled.current) return this
     val color = DefaultDesign.colors.base
     if (!backdropBlurAvailable()) return drawWithCache {
@@ -29,7 +29,7 @@ internal val LocalComposerBackdropEnabled = staticCompositionLocalOf { true }
         onDrawWithContent {
             drawContent()
             val top = (size.height - totalHeight()).coerceIn(0f, size.height)
-            val height = chromeHeight().coerceIn(0f, size.height - top)
+            val height = blurHeight().coerceIn(0f, size.height - top)
             if (height > 0f) translate(top = top) {
                 drawRect(tint, size = androidx.compose.ui.geometry.Size(size.width, height))
             }
@@ -52,7 +52,7 @@ internal val LocalComposerBackdropEnabled = staticCompositionLocalOf { true }
         onDrawWithContent {
             // Read animated geometry in the draw phase. Keep shaders and the effect cached.
             val top = (size.height - totalHeight()).coerceIn(0f, size.height)
-            val end = (top + chromeHeight()).coerceIn(top, size.height)
+            val end = (top + blurHeight()).coerceIn(top, size.height)
             val h = end - top
             val sampleTop = (top - margin).coerceAtLeast(0f)
             val sampleBottom = (end + margin).coerceAtMost(size.height)
