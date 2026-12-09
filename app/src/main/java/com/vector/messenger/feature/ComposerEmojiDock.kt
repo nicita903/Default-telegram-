@@ -58,9 +58,9 @@ internal fun ComposerEmojiDock(open: Boolean, fromIme: Boolean, keyboardHandoff:
     val fallback = with(density) { (configuration.screenHeightDp * .4f).coerceIn(220f, 320f).dp.toPx() } + navigation
     val target = if (lastIme > navigation) lastIme.toFloat() else if (ime > navigation) ime.toFloat() else fallback
     val height by animateFloatAsState(if (open) target else 0f,
-        tween(VectorMotionSpec.duration(if (libraryOpen || returningFromLibrary) 240 else 200, settings)), label = "Emoji dock height")
+        ChatMotion.geometry(settings), label = "Emoji dock height")
     val alpha by animateFloatAsState(if (open && ime <= navigation) 1f else 0f,
-        tween(VectorMotionSpec.duration(if (libraryOpen || returningFromLibrary) 240 else 200, settings)), label = "Emoji dock visibility")
+        ChatMotion.fade(settings), label = "Emoji dock visibility")
     val ready by rememberUpdatedState(onKeyboardReady)
     LaunchedEffect(keyboardHandoff, ime, destination) {
         if (keyboardHandoff && destination > navigation && ime >= destination) ready()
@@ -75,7 +75,8 @@ internal fun ComposerEmojiDock(open: Boolean, fromIme: Boolean, keyboardHandoff:
         .onGloballyPositioned { if (open && ime <= navigation && it.size.height > 0) onBounds(it.boundsInWindow()) }
         .testTag("composer_emoji_dock")) {
         if (open || height > 1f) {
-            Column(Modifier.fillMaxWidth().requiredHeight(with(density) { (target - navigation).coerceAtLeast(0f).toDp() })
+            Column(Modifier.fillMaxWidth().wrapContentHeight(Alignment.Top, unbounded = true)
+                .height(with(density) { (target - navigation).coerceAtLeast(0f).toDp() })
                 .background(if (settings.amoledBlack) DefaultDesign.colors.base else DefaultDesign.colors.panel.copy(alpha = if (settings.interfaceStyle == InterfaceStyle.AuroraGlass) .86f else 1f))
                 .graphicsLayer { this.alpha = alpha }
                 .then(if (!open || ime > navigation) Modifier.clearAndSetSemantics {} else Modifier)

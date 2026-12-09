@@ -284,6 +284,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
     val personalization = LocalPersonalization.current
     val appearance = LocalAppearance.current
     val wallpaperKey = if (status.live) personalization?.chatAppearanceKey(chatId) else null
+    val historyAlpha = animateFloatAsState(if (status.live && autoScroll.restoring && history.error == null) 0f else 1f,
+        ChatMotion.fade(appearance), label = "Restored conversation")
     Box(Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxSize().conversationComposerBlur({ composerHeight.toFloat() }, { composerChromeHeight.toFloat() })) {
     ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize())
@@ -293,7 +295,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                 pickerDismiss++
             }
         }) {
-        LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = if (status.live && autoScroll.restoring && history.error == null) 0f else 1f }.conversationMessageDissolve().testTag("message_list"),
+        LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = historyAlpha.value }.conversationMessageDissolve().testTag("message_list"),
             contentPadding = PaddingValues(start = MessageBubbleMetrics.conversationMargin, end = MessageBubbleMetrics.conversationMargin, top = headerInset + 20.dp, bottom = with(LocalDensity.current) { composerHeight.toDp() } + 20.dp)) {
             itemsIndexed(newestFirst, key = { _, it -> it.id }, contentType = { _, message -> if (message.isService) "service" else message.media?.kind ?: if (message.attachment != null) "attachment" else "text" }) { index, message ->
                 val outgoing = message.outgoing
@@ -305,7 +307,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                     MessageGrouping.position(previous, message, next)
                 }
                 val grouped = position == MessageGroupPosition.MIDDLE || position == MessageGroupPosition.LAST
-                Column {
+                Column(Modifier.animateItem(fadeInSpec = if (autoScroll.restoring) null else ChatMotion.fade(appearance),
+                    placementSpec = null, fadeOutSpec = ChatMotion.fade(appearance))) {
                 MessageDateSeparator(message.date, previous?.date)
                 if (history.chatId == chatId && history.unreadMessageId == message.id) {
                     Text("${history.initialUnreadCount} unread messages", Modifier.fillMaxWidth().padding(vertical = 6.dp),
@@ -500,7 +503,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                 Column(Modifier.fillMaxWidth().clickable {
                     chatTool = null
                     val index = newestFirst.indexOfFirst { it.id == found.id }
-                    if (index >= 0) scope.launch { listState.scrollToItem(index) }
+                    if (index >= 0) scope.launch {
+                        if (VectorMotionSpec.strength(appearance) == 0f) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+                    }
                 }.padding(vertical = 12.dp)) {
                     Text(found.text, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(found.time, color = colors.secondary, style = MaterialTheme.typography.labelSmall)
@@ -529,7 +534,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel) {
                     canExport = item.exportAllowed && permissions?.save == true,
                     showInChat = { mediaSelection = null; scope.launch {
                         val index = viewModel.messages.value.filter { it.chatId == item.chatId }.asReversed().indexOfFirst { it.id == item.messageId }
-                        if (index >= 0) listState.scrollToItem(index)
+                        if (index >= 0) {
+                            if (VectorMotionSpec.strength(appearance) == 0f) listState.scrollToItem(index) else listState.animateScrollToItem(index)
+                        }
                     } },
                     forward = if (permissions?.forward == true && message?.restricted != true) ({ mediaSelection = null; forwardIds = listOf(item.messageId) }) else null,
                     delete = if (permissions?.delete == true) ({ mediaSelection = null; deleteTargets = listOf(MessageDeleteTarget(item.messageId, false)) }) else null,

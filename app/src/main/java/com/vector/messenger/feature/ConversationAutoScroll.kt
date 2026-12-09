@@ -178,7 +178,8 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
                 // rather than mistaking the previous layout's index zero for the new bottom.
                 withFrameNanos { }; withFrameNanos { }
                 if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) return@launch
-                if (com.vector.messenger.design.VectorMotionSpec.strength(appearance) == 0f || list.firstVisibleItemIndex > 8) list.scrollToItem(0)
+                if (com.vector.messenger.design.VectorMotionSpec.strength(appearance) == 0f) list.scrollToItem(0)
+                else if (list.firstVisibleItemIndex > 8) list.animateScrollToItem(0)
                 else {
                     val ordered = currentMessages.asReversed()
                     var distance = list.firstVisibleItemScrollOffset.toFloat()
@@ -189,8 +190,9 @@ internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyL
                         distance += height
                     }
                     if (known) {
-                        list.animateScrollBy(-distance, com.vector.messenger.design.VectorMotionSpec.transition(appearance))
-                        list.scrollToItem(0)
+                        list.animateScrollBy(-distance, com.vector.messenger.design.ChatMotion.scroll(appearance))
+                        // Settle any residual layout change without a final visible snap.
+                        list.animateScrollToItem(0)
                     } else list.animateScrollToItem(0)
                 }
                 pendingIds.clear(); control.pending = 0

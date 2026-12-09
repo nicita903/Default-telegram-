@@ -98,7 +98,7 @@ fun ConversationHeaderSubtitle(value: ConversationSubtitle) {
         0f, 1f, infiniteRepeatable(tween(VectorMotionSpec.duration(780, appearance), easing = LinearEasing)), label = "Activity dots")
         else rememberUpdatedState(0f)
     Crossfade(value, Modifier.fillMaxWidth().height(subtitleHeight),
-        animationSpec = tween(VectorMotionSpec.duration(170, appearance)), label = "Contact status") { status ->
+        animationSpec = ChatMotion.fade(appearance), label = "Contact status") { status ->
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Row(Modifier.height(subtitleHeight)
             .background(if (status.text.isNotEmpty()) colors.panel.copy(alpha = .92f) else androidx.compose.ui.graphics.Color.Transparent, RoundedCornerShape(50))

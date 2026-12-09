@@ -1,11 +1,13 @@
 package com.vector.messenger.feature
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -167,18 +169,22 @@ fun AdaptiveMessageInput(
     }, ::closeLibrary, onInsert = { emoji, id ->
         if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id))
     }, onSend = onSendExpression, canSend = live && enabled && !busy && !recording && !editing, onEmoji = ::openEmoji, originBounds = libraryOrigin)
+    // Own the vertical ordering here: callers may host this composable inside a Box.
+    // The persistent editor must always be measured above its keyboard-sized emoji dock.
+    Column(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().onSizeChanged { onBackdropHeight(it.height) }.excludeModuleGestures().padding(horizontal = if (settings.composer.style == ComposerStyle.Message) MessageBubbleMetrics.conversationMargin else 8.dp, vertical = 6.dp)) {
         // Never put recording UI in an animated/disposable branch of the text editor.
         VoiceRecordingPanel(chatId)
         com.vector.messenger.feature.video.VideoNoteRecorderPanel(chatId)
         AnimatedContent(contextTitle?.let { it to contextText }, transitionSpec = {
-            (VectorMotionSpec.lockEnter(settings) togetherWith VectorMotionSpec.lockExit(settings))
-                .using(SizeTransform { _, _ -> VectorMotionSpec.transition(settings) })
+            (androidx.compose.animation.fadeIn(ChatMotion.fade(settings)) togetherWith androidx.compose.animation.fadeOut(ChatMotion.fade(settings)))
+                .using(SizeTransform { _, _ -> ChatMotion.geometry(settings) })
         }, label = "Composer context") { context ->
             if (context != null) InputContext(context.first, context.second, onCancelContext, !busy)
         }
         AnimatedVisibility(attachmentName != null && !editing,
-            enter = VectorMotionSpec.lockEnter(settings), exit = VectorMotionSpec.lockExit(settings)) {
+            enter = androidx.compose.animation.fadeIn(ChatMotion.fade(settings)) + expandVertically(ChatMotion.geometry(settings), expandFrom = Alignment.Bottom),
+            exit = androidx.compose.animation.fadeOut(ChatMotion.fade(settings)) + shrinkVertically(ChatMotion.geometry(settings), shrinkTowards = Alignment.Bottom)) {
             InputContext("Local attachment", attachmentName.orEmpty(), onRemoveAttachment, !busy)
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error,
@@ -205,11 +211,11 @@ fun AdaptiveMessageInput(
                 expanded = needsExpansion
             }
             val morph = animateFloatAsState(if (expanded || settings.composer.style == ComposerStyle.Message) 1f else 0f,
-                tween(VectorMotionSpec.duration(240, settings), easing = FastOutSlowInEasing), label = "Composer morph")
+                ChatMotion.geometry(settings), label = "Composer morph")
             val draftShape = settings.composer.radius?.let { RoundedCornerShape(it.dp) } ?: DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)
             val messageStyle = settings.composer.style == ComposerStyle.Message
             val editorVisible = !messageStyle || value.text.isNotEmpty()
-            val keyboardHidden by animateFloatAsState(if (imeVisible) 1f else 0f, tween(VectorMotionSpec.duration(200, settings)), label = "Keyboard action")
+            val keyboardHidden by animateFloatAsState(if (imeVisible || emojiOpen) 1f else 0f, ChatMotion.geometry(settings), label = "Keyboard action")
             val draftFill by animateColorAsState(if (value.text.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else composerInputBackground().copy(alpha = settings.composer.opacity?.div(100f) ?: (settings.bubbleOpacity?.div(100f) ?: 1f)),
                 VectorMotionSpec.feedback(settings), label = "Draft reveal")
             ComposerFrame(
@@ -244,10 +250,10 @@ fun AdaptiveMessageInput(
                     })
                 ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
                     enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.buttons, inset = { 3.dp * (1f - morph.value) })
-                ComposerControl(VectorIcons.Emoji,
+                ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
                     if (emojiOpen) "Show keyboard" else "Choose emoji, stickers or GIFs", {
                         if (emojiOpen) openKeyboard() else openEmoji()
-                    }, enabled = enabled && !busy && !recording, customColor = settings.composer.buttons, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
+                    }, enabled = enabled && !busy && !recording, customColor = settings.composer.buttons, animateIcon = true, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
                         if (settings.haptics) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         openLibrary(1)
                     })
@@ -263,25 +269,32 @@ fun AdaptiveMessageInput(
                     if (!showMic) Box(Modifier.fillMaxSize().graphicsLayer { alpha = actionAlpha.value }) {
                         ComposerControl(if (editing) VectorIcons.Check else VectorIcons.Send,
                             if (editing) "Save message edit" else if (live) "Send message" else "Send demo message", {
-                                if (settings.composer.style == ComposerStyle.Message && !settings.reducedMotion) sendScope.launch { sendLift.snapTo(0f); sendLift.animateTo(1f, tween(90)); sendLift.animateTo(0f, tween(120)) }
+                                if (settings.composer.style == ComposerStyle.Message && VectorMotionSpec.strength(settings) > 0f) sendScope.launch {
+                                    sendLift.stop()
+                                    sendLift.animateTo(.4f * VectorMotionSpec.strength(settings), tween(VectorMotionSpec.duration(110, settings), easing = ChatMotion.easing))
+                                    sendLift.animateTo(0f, ChatMotion.fade(settings))
+                                }
                                 onSubmit()
                             },
                             enabled = enabled && !busy && !recording && (value.text.isNotBlank() || (!editing && attachmentName != null)), emphasized = true, customColor = settings.composer.send)
                     }
                 }
                 Box(Modifier.graphicsLayer { alpha = 1f - keyboardHidden; scaleX = 1f - .08f * keyboardHidden; scaleY = scaleX }
-                    .then(if (!messageStyle || imeVisible) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    ComposerControl(VectorIcons.Keyboard, "Show keyboard", ::openKeyboard,
+                    .then(if (!messageStyle || imeVisible || emojiOpen || keyboardHandoff) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    // Keep the layout slot for its smooth collapse, but remove the duplicate
+                    // control as soon as the emoji toggle becomes the keyboard action.
+                    if (!emojiOpen && !keyboardHandoff) ComposerControl(VectorIcons.Keyboard, "Show keyboard", ::openKeyboard,
                         enabled = messageStyle && !imeVisible && enabled && !recording, customColor = settings.composer.buttons, inset = { 0.dp })
                 }
             })
         }
     }
-    // Remains a sibling AFTER the one persistent editor, never above or around it.
+    // This is the second child of the owning Column, below the persistent editor.
     ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, { keyboardHandoff = false }, libraryOpen,
         onTab = { if (it == 0) openEmoji() else openLibrary(it) }, chatId = chatId,
         onInsert = { emoji, id -> if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id)) },
         returningFromLibrary = returningFromLibrary, onBounds = { compactBounds = it })
+    }
 }
 
 @Composable
@@ -303,7 +316,7 @@ private fun InputContext(title: String, preview: String, onCancel: () -> Unit, e
 internal fun ComposerControl(
     icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean,
     emphasized: Boolean = false, inset: () -> androidx.compose.ui.unit.Dp = { 6.dp },
-    onLongClick: (() -> Unit)? = null, customColor: Long? = null,
+    onLongClick: (() -> Unit)? = null, customColor: Long? = null, animateIcon: Boolean = false,
 ) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
@@ -321,11 +334,16 @@ internal fun ComposerControl(
         Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = 6.dp)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .clip(settings.composer.radius?.let { RoundedCornerShape(it.dp) } ?: RoundedCornerShape(50)).background(fill.value), contentAlignment = Alignment.Center) {
-            DesignIcon(icon, description, Modifier.size(when (settings.composer.buttonSize) { 0 -> 18.dp; 2 -> 22.dp; else -> 20.dp }), tint = when {
+            val iconSize = when (settings.composer.buttonSize) { 0 -> 18.dp; 2 -> 22.dp; else -> 20.dp }
+            val tint = when {
                 !enabled -> colors.secondary.copy(alpha = .5f)
                 emphasized -> if (customColor == null) colors.onAccent else accentForSurface(colors.onAccent, fill.value)
                 else -> if (customColor == null) colors.text else accentForSurface(colors.text, fill.value)
-            })
+            }
+            if (animateIcon) Crossfade(icon, Modifier.size(iconSize).semantics { contentDescription = description },
+                animationSpec = ChatMotion.fade(settings), label = "Composer icon") { current ->
+                DesignIcon(current, null, Modifier.fillMaxSize(), tint = tint)
+            } else DesignIcon(icon, description, Modifier.size(iconSize), tint = tint)
         }
     }
 }

@@ -87,7 +87,7 @@ import kotlin.math.roundToInt
                     (if (message) minOf(maxWidth, MessageBubbleMetrics.maxWidth) - MessageBubbleMetrics.horizontalPadding * 2 else maxWidth - 24.dp).roundToPx().coerceAtLeast(1)
                 }), maxLines = 6)
                 val p = if (message || compact.lineCount >= 3 || maxWidth < 260.dp) 1f else 0f
-                val hidden by animateFloatAsState(if (ime) 1f else 0f, tween(VectorMotionSpec.duration(200, appearance)), label = "Sample keyboard")
+                val hidden by animateFloatAsState(if (ime) 1f else 0f, ChatMotion.geometry(appearance), label = "Sample keyboard")
                 val shape = stored.radius?.let { androidx.compose.foundation.shape.RoundedCornerShape(it.dp) } ?: DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)
                 ComposerFrame(maxOf(with(density) { 52.dp.roundToPx() }, compact.getLineBottom(minOf(compact.lineCount, 2) - 1).roundToInt() + with(density) { 24.dp.roundToPx() }),
                     expanded.size.height, { p }, Modifier.fillMaxWidth().pointerInput(Unit) {

@@ -2,8 +2,6 @@ package com.vector.messenger.feature
 
 import androidx.compose.foundation.background
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -29,7 +27,9 @@ import androidx.compose.ui.geometry.Size
     val surface = c.background?.let { Color(it) } ?: DefaultDesign.colors.panel
     val fill = surface.copy(alpha = c.opacity?.div(100f) ?: if (a.amoledBlack) 1f else .88f)
     val draftReveal = animateFloatAsState(if (messageEditorVisible) 1f else 0f,
-        tween(VectorMotionSpec.duration(220, a), easing = FastOutSlowInEasing), label = "Draft appearance")
+        ChatMotion.geometry(a), label = "Draft appearance")
+    val textHeight = animateFloatAsState(expandedTextHeight.toFloat(), ChatMotion.geometry(a), label = "Draft line height")
+    val compactSize = animateFloatAsState(compactHeight.toFloat(), ChatMotion.geometry(a), label = "Compact input height")
     Layout(content = content, modifier = modifier.then(if (c.style == ComposerStyle.Message) Modifier.clipToBounds() else
         Modifier.drawWithCache { onDrawBehind {
             val expanded=if(size.width<260.dp.toPx())1f else progress()
@@ -46,7 +46,7 @@ import androidx.compose.ui.geometry.Size
             val maxBubble = minOf(width - inset * 2, MessageBubbleMetrics.maxWidth.roundToPx()).coerceAtLeast(1)
             val bubbleWidth = (draftWidth ?: maxBubble).coerceIn(1, maxBubble)
             val reveal = draftReveal.value
-            val editorHeight = ((expandedTextHeight + (MessageBubbleMetrics.verticalPadding * 2).roundToPx()) * reveal).roundToInt()
+            val editorHeight = ((textHeight.value + (MessageBubbleMetrics.verticalPadding * 2).roundToPx()) * reveal).roundToInt()
             val spacing = (8.dp.toPx() * reveal).roundToInt()
             val height = constraints.constrainHeight(editorHeight + spacing + action)
             // Keep a measured focus target for the IME without reserving draft space.
@@ -84,8 +84,8 @@ import androidx.compose.ui.geometry.Size
         val legacy = c.style == ComposerStyle.Adaptive && c.adaptiveOrder == DefaultComposerOrder && c.buttonSize == 1 && width >= 240.dp.roundToPx()
         val compactButton = if (legacy) 42.dp.roundToPx() else when (c.buttonSize) { 2 -> 52.dp.roundToPx(); else -> action }
         val pill = ((width - edge * 2 - action - gap * 2) / 2).coerceAtLeast(1)
-        val expandedHeight = maxOf(52.dp.roundToPx(), expandedTextHeight + 24.dp.roundToPx()) + action
-        val height = constraints.constrainHeight(blend(compactHeight, expandedHeight))
+        val expandedHeight = maxOf(52.dp.roundToPx(), textHeight.value.roundToInt() + 24.dp.roundToPx()) + action
+        val height = constraints.constrainHeight(blend(compactSize.value.roundToInt(), expandedHeight))
         val editorHeight = (height - (action * p).roundToInt()).coerceAtLeast(1)
         val order = c.order
         val compactTextWidth = (width - edge * 2 - compactButton * 3).coerceAtLeast(1)
