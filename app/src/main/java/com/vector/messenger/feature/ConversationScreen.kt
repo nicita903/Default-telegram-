@@ -105,12 +105,17 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val selection=remember(chatId,status.session){MessageSelection()}
     var forwardIds by remember(chatId,status.session){mutableStateOf<List<Long>?>(null)}
     var deleteTargets by remember(chatId,status.session) { mutableStateOf<List<MessageDeleteTarget>?>(null) }
-    LaunchedEffect(byId) {selection.retain(byId.keys)}
+    val messageIds = remember(messages) { messages.map { it.id } }
+    val messageIdSet = remember(messageIds) { messageIds.toHashSet() }
+    LaunchedEffect(selection, messageIdSet) {
+        if (selection.active) selection.retain(messageIdSet)
+    }
     LaunchedEffect(selection,chatId,status.session) {snapshotFlow {selection.count}.collect {viewModel.selectionHeader(chatId,status.session,it)}}
     LaunchedEffect(selection,viewModel) {viewModel.selectionExit.collect {if(it==chatId)selection.clear()}}
     DisposableEffect(selection,chatId,status.session) {onDispose {viewModel.selectionHeader(chatId,status.session,0)}}
     BackHandler(selection.active && deleteTargets==null && forwardIds==null && actionsFor==null){selection.clear()}
-    LaunchedEffect(byId,replyTo) { if (byId[replyTo]?.localCopy == true) replyTo=null }
+    val replyBecameLocal = byId[replyTo]?.localCopy == true
+    LaunchedEffect(replyTo, replyBecameLocal) { if (replyBecameLocal) replyTo = null }
     val error by viewModel.error.collectAsStateWithLifecycle()
     val submitting by viewModel.submitting.collectAsStateWithLifecycle()
     val busy = chatId in submitting
@@ -225,9 +230,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         onStopOrDispose { viewModel.leave(chatId) }
     }
     val visibilityMessages by rememberUpdatedState(newestFirst)
-    val messageIds = remember(messages) { messages.map { it.id } }
     val visibilityIds by rememberUpdatedState(messageIds)
-    val visibilityIdSet by rememberUpdatedState(remember(messageIds) { messageIds.toHashSet() })
+    val visibilityIdSet by rememberUpdatedState(messageIdSet)
     val visibilityHistory by rememberUpdatedState(history)
     val visibilityLive by rememberUpdatedState(status.live)
     val conversationLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle

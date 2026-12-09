@@ -25,6 +25,7 @@ import com.vector.core.auth.*
 import com.vector.core.demo.DemoChatRepository
 import com.vector.core.media.*
 import com.vector.messenger.design.DefaultTheme
+import com.vector.messenger.design.LocalComposerBackdropEnabled
 import com.vector.messenger.feature.*
 import com.vector.messenger.feature.media.LocalMediaViewModel
 import com.vector.messenger.feature.media.MediaViewModel
@@ -55,29 +56,63 @@ class PerformanceFixtureActivity : ComponentActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         val scenario = intent.getStringExtra("scenario")
         val runToken = intent.getStringExtra("scrollRun")
+        val durationMinutes = intent.getIntExtra("durationMinutes", 0).coerceIn(0, 30)
+        val effect = intent.getStringExtra("effect")
         val messageComposer = intent.getBooleanExtra("messageComposer", false)
-        if (scenario == "paging") fixtures.startPaged()
+        when (scenario) {
+            "large-chats" -> fixtures.useLargeChatList()
+            "paging" -> fixtures.startPaged(5_000)
+            "large-history" -> fixtures.startPaged(50_000)
+        }
         if (scenario == "context") fixtures.status.value = ChatStatus(session = 1)
         setContent {
-            var chat by remember { mutableStateOf(if (scenario == "chats" || scenario == "appearance") null else 1L) }
+            val chatListScenario = scenario == "chats" || scenario == "large-chats"
+            var chat by remember { mutableStateOf(if (chatListScenario || scenario == "appearance") null else 1L) }
             val chatList = rememberLazyListState()
             val messageList = rememberLazyListState()
-            LaunchedEffect(runToken) {
-                if (runToken != null) {
+            val usesMedia = scenario in listOf("photos", "animations")
+            var ready by remember { mutableStateOf(!usesMedia) }
+            LaunchedEffect(runToken, ready) {
+                if (runToken != null && ready) {
                     delay(2000)
-                    val list = if (scenario == "chats") chatList else messageList
+                    val list = if (chatListScenario) chatList else messageList
                     check(list.layoutInfo.totalItemsCount > 0)
                     val distance = list.layoutInfo.viewportSize.height * .51f
-                    repeat(8) { list.animateScrollBy(distance, tween(250)) }
+                    if (durationMinutes == 0) repeat(8) { list.animateScrollBy(distance, tween(250)) }
+                    else {
+                        val until = android.os.SystemClock.elapsedRealtime() + durationMinutes * 60_000L
+                        var nextSample = 0L
+                        while (android.os.SystemClock.elapsedRealtime() < until) {
+                            val now = android.os.SystemClock.elapsedRealtime()
+                            if (now >= nextSample) {
+                                logGc(runToken)
+                                nextSample = now + 30_000L
+                            }
+                            if (scenario == "idle") delay(1000)
+                            else {
+                                repeat(8) { list.animateScrollBy(distance, tween(250)) }
+                                if (scenario != "large-history") repeat(8) { list.animateScrollBy(-distance, tween(250)) }
+                                if (scenario == "animations") delay(1500)
+                            }
+                        }
+                        logGc(runToken)
+                    }
                     android.util.Log.i("DefaultFixture", "scroll-complete=$runToken")
                 }
             }
-            val usesMedia = scenario in listOf("photos", "animations")
-            var ready by remember { mutableStateOf(!usesMedia) }
-            val settings = remember(messageComposer) {
-                AppearanceSettings().let {
+            val settings = remember(messageComposer, effect) {
+                var appearance = AppearanceSettings().let {
                     if (messageComposer) it.copy(composer = it.composer.copy(style = ComposerStyle.Message)) else it
                 }
+                appearance = when (effect) {
+                    "all-blur-off" -> appearance.copy(glassBlur = 0)
+                    "aurora-static" -> appearance.copy(appBackground = AppBackground.Aurora)
+                    "gradient-wallpaper" -> appearance.copy(wallpaper = ChatWallpaper(kind = WallpaperKind.Gradient))
+                    "solid-glass" -> appearance.copy(transparency = 1)
+                    "motion-off" -> appearance.copy(reducedMotion = true)
+                    else -> appearance
+                }
+                appearance
             }
             BackHandler(chat != null) { chat?.let(chats::leave); chat = null }
             LaunchedEffect(scenario) {
@@ -88,10 +123,12 @@ class PerformanceFixtureActivity : ComponentActivity() {
                 }
                 if (scenario == "incoming") {
                     delay(1500)
-                    repeat(40) { fixtures.receive(); delay(75) }
+                    repeat(160) { fixtures.receive(); delay(75) }
                 }
             }
-            CompositionLocalProvider(LocalAppearance provides settings, LocalMediaViewModel provides if (usesMedia) media else null) {
+            CompositionLocalProvider(LocalAppearance provides settings,
+                LocalComposerBackdropEnabled provides (effect != "composer-blur-off"),
+                LocalMediaViewModel provides if (usesMedia) media else null) {
                 DefaultTheme {
                     Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()
                         .semantics { testTagsAsResourceId = true }.then(if (ready) Modifier.testTag("performance_fixture") else Modifier)) {
@@ -106,6 +143,13 @@ class PerformanceFixtureActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    private fun logGc(token: String) {
+        val counters = android.os.Debug.getRuntimeStats()
+        val count = counters["art.gc.gc-count"] ?: "unavailable"
+        val time = counters["art.gc.gc-time"] ?: "unavailable"
+        android.util.Log.i("DefaultFixture", "gc-run=$token count=$count timeMs=$time")
     }
 
     private fun mediaFixtures(animated: Boolean): List<TelegramMedia> {
@@ -175,16 +219,21 @@ class PerformanceFixtureActivity : ComponentActivity() {
             }
         }
 
-        fun startPaged() {
-            messages.value = historyRows.takeLast(40)
+        fun useLargeChatList() {
+            chats.value += (501L..1000L).map { Chat(it, "Fixture chat $it", "A deterministic preview", "12:00") }
+        }
+
+        fun startPaged(total: Int) {
+            messages.value = ((total - 39).toLong()..total.toLong()).map(::message)
             history.value = HistoryState(chatId = 1, hasMore = true)
         }
 
         override fun loadOlder(chatId: Long) {
             if (chatId != 1L || !history.value.hasMore) return
-            val nextSize = (messages.value.size + 40).coerceAtMost(historyRows.size)
-            messages.value = historyRows.takeLast(nextSize)
-            history.value = history.value.copy(hasMore = nextSize < historyRows.size)
+            val oldest = messages.value.first().id
+            val start = (oldest - 40).coerceAtLeast(1)
+            messages.value = ((start until oldest).map(::message) + messages.value).take(1000)
+            history.value = history.value.copy(hasMore = start > 1)
         }
 
         override fun reportViewport(chatId: Long, nearLatest: Boolean, scrolling: Boolean) {

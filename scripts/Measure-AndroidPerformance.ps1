@@ -26,7 +26,7 @@ function Save-Environment($Name) {
         Invoke-Device shell dumpsys display | Select-String 'mActiveModeId|mRefreshRate|renderFrameRate|mActiveMode='
         Invoke-Device shell dumpsys thermalservice | Select-String 'Thermal Status'
         Invoke-Device shell dumpsys meminfo $app | Select-String 'TOTAL PSS|TOTAL RSS|Native Heap|Dalvik Heap|Graphics'
-        Invoke-Device shell dumpsys cpuinfo | Select-String (" " + [regex]::Escape($app) + ":")
+        Invoke-Device shell dumpsys cpuinfo | Select-String ("/" + [regex]::Escape($app) + ":")
     ) | Set-Content -LiteralPath (Join-Path $output.FullName "environment-$Name.txt")
 }
 

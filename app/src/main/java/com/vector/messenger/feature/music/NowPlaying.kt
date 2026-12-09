@@ -25,12 +25,14 @@ private fun clock(ms: Long) = "%d:%02d".format(java.util.Locale.ROOT, ms.coerceA
 @Composable
 fun MusicMiniPlayer() {
     val vm = LocalMusicViewModel.current ?: return
-    val state by vm.playback.collectAsStateWithLifecycle()
+    val playback = vm.playback.collectAsStateWithLifecycle()
+    val current by remember(playback) { derivedStateOf { playback.value.current } }
+    val playing by remember(playback) { derivedStateOf { playback.value.phase == AudioPhase.Playing } }
     var retained by remember { mutableStateOf<MusicTrack?>(null) }
-    LaunchedEffect(state.current?.key) { if (state.current != null) retained = state.current }
-    val visible = remember { MutableTransitionState(false) }.apply { targetState = state.current != null }
+    LaunchedEffect(current) { current?.let { retained = it } }
+    val visible = remember { MutableTransitionState(false) }.apply { targetState = current != null }
     val settings = LocalAppearance.current
-    val track = state.current ?: retained ?: return
+    val track = current ?: retained ?: return
     AnimatedVisibility(visible, enter = VectorMotionSpec.menuEnter(settings), exit = VectorMotionSpec.menuExit(settings)) {
     Row(Modifier.fillMaxWidth().excludeModuleGestures().background(DefaultDesign.colors.raised).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -38,9 +40,12 @@ fun MusicMiniPlayer() {
         Column(Modifier.weight(1f).clickable(onClickLabel = "Open Now Playing") { vm.openPlayer() }) {
             Text(track.title, color = DefaultDesign.colors.text, style = MaterialTheme.typography.labelSmall, maxLines = 1)
             Text(track.artist.ifBlank { "Artist unavailable" }, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            LinearProgressIndicator(progress = { if (state.duration > 0) state.queue.position.toFloat() / state.duration else 0f }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
+            LinearProgressIndicator(progress = {
+                val latest = playback.value
+                if (latest.duration > 0) latest.queue.position.toFloat() / latest.duration else 0f
+            }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
         }
-        DefaultAction(if (state.phase == AudioPhase.Playing) "Pause" else "Play", vm.player::toggle, compact = true)
+        DefaultAction(if (playing) "Pause" else "Play", vm.player::toggle, compact = true)
         DefaultIconControl(Icons.Default.Close, "Stop music", vm.player::stop, quiet = true)
     }
     }

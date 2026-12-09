@@ -3,12 +3,15 @@ package com.vector.messenger.feature.media
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
+import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
-internal data class DecodedMediaImage(val bitmap: Bitmap, val width: Int, val height: Int)
+internal data class DecodedMediaImage(val bitmap: Bitmap, val width: Int, val height: Int) {
+    val image = bitmap.asImageBitmap()
+}
 
 /** Bounded sampled previews only; TDLib owns disk storage. No second disk cache. */
 internal object MediaImages {

@@ -41,7 +41,8 @@ internal fun NativeStickerContent(path: String, cacheKey: String, tgs: Boolean, 
     val ready by rememberUpdatedState(onReady)
     val failed by rememberUpdatedState(onFailure)
     val observer by rememberUpdatedState(LocalStickerFrameObserver.current)
-    LaunchedEffect(path, cacheKey, tgs, edge, visible, playing) {
+    val lightweight = com.vector.messenger.design.useLightweightEffects()
+    LaunchedEffect(path, cacheKey, tgs, edge, visible, playing, lightweight) {
         if (!visible) return@LaunchedEffect
         var handle = 0L
         suspend fun open(): Pair<Int, Int> = withContext(Dispatchers.Default) { rasterWork.withPermit {
@@ -71,6 +72,7 @@ internal fun NativeStickerContent(path: String, cacheKey: String, tgs: Boolean, 
             if (!playing) return@LaunchedEffect
             // A poster is available while waiting for a playback slot. Do not retain a queued decoder.
             (if (tgs) animatedVectors else animatedVideoStickers).withPermit {
+                withAnimationBudget(lightweight) {
                 delay((cacheKey.hashCode().toLong() and 7) * 10)
                 val size = open()
                 val buffers = withContext(Dispatchers.Default) { List(3) {
@@ -91,6 +93,7 @@ internal fun NativeStickerContent(path: String, cacheKey: String, tgs: Boolean, 
                     if (!signalled) { ready(); signalled = true }
                     delay((untilNext - (SystemClock.uptimeMillis() - started) - 4).coerceAtLeast(0))
                     withFrameNanos { } // Match presentation to display frames; source time decides the sticker frame.
+                }
                 }
             }
         } catch (cancelled: CancellationException) { throw cancelled }

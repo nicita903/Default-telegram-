@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -35,6 +34,8 @@ import kotlinx.coroutines.sync.withPermit
 import java.io.File
 
 private val videoSlots = Semaphore(3)
+private val drawableDecodes = Semaphore(2)
+private val drawableAnimations = Semaphore(4)
 
 /** All file paths come from MediaRepository's validated, session-scoped file state. */
 @Composable
@@ -79,7 +80,7 @@ internal fun ExpressionMedia(item: MediaItem, viewModel: MediaViewModel, modifie
         visible = bounds.width > 1 && bounds.height > 1
         edge = maxOf(coordinates.size.width, coordinates.size.height).coerceIn(32, 512)
     }.semantics { contentDescription = media.fallbackEmoji.ifBlank { media.name } }, contentAlignment = Alignment.Center) {
-        if (!rendered) thumbnail?.let { Image(it.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        if (!rendered) thumbnail?.let { Image(it.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         val path = file?.path
         if (path != null) key(state.session, media.file.id, path) {
             when (media.mime) {
@@ -90,7 +91,7 @@ internal fun ExpressionMedia(item: MediaItem, viewModel: MediaViewModel, modifie
                 "image/webp" -> {
                     val image by produceState<DecodedMediaImage?>(null, path, state.session, edge) { value = MediaImages.load(path, edge, state.session) }
                     LaunchedEffect(image) { if (image != null) rendered = true }
-                    image?.let { Image(it.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
+                    image?.let { Image(it.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit,
                         colorFilter = tint?.let { color -> androidx.compose.ui.graphics.ColorFilter.tint(color) }) }
                 }
                 "video/mp4" -> {
@@ -98,7 +99,7 @@ internal fun ExpressionMedia(item: MediaItem, viewModel: MediaViewModel, modifie
                     val poster by produceState<DecodedMediaImage?>(null, path, state.session, visible) {
                         if (visible) value = MediaImages.loadVideoUri(context, android.net.Uri.fromFile(File(path)).toString(), state.session, edge)
                     }
-                    poster?.let { Image(it.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                    poster?.let { Image(it.image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
                     if (animate) LoopingVideo(path, if (media.width > 0 && media.height > 0) media.width.toFloat() / media.height else 1f)
                 }
                 else -> DrawableContent(path, animate) { rendered = true }
@@ -120,16 +121,25 @@ internal fun ExpressionMedia(item: MediaItem, viewModel: MediaViewModel, modifie
 private fun DrawableContent(path: String, animate: Boolean, onReady: () -> Unit) {
     val drawable by produceState<Drawable?>(null, path) {
         value = withContext(Dispatchers.IO) {
+            drawableDecodes.withPermit {
             try { ImageDecoder.decodeDrawable(ImageDecoder.createSource(File(path))) { decoder, info, _ ->
                 val scale = minOf(1f, 512f / maxOf(info.size.width, info.size.height))
                 decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
             } } catch (_: Exception) { null } catch (_: OutOfMemoryError) { null }
+            }
         }
     }
     LaunchedEffect(drawable) { if (drawable != null) onReady() }
-    DisposableEffect(drawable, animate) {
-        if (animate) (drawable as? Animatable)?.start() else (drawable as? Animatable)?.stop()
-        onDispose { (drawable as? Animatable)?.stop() }
+    val lightweight = com.vector.messenger.design.useLightweightEffects()
+    LaunchedEffect(drawable, animate, lightweight) {
+        val animation = drawable as? Animatable ?: return@LaunchedEffect
+        if (!animate) return@LaunchedEffect
+        drawableAnimations.withPermit {
+            withAnimationBudget(lightweight) {
+                animation.start()
+                try { awaitCancellation() } finally { animation.stop() }
+            }
+        }
     }
     AndroidView(factory = { ImageView(it).apply { scaleType = ImageView.ScaleType.FIT_CENTER } },
         update = { if (it.drawable !== drawable) it.setImageDrawable(drawable) }, modifier = Modifier.fillMaxSize(),
@@ -141,8 +151,10 @@ private fun DrawableContent(path: String, animate: Boolean, onReady: () -> Unit)
 private fun LoopingVideo(path: String, ratio: Float) {
     val context = LocalContext.current
     var player by remember(path) { mutableStateOf<ExoPlayer?>(null) }
-    LaunchedEffect(path) {
+    val lightweight = com.vector.messenger.design.useLightweightEffects()
+    LaunchedEffect(path, lightweight) {
         videoSlots.withPermit {
+            withAnimationBudget(lightweight) {
             val current = ExoPlayer.Builder(context).build()
             try {
                 current.volume = 0f; current.repeatMode = Player.REPEAT_MODE_ONE
@@ -150,6 +162,7 @@ private fun LoopingVideo(path: String, ratio: Float) {
                 current.prepare(); current.playWhenReady = true; player = current
                 awaitCancellation()
             } finally { player = null; current.release() }
+            }
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -176,7 +176,7 @@ private fun MediaPlaceholder(item: MediaItem, thumbnail: MediaFile?, session: Lo
         value = thumbnail?.path?.let { MediaImages.load(it, 1024, session) }
     }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        image?.let { Image(it.bitmap.asImageBitmap(), item.media.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+        image?.let { Image(it.image, item.media.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         if (image == null) Text(item.media.kind.name, color = DefaultDesign.colors.secondary)
     }
 }
@@ -231,7 +231,7 @@ internal fun ZoomableImage(decoded: DecodedMediaImage?, sourceWidth: Int, source
         val image = decoded
         if (image == null) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(placeholder, color = DefaultDesign.colors.secondary)
-        } else Image(image.bitmap.asImageBitmap(), description, Modifier.fillMaxSize().then(transform.transform), contentScale = ContentScale.Fit)
+        } else Image(image.image, description, Modifier.fillMaxSize().then(transform.transform), contentScale = ContentScale.Fit)
         region?.let { tile -> Canvas(Modifier.fillMaxSize()) {
             val factor = fit * zoom
             val left = (size.width - width * factor) / 2 + pan.x

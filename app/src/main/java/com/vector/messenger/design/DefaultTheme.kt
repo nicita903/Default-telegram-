@@ -184,8 +184,13 @@ fun DefaultTheme(content: @Composable () -> Unit) {
         MaterialTheme(colorScheme = scheme, typography = AuroraTypography, shapes = AuroraShapes) {
             GraphicsBudgetHost(enableSampling = appearance.glassBlur > 0) {
             FloatingBackdropHost {
-            Box(Modifier.fillMaxSize().designCanvas()) {
-                if (!appearance.amoledBlack && appearance.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) AuroraField(Modifier.matchParentSize(), static = appearance.appBackground == AppBackground.Aurora)
+            val auroraActivity = remember { AuroraActivity() }
+            val interactiveAurora = !appearance.amoledBlack && appearance.appBackground == AppBackground.Default &&
+                !appearance.reducedMotion && appearance.intensity > 0 && !useLightweightEffects()
+            Box(Modifier.fillMaxSize().designCanvas().then(if (interactiveAurora) Modifier.trackAuroraInput(auroraActivity) else Modifier)) {
+                if (!appearance.amoledBlack && appearance.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) {
+                    AuroraField(Modifier.matchParentSize(), static = appearance.appBackground == AppBackground.Aurora, activity = auroraActivity)
+                }
                 content()
             }
             }

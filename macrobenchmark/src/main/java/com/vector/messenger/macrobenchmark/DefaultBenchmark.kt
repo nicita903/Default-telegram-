@@ -31,10 +31,13 @@ class DefaultBenchmark {
     ) { openFixture("chats") }
 
     @Test fun chatList500() = frames("chats") { swipeList("chat_list") }
+    @Test fun chatList1000() = frames("large-chats") { swipeList("chat_list", 16) }
     @Test fun conversation1000() = frames("conversation") { swipeList("message_list") }
     @Test fun composerBackdrop() = frames("conversation") { swipeList("message_list") }
     @Test fun incomingBurst() = frames("incoming") { swipeList("message_list", 15) }
     @Test fun automaticPagination() = frames("paging") { swipeList("message_list", 16) }
+    @Test fun largeHistoryPagination() = frames("large-history", iterations = 3) { swipeList("message_list", 48) }
+    @Test fun composerBackdropDisabled() = frames("conversation", effect = "composer-blur-off") { swipeList("message_list") }
     @Test fun appearanceScrolling() = frames("appearance") { swipeList("performance_fixture") }
     @Test fun rapidAdaptiveInput() = typing(false)
     @Test fun rapidMessageInput() = typing(true)
@@ -61,8 +64,8 @@ class DefaultBenchmark {
         }
     }
 
-    @Test fun openAndCloseConversation() = frames("chats") {
-        repeat(5) {
+    @Test fun openAndCloseConversation() = frames("chats", iterations = 1) {
+        repeat(100) {
             requireNotNull(device.wait(Until.findObject(By.text("Fixture chat 1")), 5000)).click()
             requireNode("message_list")
             device.pressBack()
@@ -70,8 +73,8 @@ class DefaultBenchmark {
         }
     }
 
-    @Test fun keyboardTransitions() = frames("conversation") {
-        repeat(5) {
+    @Test fun keyboardTransitions() = frames("conversation", iterations = 1) {
+        repeat(50) {
             requireNode("message_composer").click()
             check(device.wait(Until.hasObject(By.pkg(imePackage())), 5000)) { "Keyboard did not appear" }
             device.pressBack()
@@ -79,8 +82,8 @@ class DefaultBenchmark {
         }
     }
 
-    @Test fun contextMenu() = frames("context") {
-        repeat(5) {
+    @Test fun contextMenu() = frames("context", iterations = 1) {
+        repeat(50) {
             requireNotNull(device.wait(Until.findObject(By.textStartsWith("Fixture message")), 5000)).longClick()
             check(device.wait(Until.hasObject(By.text("Copy")), 5000)) { "Message menu did not open" }
             device.pressBack()
@@ -101,22 +104,25 @@ class DefaultBenchmark {
         else requireNode("message_composer").click()
         check(device.wait(Until.hasObject(By.pkg(imePackage())), 5000)) { "Keyboard did not appear" }
     }) {
-        repeat(8) { device.executeShellCommand("input text benchmark%sdraft%s$it") }
+        repeat(8) {
+            device.executeShellCommand("input text benchmark%sdraft%s$it")
+            device.pressKeyCode(android.view.KeyEvent.KEYCODE_ENTER)
+        }
     }
 
     private fun frames(
-        scenario: String, iterations: Int = 5, messageComposer: Boolean = false,
+        scenario: String, iterations: Int = 5, messageComposer: Boolean = false, effect: String = "default",
         prepare: MacrobenchmarkScope.() -> Unit = {}, measure: MacrobenchmarkScope.() -> Unit,
     ) = benchmark.measureRepeated(
         APP, listOf(FrameTimingMetric()), CompilationMode.Ignore(), iterations = iterations,
-        setupBlock = { killProcess(); openFixture(scenario, messageComposer); prepare() },
+        setupBlock = { killProcess(); openFixture(scenario, messageComposer, effect); prepare() },
         measureBlock = measure,
     )
 }
 
-internal fun MacrobenchmarkScope.openFixture(scenario: String, messageComposer: Boolean = false) {
+internal fun MacrobenchmarkScope.openFixture(scenario: String, messageComposer: Boolean = false, effect: String = "default") {
     startActivityAndWait(Intent().setClassName(APP, "$APP.performance.PerformanceFixtureActivity")
-        .putExtra("scenario", scenario).putExtra("messageComposer", messageComposer))
+        .putExtra("scenario", scenario).putExtra("messageComposer", messageComposer).putExtra("effect", effect))
     requireNode("performance_fixture")
 }
 
