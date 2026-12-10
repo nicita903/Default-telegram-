@@ -69,6 +69,7 @@ class DefaultSounds @Inject constructor(@ApplicationContext private val context:
     }
     fun menu() = play(Cue.Menu)
     fun module() = play(Cue.Module)
+    internal fun preview(cue: Cue) = play(cue, preview = true)
     private fun prepare() {
         if (!foreground || pool != null) return
         try {
@@ -82,7 +83,7 @@ class DefaultSounds @Inject constructor(@ApplicationContext private val context:
     private fun release() {
         pool?.setOnLoadCompleteListener(null); pool?.release(); pool = null; samples.clear(); loaded.clear()
     }
-    private fun play(cue: Cue, key: String? = null, epoch: Long = view.session) {
+    private fun play(cue: Cue, key: String? = null, epoch: Long = view.session, preview: Boolean = false) {
         if (!foreground || recording) return
         handler.post {
             if (session != epoch) { seen.clear(); session = epoch }
@@ -95,7 +96,7 @@ class DefaultSounds @Inject constructor(@ApplicationContext private val context:
                 Cue.Error -> value.messages && value.errors
                 else -> value.interfaceSounds
             }
-            if (!allowed || value.volume == 0 || !foreground || recording) return@post
+            if ((!allowed && !preview) || value.volume == 0 || !foreground || recording) return@post
             try {
                 if (audio.ringerMode != AudioManager.RINGER_MODE_NORMAL || audio.mode != AudioManager.MODE_NORMAL || audio.isMusicActive ||
                     audio.isStreamMute(AudioManager.STREAM_SYSTEM) || audio.getStreamVolume(AudioManager.STREAM_SYSTEM) == 0 ||

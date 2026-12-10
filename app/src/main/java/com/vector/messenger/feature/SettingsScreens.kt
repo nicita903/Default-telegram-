@@ -34,15 +34,19 @@ import androidx.compose.ui.geometry.Size
 import kotlin.math.roundToInt
 
 @Composable
-fun PrivacyScreen(contacts: List<Chat>, viewModel: PreferencesViewModel, focus: String = "") {
+fun PrivacyScreen(contacts: List<Chat>, viewModel: PreferencesViewModel, focus: String = "", showMaster: Boolean = true) {
     val liveState by viewModel.ghostState.collectAsStateWithLifecycle()
     if (liveState.authenticated) {
         SelectiveGhostScreen(liveState, viewModel::ghostEnabled, viewModel::selectGhost, viewModel::removeGhost,
-            viewModel::ghostPolicy, viewModel::refreshGhost, viewModel::applyGhostPrivacy, viewModel::keepCurrentPrivacy, focus)
+            viewModel::ghostPolicy, viewModel::refreshGhost, viewModel::applyGhostPrivacy, viewModel::keepCurrentPrivacy, focus, showMaster)
         return
     }
     val preferences by viewModel.ghostPreferences.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).testTag("privacy_scroll"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (!showMaster) {
+            SettingsNote("Sign in to choose Telegram contacts for Ghost Mode.")
+            return@Column
+        }
         Text("Ghost Mode", style = MaterialTheme.typography.headlineSmall)
         Text("Demonstration only. These controls do not change your Telegram privacy. They reset when the app process closes.", color = MaterialTheme.colorScheme.primary)
         Text("Typing and recording suppression will apply only to this client. Online and last seen controls require Telegram privacy settings. Reading or sending messages can still temporarily expose online activity. Premium does not generally override another person's last seen restrictions or remove normal online exceptions.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

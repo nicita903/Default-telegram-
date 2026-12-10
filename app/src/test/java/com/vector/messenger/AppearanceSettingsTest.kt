@@ -14,7 +14,7 @@ class AppearanceSettingsTest {
             listOf(low.distance, low.hold, low.zoom, low.speed, low.pullDistance, low.sensitivity, low.accent, low.intensity, low.typeScale))
         val high = AppearanceSettings(distance = 999, hold = 999, zoom = 999, speed = 999, pullDistance = 999,
             sensitivity = 999, accent = 999, intensity = 999, typeScale = 999).normalized()
-        assertEquals(listOf(60, 400, 10, 150, 120, 140, 2, 100, 130),
+        assertEquals(listOf(60, 400, 10, 150, 120, 140, AccentPalette.lastIndex, 100, 130),
             listOf(high.distance, high.hold, high.zoom, high.speed, high.pullDistance, high.sensitivity, high.accent, high.intensity, high.typeScale))
         assertEquals(high, high.normalized())
         assertEquals(AppearanceSettings(), AppearanceSettings().normalized())

@@ -39,6 +39,24 @@ class DefaultBenchmark {
     @Test fun largeHistoryPagination() = frames("large-history", iterations = 3) { swipeList("message_list", 48) }
     @Test fun composerBackdropDisabled() = frames("conversation", effect = "composer-blur-off") { swipeList("message_list") }
     @Test fun appearanceScrolling() = frames("appearance") { swipeList("performance_fixture") }
+    @Test fun unifiedMenuSettingsNavigation() = frames("unified-menu", iterations = 3) {
+        repeat(3) {
+            requireNode("fixture_open_menu").click()
+            requireNode("menu_settings_appearance").click()
+            check(device.wait(Until.hasObject(By.text("01. CHAT APPEARANCE")), 5000))
+            swipeList("performance_fixture", 2)
+            device.pressBack()
+            requireNode("menu_settings_notifications").click()
+            requireNode("fixture_alerts")
+            for (scope in listOf("Groups", "Channels", "Private")) {
+                requireNotNull(device.wait(Until.findObject(By.text(scope)), 5000)).click()
+            }
+            device.pressBack()
+            requireNode("module_menu")
+            swipeList("module_menu", 1)
+            device.pressBack()
+        }
+    }
     @Test fun rapidAdaptiveInput() = typing(false)
     @Test fun rapidMessageInput() = typing(true)
     @Test fun photoHeavyScrolling() = frames("photos") { swipeList("message_list") }

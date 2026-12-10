@@ -43,7 +43,8 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 private val LinkPattern = Regex("https?://\\S+")
 
 @Composable
-fun SearchWorkspace(viewModel: SearchViewModel, scope: SearchScope, blockedAttempt: Int, onScope: (SearchScope) -> Unit, onOpen: (Long) -> Unit, onClose: () -> Unit = {}, listState: LazyListState) {
+fun SearchWorkspace(viewModel: SearchViewModel, scope: SearchScope, blockedAttempt: Int, onScope: (SearchScope) -> Unit, onOpen: (Long) -> Unit, onClose: () -> Unit = {}, listState: LazyListState,
+    onSettings: (() -> Unit)? = null) {
     val appearance = LocalAppearance.current
     val colors = DefaultDesign.colors
     val chatQuery by viewModel.chatQuery.collectAsStateWithLifecycle()
@@ -82,6 +83,8 @@ fun SearchWorkspace(viewModel: SearchViewModel, scope: SearchScope, blockedAttem
             }
             Spacer(Modifier.weight(1f))
             // Explicit alternative to the fast gesture, also useful for touch exploration.
+            if (onSettings != null) DefaultIconControl(com.vector.messenger.feature.SettingsIcons.Controls, "Search settings",
+                onSettings, Modifier.searchRegion(SearchRegionKind.Excluded), quiet = true)
             DefaultIconControl(if (scope == SearchScope.Chats) VectorIcons.Music else VectorIcons.Chat,
                 if (scope == SearchScope.Chats) "Switch to Music Search" else "Switch to Chat Search", { onScope(if (scope == SearchScope.Chats) SearchScope.Music else SearchScope.Chats) }, Modifier.searchRegion(SearchRegionKind.Excluded), quiet = true)
         }

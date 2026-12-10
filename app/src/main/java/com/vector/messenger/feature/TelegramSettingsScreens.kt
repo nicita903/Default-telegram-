@@ -5,6 +5,7 @@ import android.content.Intent
 import android.provider.Settings
 import android.view.WindowManager
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -14,13 +15,16 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.*
 import com.vector.core.Chat
 import com.vector.messenger.design.*
@@ -34,36 +38,53 @@ internal data class TelegramSettingLink(val route: String, val title: String, va
 internal val telegramSettingLinks = listOf(
     TelegramSettingLink("tg_blocked", "Blocked Users", "Privacy", "block unblock contact spam"),
     TelegramSettingLink("tg_privacy_phone", "Phone Number", "Privacy", "number discovery find contacts"),
-    TelegramSettingLink("tg_privacy_seen", "Last Seen", "Privacy", "last seen online activity visibility exceptions"),
+    TelegramSettingLink("tg_privacy_seen", "Last seen & online", "Privacy", "activity visibility exceptions"),
     TelegramSettingLink("tg_privacy_photos", "Profile Photos", "Privacy", "avatar picture visibility"),
     TelegramSettingLink("tg_privacy_invites", "Groups & Channels", "Privacy", "invite add exceptions"),
-    TelegramSettingLink("tg_privacy_calls", "Calls", "Privacy", "who can call me privacy audience"),
-    TelegramSettingLink("tg_privacy_p2p", "Peer-to-peer", "Privacy", "peer-to-peer calls p2p direct ip relay"),
+    TelegramSettingLink("tg_privacy_calls", "Who can call me", "Privacy", "calls privacy audience"),
+    TelegramSettingLink("tg_privacy_p2p", "Peer-to-peer calls", "Privacy", "p2p direct ip relay"),
     TelegramSettingLink("tg_privacy_forward", "Forwarded Messages", "Privacy", "forward link account"),
     TelegramSettingLink("tg_password", "Two-Step Verification", "Security", "password recovery email code"),
     TelegramSettingLink("tg_passcode", "Passcode Lock", "Security", "local lock biometric fingerprint auto lock"),
     TelegramSettingLink("devices", "Devices", "Security", "active sessions devices terminate sessions"),
-    TelegramSettingLink("tg_antidelete", "Anti-Delete Messages", "Default", "anti delete deleted retention local archive"),
+    TelegramSettingLink("tg_antidelete", "Anti-Delete", "Default", "anti delete deleted retention local archive"),
     TelegramSettingLink("tg_ghost", "Ghost Mode", "Default", "ghost typing recording status"),
     TelegramSettingLink("tg_notifications_private", "Private chats", "Notifications", "telegram notifications alerts private messages preview mute sound"),
     TelegramSettingLink("tg_notifications_groups", "Groups", "Notifications", "telegram notifications alerts group preview mute sound"),
     TelegramSettingLink("tg_notifications_channels", "Channels", "Notifications", "telegram notifications alerts channel preview mute sound"),
     TelegramSettingLink("tg_downloads", "Automatic downloads", "Storage", "automatic media downloads mobile wifi roaming download limits"),
-    TelegramSettingLink("tg_cache", "Clear Downloaded Thumbnails", "Storage", "cache clear storage thumbnails")
+    TelegramSettingLink("tg_cache", "Manage cache", "Storage", "cache clear storage thumbnails")
 )
 
-@Composable internal fun TelegramPrivacyIndex(onNavigate: (String) -> Unit) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), contentPadding = PaddingValues(bottom = 28.dp)) {
+@Composable internal fun TelegramPrivacyIndex(viewModel: PreferencesViewModel, onNavigate: (String) -> Unit, focus: String = "") {
+    val ghost by viewModel.ghostState.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    LaunchedEffect(focus) {
+        if (focus == "tg_antidelete") list.scrollToItem(2)
+        if (focus == "verification") list.scrollToItem(13)
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("settings_scroll"), state = list,
+        contentPadding = PaddingValues(bottom = 28.dp)) {
+        item("default_privacy") { SettingsHeading("Default privacy") }
+        item("ghost") {
+            CompactSettingsRow("Ghost Mode", icon = SettingsIcons.Ghost, checked = ghost.saved.enabled,
+                enabled = ghost.authenticated && ghost.initialized && !ghost.busy) { viewModel.ghostEnabled(!ghost.saved.enabled) }
+            CompactSettingsRow("Selected contacts", icon = SettingsIcons.User,
+                subtitle = "Typing, recording and Telegram exceptions") { onNavigate(SettingsRoutes.category("tg_ghost")) }
+        }
+        item("antidelete") { com.vector.messenger.feature.antidelete.AntiDeleteSettings(viewModel.antiDelete, inline = true) }
         val groups = listOf(
-            "Who can see me?" to listOf("tg_privacy_seen", "tg_privacy_phone", "tg_privacy_photos", "tg_privacy_forward"),
-            "Who can contact me?" to listOf("tg_privacy_invites", "tg_privacy_calls", "tg_blocked"),
-            "Security" to listOf("tg_password", "tg_passcode", "devices"),
-            "Default" to listOf("tg_ghost", "tg_antidelete"))
+            "Visibility" to listOf("tg_privacy_seen", "tg_privacy_phone", "tg_privacy_photos", "tg_privacy_forward"),
+            "Communication" to listOf("tg_privacy_calls", "tg_privacy_p2p", "tg_privacy_invites", "tg_blocked"),
+            "Security" to listOf("tg_passcode", "tg_password"))
         groups.forEach { (group, routes) ->
             item("heading:$group") { SettingsHeading(group) }
             items(routes, key = { it }) { route ->
                 val link = telegramSettingLinks.first { it.route == route }
                 CompactSettingsRow(link.title, icon = SettingsIcons.route(route)) { onNavigate(SettingsRoutes.category(route)) }
+            }
+            if (group == "Communication") item("verification") {
+                SettingsExplanation("Encryption verification", "During a Telegram call, compare the four emojis in order with the other participant. Tap the emojis for details.")
             }
         }
     }
@@ -74,13 +95,8 @@ internal val telegramSettingLinks = listOf(
 @Composable internal fun TelegramSettingsPage(page: String, viewModel: PreferencesViewModel, onNavigate: (String) -> Unit = {}) {
     val repo = viewModel.telegram
     val state by repo.state.collectAsStateWithLifecycle()
-    val owner = LocalLifecycleOwner.current
     val refreshPage = if (page.startsWith("tg_notifications_")) "tg_notifications" else page
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { repo.refresh(refreshPage) }
-    LaunchedEffect(page, state.account) {
-        repo.refresh(refreshPage)
-        while (true) { delay(30_000); if (owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) repo.refresh(refreshPage) }
-    }
+    if (page != "tg_passcode") RefreshTelegramSettings(repo, refreshPage, state.account)
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
         if (page == "tg_passcode") { PasscodeSettings(viewModel.appLock); return@Column }
         if (state.account == 0L) {
@@ -99,13 +115,24 @@ internal val telegramSettingLinks = listOf(
             page == "tg_blocked" -> BlockedUsers(repo, state)
             page == "devices" -> ActiveSessions(repo, state)
             page == "tg_password" -> PasswordSettings(repo, state)
-            page.startsWith("tg_notifications") -> TelegramNotificationScopes(repo, state, page.removePrefix("tg_notifications_"))
-            page == "tg_downloads" -> DownloadSettings(repo, state)
             page == "tg_cache" -> ThumbnailCache(viewModel, repo, state)
         }
     }
 }
 
+@Composable
+internal fun RefreshTelegramSettings(repo: TelegramSettingsRepository, page: String, account: Long) {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(repo, page, account, lifecycle) {
+        if (account == 0L) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                repo.refresh(page)
+                delay(30_000)
+            }
+        }
+    }
+}
 @Composable private fun PrivacyEditor(page: String, repo: TelegramSettingsRepository, state: TelegramSettingsState, onNavigate: (String) -> Unit) {
     var picker by remember { mutableStateOf<Pair<PrivacySetting, Boolean>?>(null) }
     var removal by remember { mutableStateOf<Triple<PrivacySetting, Boolean, BlockedAccount>?>(null) }
@@ -143,7 +170,6 @@ internal val telegramSettingLinks = listOf(
                 val special = JSONArray(raw).jsonObjects().filter { it.optString("@type") !in PrivacyRules.baseTypes && it.optJSONArray("user_ids") == null && it.optJSONArray("chat_ids") == null }
                 if (special.isNotEmpty()) SettingsExplanation("Other Telegram rules", special.joinToString { it.optString("@type").removePrefix("userPrivacySettingRule").replace(Regex("([a-z])([A-Z])"), "$1 $2") } + ". These rules are preserved.")
                 if (setting.id == "seen") SettingsExplanation("Ghost Mode & activity", "Ghost Mode also manages last-seen exceptions. Review both before changing shared Telegram rules.")
-                if (setting.id == "calls") CompactSettingsRow("Peer-to-peer", icon = CallIcons.Phone) { onNavigate(SettingsRoutes.category("tg_privacy_p2p")) }
             }
         }
     }
@@ -225,7 +251,7 @@ internal val telegramSettingLinks = listOf(
     val sessions = state.sessions?.let { JSONObject(it).getJSONArray("sessions").jsonObjects() }.orEmpty()
     LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
         for (current in listOf(true, false)) {
-            item { SettingsHeading(if (current) "This device" else "Other sessions") }
+            item { SettingsHeading(if (current) "Current device" else "Active sessions") }
             items(sessions.filter { it.optBoolean("is_current") == current }, key = { it.getLong("id") }) { session ->
                 val active = session.optLong("last_active_date").takeIf { it > 0 }?.let {
                     java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(it * 1000))
@@ -233,7 +259,8 @@ internal val telegramSettingLinks = listOf(
                 val platform = session.optString("platform").lowercase()
                 CompactSettingsRow(session.optString("device_model").ifBlank { session.optString("platform").ifBlank { "Telegram session" } },
                     icon = if (listOf("windows", "mac", "linux", "web").any { it in platform }) SettingsIcons.Devices else SettingsIcons.Phone,
-                    subtitle = "${session.optString("application_name")}\n${if (current) "This device" else "Last active $active"}", subtitleLines = 2,
+                    subtitle = "${session.optString("application_name")}\n${if (current) "Active now" else "Last active $active"}", subtitleLines = 2,
+                    leading = { SettingsDeviceIcon(platform) },
                     enabled = !state.busy) { details = session }
             }
         }
@@ -259,6 +286,14 @@ internal val telegramSettingLinks = listOf(
     }
 }
 
+@Composable private fun SettingsDeviceIcon(platform: String) {
+    val colors = DefaultDesign.colors
+    val desktop = listOf("windows", "mac", "linux", "web").any { it in platform }
+    Box(Modifier.size(35.dp).background(colors.accent.copy(alpha = .09f), DefaultDesign.controlShape),
+        contentAlignment = androidx.compose.ui.Alignment.Center) {
+        DesignIcon(if (desktop) SettingsIcons.Devices else SettingsIcons.Phone, null, Modifier.size(19.dp), tint = colors.accent)
+    }
+}
 @Composable internal fun ConfirmSettingsAction(title: String, description: String, dismiss: () -> Unit, confirm: () -> Unit) {
     DefaultDialog(title, dismiss) {
         SettingsNote(description)
@@ -379,50 +414,73 @@ private object SettingsSecureWindows {
     }
 }
 
-@Composable private fun TelegramNotificationScopes(repo: TelegramSettingsRepository, state: TelegramSettingsState, selection: String) {
+@Composable
+internal fun TelegramNotificationScopes(repo: TelegramSettingsRepository, state: TelegramSettingsState, focus: String) {
     val context = LocalContext.current
+    val scopes = listOf("private", "groups", "channels")
+    var index by rememberSaveable(focus) { mutableIntStateOf(scopes.indexOf(focus.removePrefix("tg_notifications_")).coerceAtLeast(0)) }
     var error by remember { mutableStateOf<String?>(null) }
-    LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
-        TelegramSettingsRepository.notificationScopes.forEachIndexed { index, key ->
-            if (selection in listOf("private", "groups", "channels") && index != listOf("private", "groups", "channels").indexOf(selection)) return@forEachIndexed
-            val raw = state.notifications[key] ?: return@forEachIndexed
-            val value = JSONObject(raw)
-            item(key) {
-                SettingsHeading(listOf("Private chats", "Groups", "Channels")[index])
-                CompactSettingsRow("Notifications", icon = VectorIcons.Chat, checked = value.optInt("mute_for") == 0, enabled = !state.busy) {
-                    repo.notification(key, raw, "mute_for", if (value.optInt("mute_for") == 0) Int.MAX_VALUE else 0)
-                }
-                CompactSettingsRow("Message previews", icon = VectorIcons.Chat, checked = value.optBoolean("show_preview"), enabled = !state.busy) { repo.notification(key, raw, "show_preview", !value.optBoolean("show_preview")) }
-                CompactSettingsRow("Sound & vibration", icon = VectorIcons.Music, subtitle = "Android channel · this device") {
-                    try { context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                        .putExtra(Settings.EXTRA_CHANNEL_ID, if (index == 0) "messages_v1" else "groups_v1")) }
-                    catch (_: Exception) { error = "Android could not open this channel. Open System Notification Settings instead." }
-                }
-            }
-        }
-        item { SettingsExplanation("About alerts", "These defaults sync with Telegram. Individual chat overrides still apply. Device delivery and hidden-preview preferences are under Alerts. Groups and channels share the existing Android sound channel.") }
-        error?.let { message -> item { SettingsNote(message) } }
+    if (state.account == 0L) {
+        SettingsNote("Sign in to change Telegram’s chat notification defaults.")
+        return
     }
+    TelegramNotificationSelector(index) { index = it; error = null }
+    val key = TelegramSettingsRepository.notificationScopes[index]
+    val raw = state.notifications[key]
+    val value = remember(raw) { raw?.let(::JSONObject) }
+    if (raw != null && value != null) {
+        val enabled = value.optInt("mute_for") == 0
+        val previews = value.optBoolean("show_preview")
+        CompactSettingsRow("Notifications", icon = SettingsIcons.Bell, checked = enabled, enabled = !state.busy) {
+            repo.notification(key, raw, "mute_for", if (enabled) Int.MAX_VALUE else 0)
+        }
+        CompactSettingsRow("Preview", icon = VectorIcons.Chat, checked = previews, enabled = !state.busy) {
+            repo.notification(key, raw, "show_preview", !previews)
+        }
+        CompactSettingsRow("Sound & vibration", icon = VectorIcons.Music, subtitle = "Android channel · this device") {
+            try { context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, if (index == 0) "messages_v1" else "groups_v1")) }
+            catch (_: Exception) { error = "Android could not open this channel." }
+        }
+        SettingsExplanation("About chat alerts", "These Telegram defaults sync across devices. Individual chat overrides still apply. Groups and channels share an Android sound channel on this device.")
+    } else if (state.busy) SettingsNote("Loading Telegram notification defaults…")
+    (error ?: state.error)?.let { SettingsNote(it) }
 }
 
-@Composable private fun DownloadSettings(repo: TelegramSettingsRepository, state: TelegramSettingsState) {
-    val presets = state.downloads?.let(::JSONObject)
+@Composable
+internal fun TelegramNotificationSelector(selected: Int, onSelect: (Int) -> Unit) {
+    SettingsSegments("", listOf("Private", "Groups", "Channels"), selected, onSelect)
+}
+
+@Composable
+internal fun DownloadSettings(repo: TelegramSettingsRepository, state: TelegramSettingsState) {
+    val presets = remember(state.downloads) { state.downloads?.let(::JSONObject) }
+    val networks = listOf(Triple("Mobile", "medium", "networkTypeMobile"),
+        Triple("Wi-Fi", "high", "networkTypeWiFi"), Triple("Roaming", "low", "networkTypeMobileRoaming"))
+    var index by rememberSaveable { mutableIntStateOf(1) }
     var editing by remember { mutableStateOf<Triple<String, String, String>?>(null) }
-    LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
-        listOf(Triple("Mobile data", "medium", "networkTypeMobile"), Triple("Wi-Fi", "high", "networkTypeWiFi"), Triple("Roaming", "low", "networkTypeMobileRoaming")).forEach { (title, slot, network) ->
-            val value = presets?.optJSONObject(slot) ?: return@forEach
-            val raw = canonicalJson(value)
-            item(slot) {
-                SettingsHeading(title)
-                CompactSettingsRow("Download automatically", icon = VectorIcons.Download, checked = value.optBoolean("is_auto_download_enabled"), enabled = !state.busy) { repo.download(network, raw, "is_auto_download_enabled", !value.optBoolean("is_auto_download_enabled")) }
-                listOf("Photos" to "max_photo_file_size", "Videos" to "max_video_file_size", "Other files" to "max_other_file_size").forEach { (label, field) ->
-                    CompactSettingsRow(label, if (value.optLong(field) == 0L) "Off" else android.text.format.Formatter.formatFileSize(LocalContext.current, value.optLong(field)),
-                        icon = if (field == "max_photo_file_size") SettingsIcons.User else VectorIcons.Download, enabled = !state.busy) { editing = Triple(slot, network, field) }
-                }
+    if (state.account == 0L) {
+        SettingsNote("Sign in to change Telegram’s automatic download rules.")
+        return
+    }
+    SettingsSegments("", networks.map { it.first }, index) { index = it }
+    val (_, slot, network) = networks[index]
+    val value = presets?.optJSONObject(slot)
+    if (value != null) {
+        val raw = canonicalJson(value)
+        val enabled = value.optBoolean("is_auto_download_enabled")
+        CompactSettingsRow("Download automatically", icon = VectorIcons.Download, checked = enabled, enabled = !state.busy) {
+            repo.download(network, raw, "is_auto_download_enabled", !enabled)
+        }
+        listOf("Photos" to "max_photo_file_size", "Videos" to "max_video_file_size", "Other files" to "max_other_file_size").forEach { (label, field) ->
+            CompactSettingsRow(label, if (value.optLong(field) == 0L) "Off" else android.text.format.Formatter.formatFileSize(LocalContext.current, value.optLong(field)),
+                icon = if (field == "max_photo_file_size") SettingsIcons.User else VectorIcons.Download, enabled = !state.busy) {
+                editing = Triple(slot, network, field)
             }
         }
-        item { SettingsExplanation("About downloads", "Synced Telegram policies apply when media enters a visible conversation. Metered Wi-Fi uses mobile limits; unknown networks use roaming limits. Manual downloads and preview thumbnails remain available. Transfers already started continue if the network changes.") }
-    }
+        SettingsExplanation("About downloads", "Telegram’s limits apply to visible chat media. Metered Wi-Fi uses mobile limits. Unknown networks use roaming limits. Manual downloads remain available.")
+    } else if (state.busy) SettingsNote("Loading Telegram download rules…")
+    state.error?.let { SettingsNote(it) }
     editing?.let { (slot, network, field) ->
         val current = presets?.optJSONObject(slot)
         if (current != null) DefaultDialog("Download size limit", { editing = null }) {
@@ -439,7 +497,6 @@ private object SettingsSecureWindows {
 @Composable private fun ThumbnailCache(viewModel: PreferencesViewModel, repo: TelegramSettingsRepository, state: TelegramSettingsState) {
     var confirm by remember { mutableStateOf(false) }
     Column(Modifier.verticalScroll(rememberScrollState())) {
-        SettingsStoragePanel(viewModel)
         SettingsNote("Remove downloaded Telegram thumbnails older than one hour through TDLib. Secret-chat thumbnails are retained. Databases, authentication, original files, and unsent messages are excluded.")
         DefaultAction("Clear downloaded thumbnails", { confirm = true }, enabled = !state.busy, destructive = true)
     }

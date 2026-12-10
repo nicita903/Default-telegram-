@@ -4,15 +4,19 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.content.Context
+import android.widget.Toast
 import android.provider.Settings
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -20,17 +24,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.*
-import com.vector.core.music.MusicRepeat
 import com.vector.messenger.calling.*
 import com.vector.messenger.design.*
-import com.vector.messenger.feature.avatar.LocalAccountAction
-import com.vector.messenger.feature.music.LocalMusicViewModel
+import com.vector.messenger.notifications.NotificationSettings
+import com.vector.messenger.sound.DefaultSounds
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -38,314 +39,353 @@ import kotlinx.coroutines.flow.*
 object SettingsRoutes {
     const val Search = "settings/search"
     const val Category = "settings/category/{section}?focus={focus}"
-    fun category(section: String, focus: String = "") = "settings/category/$section?focus=$focus"
-    fun title(section: String) = when (section) {
-        "appearance" -> "Appearance"; "motion" -> "Motion & Gestures"; "messaging" -> "Chats"
-        "sounds" -> "Sounds"; "notifications" -> "Alerts"; "privacy" -> "Privacy"
-        "calling" -> "Calls"; "music" -> "Music"; "storage" -> "Storage"; "about" -> "About Default"
+    val menuCategories = listOf("appearance", "privacy", "sounds", "notifications", "devices", "storage")
+
+    internal fun target(section: String, focus: String): Pair<String, String> = when {
+        section == "home" -> "appearance" to focus
+        section == "motion" -> "appearance" to focus.ifEmpty { "motion" }
+        section == "calling" && focus in listOf("ringtone", "ring_volume", "call_effects") -> "sounds" to focus
+        section == "calling" && focus in listOf("full_screen", "call_proximity") -> "notifications" to focus
+        section == "calling" -> "privacy" to focus
+        section == "messaging" -> "storage" to focus
+        section == "tg_downloads" -> "storage" to "tg_downloads"
+        section == "tg_antidelete" -> "privacy" to "tg_antidelete"
+        section.startsWith("tg_notifications") -> "notifications" to focus.ifEmpty { section }
+        else -> section to focus
+    }
+
+    fun category(section: String, focus: String = "") = target(section, focus).let { (page, anchor) ->
+        "settings/category/$page?focus=$anchor"
+    }
+
+    fun title(section: String, focus: String = "") = when (val page = target(section, focus).first) {
+        "appearance" -> "Appearance"
+        "privacy" -> "Privacy"
+        "sounds" -> "Sounds"
+        "notifications" -> "Alerts"
         "devices" -> "Devices"
-        "tg_notifications" -> "Alerts"
-        else -> telegramSettingLinks.firstOrNull { it.route == section }?.title ?: "Settings"
+        "storage" -> "Storage"
+        "about" -> "About Default"
+        else -> telegramSettingLinks.firstOrNull { it.route == page }?.title ?: "Settings"
     }
 }
-private data class SettingEntry(val id: String, val title: String, val section: String, val icon: ImageVector,
-    val keywords: String = "", val value: String = "", val checked: Boolean? = null, val options: List<String> = emptyList(),
-    val selected: Int = -1, val choose: ((Int) -> Unit)? = null, val action: (() -> Unit)? = null,
-    val destination: String? = null, val home: String? = null, val searchOnly: Boolean = false, val info: String? = null, val indexed: Boolean = true)
 
-private val featuredSettings = listOf("appearance" to "Appearance", "privacy" to "Privacy", "sounds" to "Sounds", "notifications" to "Alerts")
-private val secondarySettings = listOf("messaging" to "Chats", "calling" to "Calls", "devices" to "Devices", "storage" to "Storage", "music" to "Music")
-private fun settingGroup(entry: SettingEntry) = when (entry.section) {
-    "appearance" -> when (entry.id) { "interface" -> "Interface"; "accent" -> "Accent"; "typography" -> "Text"; "about" -> "Application"; "motion_link" -> "Interaction"; else -> "Display" }
-    "motion" -> when (entry.id) { "speed", "intensity", "reduced" -> "Motion"; "blur" -> "Glass effects"; "haptic", "interface_sound" -> "Feedback"; else -> "Gestures" }
-    "messaging" -> "Media"
-    "sounds" -> when (entry.id) { "ringtone", "ring_volume", "call_effects" -> "Calls"; "haptics_link" -> "Feedback"; else -> "In app" }
-    "calling" -> when (entry.id) { "verification" -> "Security"; "call_proximity" -> "Audio"; "call_sounds_link" -> "Sounds"; else -> "Incoming calls" }
-    "notifications" -> "Android notification channels"
-    "music" -> "Playback"
-    "storage" -> "Management"
-    else -> "Preferences"
+internal data class SettingSearchResult(val id: String, val title: String, val page: String, val aliases: String) {
+    val destination get() = SettingsRoutes.category(page, id)
+}
+
+private val settingsCatalog = buildList {
+    fun group(page: String, vararg entries: Triple<String, String, String>) {
+        entries.forEach { (id, name, aliases) -> add(SettingSearchResult(id, name, page, aliases)) }
+    }
+    group("appearance",
+        Triple("accent", "Accent Color", "custom color palette hex"),
+        Triple("app_background", "Application Background", "AMOLED graphite aurora solid theme"),
+        Triple("chat_background", "Chat Background", "wallpaper image photo pattern gradient blur brightness"),
+        Triple("messages", "Message styling", "text size bubble corners tint chat density"),
+        Triple("composer", "Composer", "message input buttons customization"),
+        Triple("effects", "Visual Effects", "Aurora Glass interface transparency typography"),
+        Triple("reset_appearance", "Reset Appearance", "restore defaults"),
+        Triple("speed", "Animation speed", "motion reduced animation"),
+        Triple("blur", "Blur intensity", "glass diffusion"),
+        Triple("haptic", "Haptic feedback", "touch vibration"),
+        Triple("modules", "Module gestures", "navigation menu swipe hold"),
+        Triple("pull", "Pull-down search", "open search"),
+        Triple("dismiss", "Swipe-down dismissal", "close search"),
+        Triple("fast", "Fast Chat/Music switching", "horizontal search swipe"),
+        Triple("distance", "Swipe activation distance", "navigation threshold"),
+        Triple("hold", "Hold duration", "navigation gesture"),
+        Triple("zoom", "Navigation zoom", "gesture scale"),
+        Triple("pull_distance", "Pull-down threshold", "search distance"),
+        Triple("sensitivity", "Horizontal swipe sensitivity", "search switching"),
+        Triple("auto_lock", "Automatic search locking", "query text"),
+        Triple("lock_visible", "Lock indicator visibility", "search"),
+        Triple("lock_feedback", "Lock feedback", "search resistance elastic"))
+    group("about", Triple("about", "About Default", "version account encryption"))
+    group("sounds",
+        Triple("message_sounds", "Message sounds", "in app audio"),
+        Triple("send_sound", "Sent messages", "send sound"),
+        Triple("receive_sound", "Received messages", "receive sound"),
+        Triple("error_sound", "Failed messages", "message error sound"),
+        Triple("volume", "Volume", "in app sound volume"),
+        Triple("interface_sound", "Interface sounds", "ui audio"),
+        Triple("ringtone", "Ringtone", "incoming call android sound"),
+        Triple("call_effects", "Call sound effects", "ringback connecting busy disconnect"),
+        Triple("ring_volume", "Ringtone volume", "system ring silent do not disturb"))
+    group("notifications",
+        Triple("notification_enabled", "Notifications", "local message alerts delivery"),
+        Triple("notification_previews", "Message previews", "hide message content identity"),
+        Triple("notification_groups", "Group alerts", "local group notifications"),
+        Triple("tg_notifications_private", "Private chat notifications", "telegram scope messages preview sound"),
+        Triple("tg_notifications_groups", "Group chat notifications", "telegram scope messages preview sound"),
+        Triple("tg_notifications_channels", "Channel notifications", "telegram scope messages preview sound"),
+        Triple("full_screen", "Lock-screen calls", "display full screen incoming"),
+        Triple("call_proximity", "Proximity during earpiece calls", "sensor screen ear display"),
+        Triple("notification_access", "Notification permissions", "Android system delivery"),
+        Triple("notification_channels", "Notification channels", "Android system messages groups mentions vibration sound"))
+    group("storage",
+        Triple("cache", "Storage usage", "app disk cache telegram media database size bytes"),
+        Triple("video_autoplay", "Autoplay cached video circles", "video notes media"))
+    group("privacy",
+        Triple("ghost", "Ghost Mode", "suppress typing recording"),
+        Triple("verification", "Encryption verification", "call four emoji security key fingerprint"))
+    telegramSettingLinks.filterNot { it.route.startsWith("tg_notifications") }.forEach { link ->
+        val destination = SettingsRoutes.target(link.route, link.route).first
+        val title = if (link.route == "tg_ghost") "Selected contacts" else link.title
+        add(SettingSearchResult(link.route, title, destination, "${link.words} ${link.group}"))
+    }
+}
+
+internal fun searchSettings(query: String): List<SettingSearchResult> {
+    val words = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
+    return settingsCatalog.filter { entry ->
+        val text = "${entry.title} ${SettingsRoutes.title(entry.page)} ${entry.aliases}"
+        words.all { text.contains(it, ignoreCase = true) }
+    }
 }
 
 @Composable
-private fun SettingsControl(entry: SettingEntry, open: (SettingEntry) -> Unit) {
-    when {
-        entry.id == "accent" -> SettingsColorSelector(entry.selected) { entry.choose?.invoke(it) }
-        entry.id in listOf("interface", "density", "repeat") -> SettingsSegments(if (entry.id == "interface") "" else entry.title, entry.options, entry.selected) { entry.choose?.invoke(it) }
-        entry.options.size > 1 -> SettingsValueSlider(entry.title, entry.value, entry.selected, entry.options.size) { entry.choose?.invoke(it) }
-        else -> CompactSettingsRow(entry.title, entry.value, entry.icon, checked = entry.checked,
-            leading = if (entry.checked != null) ({}) else null) { open(entry) }
-    }
-}
-
-/** One catalog supplies home shortcuts, categories, summaries and search. Storage/handlers stay unchanged. */
-@Composable
-fun SettingsScreen(viewModel: PreferencesViewModel, onPrivacy: () -> Unit, onDownloads: () -> Unit,
-    onNavigate: (String) -> Unit, onProfile: () -> Unit, page: String = "home", focus: String = "") {
-    val currentPage = page
-    val appearance by viewModel.appearance.collectAsStateWithLifecycle()
-    val sounds by viewModel.sounds.collectAsStateWithLifecycle()
-    val notifications by viewModel.notifications.collectAsStateWithLifecycle()
-    val ghost by viewModel.ghostState.collectAsStateWithLifecycle()
-    val context = LocalContext.current
-    val calls = LocalVoiceCalls.current
-    val callSettingsFlow = remember(calls) { calls?.settings?.state ?: MutableStateFlow(CallSettings()) }
-    val callSettings by callSettingsFlow.collectAsStateWithLifecycle()
-    val proximitySupported = remember(context) { CallProximityController.supported(context) }
-    val music = LocalMusicViewModel.current
-    val musicFlow = remember(music) { music?.repository?.settings?.map { Triple(it.queue.shuffle, it.queue.repeat, it.queue.speed) }?.distinctUntilChanged()
-        ?: flowOf(Triple(false, MusicRepeat.Off, 1f)) }
-    val initialMusic = music?.repository?.settings?.value?.queue
-    val musicOptions by musicFlow.collectAsStateWithLifecycle(Triple(initialMusic?.shuffle ?: false, initialMusic?.repeat ?: MusicRepeat.Off, initialMusic?.speed ?: 1f))
-    val video = com.vector.messenger.feature.video.LocalVideoNotes.current
-    val autoplay by (video?.autoplay ?: remember { MutableStateFlow(false) }).collectAsStateWithLifecycle()
-    var permitted by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
-    var ringtone by remember { mutableStateOf("Android channel") }
-    val system = remember(context) { context.getSystemService(NotificationManager::class.java) }
-    var fullScreen by remember { mutableStateOf(Build.VERSION.SDK_INT < 34 || system.canUseFullScreenIntent()) }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        permitted = NotificationManagerCompat.from(context).areNotificationsEnabled()
-        fullScreen = Build.VERSION.SDK_INT < 34 || system.canUseFullScreenIntent()
-        ringtone = system.getNotificationChannel("telegram_incoming_calls_v1")?.let {
-            when (it.sound) { null -> "Silent"; android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE) -> "System default"; else -> "Custom" }
-        } ?: "Not configured"
-    }
-    var notice by remember { mutableStateOf<String?>(null) }
-    fun openAndroid(intent: Intent) {
-        try { context.startActivity(intent) } catch (_: Exception) { notice = "Android could not open these settings." }
-    }
-    fun channel(id: String) = openAndroid(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).putExtra(Settings.EXTRA_CHANNEL_ID, id))
-    val entries = remember(appearance, sounds, notifications, callSettings, proximitySupported, calls, ghost.authenticated, musicOptions, autoplay, permitted, ringtone, fullScreen, music, video) {
-        buildList {
-            telegramSettingLinks.forEach { link -> add(SettingEntry(link.route, link.title,
-                when { link.route == "devices" -> "devices"; link.route == "tg_downloads" -> "messaging"; link.group == "Notifications" -> "notifications"; link.group == "Storage" -> "storage"; else -> "privacy" },
-                SettingsIcons.route(link.route), link.words, destination = link.route, searchOnly = true)) }
-            fun nav(id: String, title: String, section: String, icon: ImageVector, value: String = "", home: String? = null, keywords: String = "") {
-                add(SettingEntry(id, title, section, icon, keywords, value, destination = section, home = home))
-            }
-            fun toggle(id: String, title: String, section: String, value: Boolean, keywords: String = "", home: String? = null, change: (Boolean) -> Unit) {
-                add(SettingEntry(id, title, section, SettingsIcons.route(section),
-                    keywords, checked = value, action = { change(!value) }, home = home))
-            }
-            fun choice(id: String, title: String, section: String, value: Int, options: List<Int>, unit: String = "", names: List<String>? = null,
-                home: String? = null, keywords: String = "", change: (Int) -> Unit) {
-                val values = (options + value).distinct().sorted()
-                fun label(v: Int) = names?.getOrNull(options.indexOf(v)) ?: "$v$unit"
-                add(SettingEntry(id, title, section, if (section == "sounds") VectorIcons.Music else VectorIcons.Clock, keywords,
-                    label(value), options = values.map(::label), selected = values.indexOf(value), choose = { change(values[it]) }, home = home))
-            }
-            listOf(
-                Triple("accent", "Accent Color", "custom color palette hex blue violet"),
-                Triple("app_background", "Application Background", "AMOLED graphite midnight carbon obsidian aurora solid"),
-                Triple("chat_background", "Chat Background", "wallpaper image photo pattern gradient blur brightness"),
-                Triple("messages", "Message styling", "text size bubble corners tint chat density"),
-                Triple("effects", "Visual Effects", "Aurora Glass interface transparency animation haptic feedback typography"),
-                Triple("reset_appearance", "Reset Appearance", "restore defaults colors backgrounds")
-            ).forEach { (id, title, words) -> add(SettingEntry(id, title, "appearance", SettingsIcons.Palette, words, destination = "appearance", searchOnly = true)) }
-            choice("blur", "Blur Intensity", "motion", appearance.glassBlur, listOf(0,1,2,3), names = listOf("Off", "Low", "Medium", "High"), home = "Appearance", keywords = "glass diffusion transparency") { viewModel.appearance { p -> p.copy(glassBlur = it) } }
-            choice("speed", "Animation speed", "motion", appearance.speed, listOf(50,75,100,125,150), "%") { viewModel.appearance { p -> p.copy(speed = it) } }
-            toggle("modules", "Module gestures", "motion", appearance.modules, "swipe hold navigation menu") { viewModel.moduleGestures(it) }
-            choice("distance", "Swipe activation distance", "motion", appearance.distance, listOf(20,28,36,48,60), " dp") { viewModel.appearance { p -> p.copy(distance = it) } }
-            choice("hold", "Hold duration", "motion", appearance.hold, listOf(120,180,240,320,400), " ms") { viewModel.appearance { p -> p.copy(hold = it) } }
-            choice("zoom", "Navigation zoom", "motion", appearance.zoom, listOf(0,3,5,8,10), "%") { viewModel.appearance { p -> p.copy(zoom = it) } }
-            toggle("pull", "Pull-down search", "motion", appearance.pullSearch, "open search") { viewModel.appearance { p -> p.copy(pullSearch = it) } }
-            choice("pull_distance", "Pull-down threshold", "motion", appearance.pullDistance, listOf(48,60,72,96,120), " dp") { viewModel.appearance { p -> p.copy(pullDistance = it) } }
-            toggle("dismiss", "Swipe-down dismissal", "motion", appearance.dismissSearch, "close search") { viewModel.appearance { p -> p.copy(dismissSearch = it) } }
-            toggle("fast", "Fast Chat/Music switching", "motion", appearance.fastSearch, "horizontal search swipe") { viewModel.appearance { p -> p.copy(fastSearch = it) } }
-            choice("sensitivity", "Horizontal swipe sensitivity", "motion", appearance.sensitivity, listOf(70,85,100,120,140), "%", keywords = "search switching") { viewModel.appearance { p -> p.copy(sensitivity = it) } }
-            toggle("auto_lock", "Automatic search locking", "motion", appearance.autoLock, "query text") { viewModel.appearance { p -> p.copy(autoLock = it) } }
-            toggle("lock_visible", "Lock indicator visibility", "motion", appearance.lockVisible) { viewModel.appearance { p -> p.copy(lockVisible = it) } }
-            toggle("lock_feedback", "Lock feedback", "motion", appearance.elastic, "resistance elastic") { viewModel.appearance { p -> p.copy(elastic = it) } }
-            if (video != null) toggle("video_autoplay", "Autoplay cached video circles", "messaging", autoplay, "video notes") { video.autoplay(it) }
-            toggle("message_sounds", "Message sounds", "sounds", sounds.messages) { viewModel.soundPreference { p -> p.copy(messages = it) } }
-            toggle("send_sound", "Sent messages", "sounds", sounds.send, "send sound messaging") { viewModel.soundPreference { p -> p.copy(send = it) } }
-            toggle("receive_sound", "Received messages", "sounds", sounds.receive, "receive sound messaging") { viewModel.soundPreference { p -> p.copy(receive = it) } }
-            toggle("error_sound", "Failed messages", "sounds", sounds.errors, "failed message sound errors messaging") { viewModel.soundPreference { p -> p.copy(errors = it) } }
-            toggle("interface_sound", "Interface sounds", "sounds", sounds.interfaceSounds) { viewModel.soundPreference { p -> p.copy(interfaceSounds = it) } }
-            choice("volume", "Volume", "sounds", sounds.volume, (0..100 step 5).toList(), "%", keywords = "sound volume messaging") { viewModel.soundPreference { p -> p.copy(volume = it) } }
-            listOf("notification_enabled" to "Message notifications", "notification_previews" to "Message previews", "notification_groups" to "Group alerts", "notification_access" to "Android notification settings").forEach { (id,title) ->
-                val aliases = when (id) {
-                    "notification_enabled" -> "enable notifications delivery permissions"
-                    "notification_previews" -> "hide message content and identity preview privacy"
-                    "notification_groups" -> "group notifications"
-                    else -> "android system permissions sound vibration"
-                }
-                add(SettingEntry(id,title,"notifications",SettingsIcons.Bell, "notifications alerts $aliases", searchOnly = true))
-            }
-            listOf("Messages" to "messages_v1", "Groups" to "groups_v1", "Mentions" to "mentions_v1").forEach { (name,id) ->
-                add(SettingEntry(id,"$name notification sound","notifications",VectorIcons.Music,"ringtone vibration android channel", "Android", action = { channel(id) }))
-            }
-            add(SettingEntry("verification", "Encryption verification", "calling", VectorIcons.Check, "four emoji security key fingerprint", info =
-                "During an active Telegram voice call, compare the four emojis below the call duration with the other participant, in the same order. Tap the emojis for details. Opening that explanation does not automatically verify the participant's identity."))
-            if (calls != null) {
-                toggle("call_effects", "Call sounds", "sounds", callSettings.effects, "call sound effects ringback connecting busy disconnect") {
-                    calls.settings.update { p -> p.copy(effects = it) }
-                }
-                if (proximitySupported) toggle("call_proximity", "Proximity during earpiece calls", "calling", callSettings.proximity, "sensor screen ear display") {
-                    calls.settings.update { p -> p.copy(proximity = it) }
-                }
-            }
-            add(SettingEntry("ring_volume", "Ringtone volume", "sounds", SettingsIcons.Speaker, "system ring volume silent do not disturb",
-                "Android", action = { openAndroid(Intent(Settings.ACTION_SOUND_SETTINGS)) }))
-            add(SettingEntry("ringtone","Ringtone","sounds",CallIcons.Phone,"incoming call ringtone voice ring sound",ringtone,action = { channel("telegram_incoming_calls_v1") }))
-            if (Build.VERSION.SDK_INT >= 34) add(SettingEntry("full_screen","Lock-screen calls","calling",SettingsIcons.Lock,"lock-screen call display full screen incoming notifications", if (fullScreen) "Allowed" else "Restricted",action = {
-                openAndroid(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,Uri.parse("package:${context.packageName}"))) }))
-            if (music != null) {
-                toggle("shuffle","Shuffle","music",musicOptions.first) { music.player.shuffle() }
-                val repeats = MusicRepeat.entries
-                add(SettingEntry("repeat","Repeat","music",VectorIcons.Refresh,"loop playback",musicOptions.second.name,
-                    options = repeats.map { it.name }, selected = repeats.indexOf(musicOptions.second), choose = { index ->
-                        repeat((index-repeats.indexOf(musicOptions.second)+repeats.size)%repeats.size) { music.player.repeat() }
-                    }))
-                val speeds = listOf(.75f,1f,1.25f,1.5f,2f).plus(musicOptions.third).distinct().sorted()
-                add(SettingEntry("music_speed","Playback speed","music",VectorIcons.Clock,"tempo", "${musicOptions.third}×",
-                    options = speeds.map { "$it×" }, selected = speeds.indexOf(musicOptions.third), choose = { music.player.speed(speeds[it]) }))
-            }
-            add(SettingEntry("downloads","Downloads","storage",VectorIcons.Download,"files media storage",action = onDownloads, home = "Storage"))
-            add(SettingEntry("motion_link", "Motion & Gestures", "appearance", SettingsIcons.Controls, "interface animation blur haptic feedback", destination = "motion"))
-            add(SettingEntry("haptics_link", "Haptics", "sounds", SettingsIcons.Controls, action = { onNavigate(SettingsRoutes.category("appearance", "effects")) }, indexed = false))
-            add(SettingEntry("call_sounds_link", "Ringtone & call sounds", "calling", SettingsIcons.Speaker, action = { onNavigate(SettingsRoutes.category("sounds", "ringtone")) }, indexed = false))
-            add(SettingEntry("about","About Default","appearance",Icons.Default.Info,"version account encryption",destination = "about"))
-            listOf("cache" to "App disk cache", "telegram_media" to "Telegram media", "database" to "Telegram database").forEach { (id,title) ->
-                if (id == "cache" || ghost.authenticated) add(SettingEntry(id,title,"storage",VectorIcons.Download,"storage usage size bytes",searchOnly = true))
-            }
+fun SettingsScreen(
+    viewModel: PreferencesViewModel,
+    onNavigate: (String) -> Unit,
+    page: String,
+    focus: String = "",
+    soundEngine: DefaultSounds? = null,
+) {
+    val (section, anchor) = SettingsRoutes.target(page, focus)
+    var highlight by remember(page, anchor) { mutableStateOf(anchor) }
+    LaunchedEffect(page, anchor) {
+        if (anchor.isNotEmpty()) {
+            delay(1800)
+            highlight = ""
         }
     }
-    var selected by rememberSaveable { mutableStateOf<String?>(null) }
+    CompositionLocalProvider(LocalSettingsHighlight provides settingsCatalog.firstOrNull { it.id == highlight }?.title.orEmpty()) {
+        when (section) {
+            "search" -> SearchSettings(onNavigate)
+            "appearance" -> PersonalizationSettings(viewModel, onNavigate, anchor)
+            "privacy" -> TelegramPrivacyIndex(viewModel, onNavigate, anchor)
+            "tg_ghost" -> PrivacyScreen(emptyList(), viewModel, focus = anchor, showMaster = false)
+            "sounds" -> SoundSettingsPage(viewModel, soundEngine, anchor)
+            "notifications" -> AlertSettingsPage(viewModel, anchor)
+            "storage" -> StorageSettingsPage(viewModel, onNavigate, anchor)
+            "about" -> AboutSettings()
+            else -> TelegramSettingsPage(section, viewModel, onNavigate)
+        }
+    }
+}
+
+@Composable
+private fun SearchSettings(onNavigate: (String) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     val keyboard = LocalSoftwareKeyboardController.current
-    fun open(entry: SettingEntry) {
-        when {
-            entry.options.isNotEmpty() || entry.info != null -> selected = entry.id
-            entry.checked != null || entry.action != null -> entry.action?.invoke()
-            else -> onNavigate(SettingsRoutes.category(entry.destination ?: entry.section, entry.id))
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { requester.requestFocus(); keyboard?.show() }
+    val results = remember(query) { searchSettings(query) }
+    Column(Modifier.fillMaxSize().excludeModuleGestures().padding(horizontal = 20.dp).testTag("settings_search")) {
+        DefaultInput(query, { query = it }, "Search settings…",
+            Modifier.fillMaxWidth().focusRequester(requester), leadingIcon = Icons.Default.Search,
+            framed = false, surface = Color.Transparent)
+        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
+            if (results.isEmpty()) item { SettingsNote("No matching settings") }
+            items(results, key = { it.id }) { result ->
+                CompactSettingsRow(result.title, icon = SettingsIcons.route(result.page), subtitle = SettingsRoutes.title(result.page)) {
+                    keyboard?.hide()
+                    onNavigate(result.destination)
+                }
+            }
         }
     }
+}
+
+@Composable
+private fun FlatSettingsPage(anchor: String, section: Int, content: LazyListScope.() -> Unit) {
     val list = rememberLazyListState()
-    var highlight by remember(focus) { mutableStateOf(focus) }
-    val category = remember(entries,currentPage) {
-        val groupOrder = listOf("Interface", "Display", "Accent", "Text", "Interaction", "Application", "Motion", "Glass effects", "Gestures", "In app", "Calls", "Feedback", "Media", "Sounds", "Incoming calls", "Audio", "Security", "Android notification channels", "Playback", "Management", "Preferences")
-        entries.filter { it.section == currentPage && !it.searchOnly && it.destination != currentPage }
-            .sortedBy { groupOrder.indexOf(settingGroup(it)) }
+    LaunchedEffect(anchor, section) { if (anchor.isNotEmpty()) list.scrollToItem(section) }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("settings_scroll"),
+        state = list, contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp), content = content)
+}
+
+@Composable
+private fun SoundSettingsPage(vm: PreferencesViewModel, engine: DefaultSounds?, focus: String) {
+    val sounds by vm.sounds.collectAsStateWithLifecycle()
+    val calls = LocalVoiceCalls.current
+    val callSettings by remember(calls) { calls?.settings?.state ?: MutableStateFlow(CallSettings()) }.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
+    fun ringtoneLabel(): String = manager.getNotificationChannel(CALL_CHANNEL)?.let { channel ->
+        when (channel.sound) {
+            null -> "Silent"
+            android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_RINGTONE) -> "System default"
+            else -> "Custom"
+        }
+    } ?: "Android"
+    var ringtone by remember { mutableStateOf(ringtoneLabel()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ringtone = ringtoneLabel() }
+    val section = when (focus) {
+        "interface_sound" -> 1
+        "ringtone", "ring_volume", "call_effects" -> 2
+        else -> 0
     }
-    val categoryItems = remember(category) {
-        buildList<Pair<String, SettingEntry?>> {
-            var previous = ""
-            category.forEach { entry ->
-                val group = settingGroup(entry)
-                if (group != previous) { add("heading:$group" to null); previous = group }
-                add(entry.id to entry)
+    FlatSettingsPage(focus, section) {
+        item("message_sounds") {
+            SettingsHeading("Message sounds")
+            SettingToggle("Message sounds", sounds.messages) { vm.soundPreference { p -> p.copy(messages = it) } }
+            SoundToggle("Sent messages", sounds.send, engine, DefaultSounds.Cue.Send) { vm.soundPreference { p -> p.copy(send = it) } }
+            SoundToggle("Received messages", sounds.receive, engine, DefaultSounds.Cue.Receive) { vm.soundPreference { p -> p.copy(receive = it) } }
+            SoundToggle("Failed messages", sounds.errors, engine, DefaultSounds.Cue.Error) { vm.soundPreference { p -> p.copy(errors = it) } }
+            SettingsStepSlider("Volume", sounds.volume, (0..100 step 5).toList(), "%") { vm.soundPreference { p -> p.copy(volume = it) } }
+        }
+        item("interface") {
+            SettingsHeading("Interface")
+            SoundToggle("Interface sounds", sounds.interfaceSounds, engine, DefaultSounds.Cue.Menu) { vm.soundPreference { p -> p.copy(interfaceSounds = it) } }
+        }
+        item("call_sounds") {
+            SettingsHeading("Call sounds")
+            CompactSettingsRow("Ringtone", ringtone, CallIcons.Phone) { context.openSettings(channelIntent(context, CALL_CHANNEL)) }
+            if (calls != null) SettingToggle("Call sound effects", callSettings.effects) { value ->
+                calls.settings.update { it.copy(effects = value) }
             }
+            CompactSettingsRow("Ringtone volume", "Android", SettingsIcons.Speaker) { context.openSettings(Intent(Settings.ACTION_SOUND_SETTINGS)) }
         }
     }
-    LaunchedEffect(page, focus) {
-        if (focus.isNotEmpty()) {
-            val index = categoryItems.indexOfFirst { it.first == focus }
-            list.scrollToItem(if (index >= 0) index + 1 + (if (currentPage in listOf("calling", "notifications", "storage", "messaging")) 1 else 0) else 0)
-            delay(1200); highlight = ""
+}
+
+@Composable
+private fun SoundToggle(title: String, checked: Boolean, engine: DefaultSounds?, cue: DefaultSounds.Cue, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        if (engine != null) {
+            DefaultIconControl(Icons.Default.PlayArrow, "Preview $title", onClick = { engine.preview(cue) })
+        }
+        Box(Modifier.weight(1f)) { SettingToggle(title, checked, change) }
+    }
+}
+
+@Composable
+internal fun SettingToggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
+    CompactSettingsRow(title, icon = SettingsIcons.Controls, checked = checked, leading = {}) { change(!checked) }
+}
+
+@Composable
+internal fun SettingsStepSlider(title: String, value: Int, options: List<Int>, unit: String = "",
+    names: List<String>? = null, change: (Int) -> Unit) {
+    val values = (options + value).distinct().sorted()
+    val label = names?.getOrNull(options.indexOf(value)) ?: "$value$unit"
+    SettingsValueSlider(title, label, values.indexOf(value), values.size) { change(values[it]) }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun AlertSettingsPage(vm: PreferencesViewModel, focus: String) {
+    val repo = vm.telegram
+    val state by repo.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val manager = remember(context) { context.getSystemService(NotificationManager::class.java) }
+    val calls = LocalVoiceCalls.current
+    val callSettings by remember(calls) { calls?.settings?.state ?: MutableStateFlow(CallSettings()) }.collectAsStateWithLifecycle()
+    val proximity = remember(context) { CallProximityController.supported(context) }
+    var fullScreen by remember { mutableStateOf(Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        fullScreen = Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent()
+    }
+    val requester = remember(focus) { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    val scope = when {
+        focus.startsWith("tg_notifications") -> 1
+        focus in listOf("full_screen", "call_proximity") -> 2
+        focus in listOf("notification_access", "notification_channels") -> 3
+        else -> 0
+    }
+    fun anchored(section: Int): Modifier = if (scope == section) Modifier.bringIntoViewRequester(requester) else Modifier
+    RefreshTelegramSettings(repo, "tg_notifications", state.account)
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp).verticalScroll(rememberScrollState()).testTag("settings_scroll")) {
+        NotificationSettings(vm, beforeSystem = {
+            Column(anchored(1)) {
+                SettingsHeading("Chat notifications")
+                TelegramNotificationScopes(repo, state, focus)
+            }
+            if (Build.VERSION.SDK_INT >= 34 || (proximity && calls != null)) Column(anchored(2)) {
+                SettingsHeading("Call notifications")
+                if (Build.VERSION.SDK_INT >= 34) CompactSettingsRow(
+                    "Lock-screen calls", if (fullScreen) "Allowed" else "Restricted", SettingsIcons.Lock
+                ) {
+                    context.openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+                }
+                if (proximity && calls != null) SettingToggle("Proximity during earpiece calls", callSettings.proximity) { value ->
+                    calls.settings.update { it.copy(proximity = value) }
+                }
+            }
+        }, systemExtras = {
+            Column(anchored(3)) {
+                var channels by rememberSaveable { mutableStateOf(false) }
+                CompactSettingsRow("Notification channels", "Android", SettingsIcons.Bell) { channels = true }
+                if (channels) DefaultDialog("Notification channels", { channels = false }) {
+                    listOf("Messages" to "messages_v1", "Groups" to "groups_v1", "Mentions" to "mentions_v1").forEach { (name, id) ->
+                        CompactSettingsRow(name, icon = SettingsIcons.Bell) { context.openSettings(channelIntent(context, id)) }
+                    }
+                }
+            }
+        })
+        Spacer(Modifier.height(28.dp))
+    }
+    LaunchedEffect(scope) {
+        if (scope != 0 && (scope != 2 || Build.VERSION.SDK_INT >= 34 || (proximity && calls != null))) {
+            withFrameNanos { }
+            requester.bringIntoView()
         }
     }
-    val targetTitle = entries.firstOrNull { it.id == highlight }?.title.orEmpty()
-    CompositionLocalProvider(LocalSettingsHighlight provides targetTitle) {
-        if (currentPage == "appearance") {
-            PersonalizationSettings(viewModel, onNavigate, focus)
-        } else if (currentPage == "privacy") {
-            TelegramPrivacyIndex(onNavigate)
-        } else if (currentPage == "tg_antidelete") {
-            com.vector.messenger.feature.antidelete.AntiDeleteSettings(viewModel.antiDelete)
-        } else if (currentPage == "tg_ghost") {
-            PrivacyScreen(emptyList(), viewModel, focus = focus)
-        } else if (currentPage.startsWith("tg_") || currentPage == "devices") {
-            TelegramSettingsPage(currentPage, viewModel, onNavigate)
-        } else if (currentPage == "search") {
-            val requester = remember { FocusRequester() }
-            LaunchedEffect(Unit) { requester.requestFocus(); keyboard?.show() }
-            val results = remember(entries,query) {
-                val words = query.trim().split(Regex("\\s+")).filter(String::isNotEmpty)
-                entries.filter { entry -> entry.indexed && words.all { word -> "${entry.title} ${SettingsRoutes.title(entry.section)} ${entry.keywords}".contains(word,true) } }
-            }
-            Column(Modifier.fillMaxSize().excludeModuleGestures().padding(horizontal = 20.dp)) {
-                DefaultInput(query,{query=it},"Search settings…",Modifier.fillMaxWidth().focusRequester(requester), leadingIcon = Icons.Default.Search,
-                    framed = false, surface = Color.Transparent)
-                LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
-                    item("results") { SettingsHeading("Results") }
-                    if (results.isEmpty()) item("empty") { Text("No matching settings",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodyMedium) }
-                    items(results,key={it.id}) { entry -> CompactSettingsRow(entry.title,icon=entry.icon,subtitle=SettingsRoutes.title(entry.section)) {
-                        keyboard?.hide(); onNavigate(SettingsRoutes.category(entry.destination ?: entry.section,entry.id))
-                    } }
-                }
-            }
-        } else LazyColumn(Modifier.fillMaxSize().padding(horizontal=20.dp).testTag("settings_scroll"),state=list,contentPadding=PaddingValues(bottom=28.dp)) {
-            if (currentPage == "home") {
-                item("account") { SettingsAccountRow(onProfile) }
-                featuredSettings.chunked(2).forEachIndexed { row, modules ->
-                    item("featured:$row") {
-                        Row(Modifier.fillMaxWidth().padding(top = if (row == 0) 20.dp else 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            modules.forEach { (id, title) -> SettingsModuleTile(title, SettingsIcons.route(id), Modifier.weight(1f), accent = id == "appearance") { onNavigate(SettingsRoutes.category(id)) } }
-                        }
-                    }
-                }
-                item("secondary_space") { Spacer(Modifier.height(18.dp)) }
-                items(secondarySettings, key = { "module:${it.first}" }) { (id, title) ->
-                    CompactSettingsRow(title, icon = SettingsIcons.route(id)) { onNavigate(SettingsRoutes.category(id)) }
-                }
-            } else {
-                item("scope") { Spacer(Modifier.height(4.dp)) }
-                if (currentPage == "notifications") item("notification_preferences") {
-                    SettingsHeading("Messages")
-                    listOf("private" to "Private chats", "groups" to "Groups", "channels" to "Channels").forEach { (scope, title) ->
-                        CompactSettingsRow(title, icon = if (scope == "private") VectorIcons.Chat else SettingsIcons.Group) { onNavigate(SettingsRoutes.category("tg_notifications_$scope")) }
-                    }
-                    com.vector.messenger.notifications.NotificationSettings(viewModel)
-                }
-                if (currentPage == "calling") item("call_privacy_controls") {
-                    SettingsHeading("Privacy")
-                    if (ghost.authenticated) {
-                        CompactSettingsRow("Who Can Call Me", icon = CallIcons.Phone) { onNavigate(SettingsRoutes.category("tg_privacy_calls")) }
-                        CompactSettingsRow("Peer-to-Peer Calls", icon = CallIcons.Phone) { onNavigate(SettingsRoutes.category("tg_privacy_p2p")) }
-                    }
-                    else {
-                        Text("Sign in to configure Telegram call privacy.",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
-                        val account = LocalAccountAction.current
-                        CompactSettingsRow("Telegram account",icon=SettingsIcons.User,onClick=account)
-                    }
-                }
-                if (currentPage == "storage") item("storage_usage") {
-                    SettingsStoragePanel(viewModel)
-                    CompactSettingsRow("Cache", icon = SettingsIcons.Storage) { onNavigate(SettingsRoutes.category("tg_cache")) }
-                    CompactSettingsRow("Automatic downloads", icon = VectorIcons.Download) { onNavigate(SettingsRoutes.category("tg_downloads")) }
-                }
-                if (currentPage == "messaging") item("automatic_downloads") {
-                    SettingsHeading("Downloads")
-                    CompactSettingsRow("Automatic downloads", icon = VectorIcons.Download) { onNavigate(SettingsRoutes.category("tg_downloads")) }
-                }
-                items(categoryItems, key = { it.first }) { (key, entry) ->
-                    if (entry == null) SettingsHeading(key.removePrefix("heading:"))
-                    else Box(Modifier.fillMaxWidth().background(if (entry.id == highlight) DefaultDesign.colors.accent.copy(alpha=.08f) else Color.Transparent)) {
-                        SettingsControl(entry, ::open)
-                    }
-                }
-                if (currentPage == "sounds") item("sound_note") { SettingsExplanation("About sounds", "In-app sounds respect silent mode, Do Not Disturb, calls, recording and music playback. Message notification sounds are under Alerts.") }
-                if (currentPage == "motion") item("navigation_note") { SettingsExplanation("Gesture guide", "Right + hold opens the module menu. Left + hold returns to the previous module. Pull down at the top of Chats to search. The menu and Search buttons remain available with gestures disabled.") }
-                if (currentPage == "about") item("about_info") {
-                    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName,0).versionName.orEmpty() }
-                    Text("Default · $version",style=MaterialTheme.typography.titleMedium,color=DefaultDesign.colors.text)
-                    Text("Appearance preferences are stored on this device. Signed-in chats use Telegram; signed-out chats are a separate demonstration. Manage your session from Account.",style=MaterialTheme.typography.bodyMedium,color=DefaultDesign.colors.secondary)
-                    Text("Telegram cloud chats are not end-to-end encrypted. Only supported Secret Chats offer Telegram's end-to-end encryption model.",style=MaterialTheme.typography.bodySmall,color=DefaultDesign.colors.secondary)
-                }
-            }
-            notice?.let { message -> item("notice") { Text(message,color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall) } }
+}
+
+@Composable
+private fun StorageSettingsPage(vm: PreferencesViewModel, onNavigate: (String) -> Unit, focus: String) {
+    val repo = vm.telegram
+    val state by repo.state.collectAsStateWithLifecycle()
+    val video = com.vector.messenger.feature.video.LocalVideoNotes.current
+    val autoplay by remember(video) { video?.autoplay ?: MutableStateFlow(false) }.collectAsStateWithLifecycle()
+    RefreshTelegramSettings(repo, "tg_downloads", state.account)
+    val section = when (focus) {
+        "tg_downloads" -> 1
+        "video_autoplay" -> if (video != null) 2 else 0
+        else -> 0
+    }
+    FlatSettingsPage(focus, section) {
+        item("usage") {
+            SettingsStoragePanel(vm)
+            CompactSettingsRow("Manage cache", icon = SettingsIcons.Storage) { onNavigate(SettingsRoutes.category("tg_cache")) }
+        }
+        item("downloads") {
+            SettingsHeading("Automatic downloads")
+            DownloadSettings(repo, state)
+        }
+        if (video != null) item("media") {
+            SettingsHeading("Media")
+            SettingToggle("Autoplay cached video circles", autoplay, video::autoplay)
         }
     }
-    entries.firstOrNull { it.id == selected }?.let { entry ->
-        DefaultDialog(entry.title,{selected=null}) {
-            if (entry.info != null) Text(entry.info, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodyMedium)
-            else LazyColumn(Modifier.heightIn(max=400.dp)) {
-                items(entry.options.size,key={it}) { index -> CompactSettingsRow(entry.options[index],icon=entry.icon,selected=index==entry.selected,chevron=false) {
-                    entry.choose?.invoke(index); selected=null
-                } }
-            }
-        }
+}
+
+@Composable
+private fun AboutSettings() {
+    val context = LocalContext.current
+    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    Column(Modifier.fillMaxWidth().padding(20.dp)) {
+        SettingsHeading("Default · $version")
+        SettingsNote("Appearance preferences are stored on this device. Manage your Telegram session in Account.")
+        SettingsNote("Only supported Telegram Secret Chats offer end-to-end encryption for messages.")
+    }
+}
+
+private const val CALL_CHANNEL = "telegram_incoming_calls_v1"
+
+private fun channelIntent(context: Context, id: String) = Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+    .putExtra(Settings.EXTRA_CHANNEL_ID, id)
+
+private fun Context.openSettings(intent: Intent) {
+    try {
+        startActivity(intent)
+    } catch (_: android.content.ActivityNotFoundException) {
+        Toast.makeText(this, "Android could not open these settings.", Toast.LENGTH_SHORT).show()
+    } catch (_: SecurityException) {
+        Toast.makeText(this, "Android could not open these settings.", Toast.LENGTH_SHORT).show()
     }
 }

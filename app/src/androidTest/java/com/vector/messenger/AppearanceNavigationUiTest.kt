@@ -59,7 +59,7 @@ class AppearanceNavigationUiTest {
         compose.onNodeWithText("Music Search").assertIsDisplayed()
         compose.onNodeWithContentDescription("Close search").performClick()
         compose.onNodeWithTag("chat_list").assertIsDisplayed()
-        for (module in listOf("Contacts", "Music", "Downloads", "Ghost Mode", "Settings", "Chats")) {
+        for (module in listOf("Contacts", "Music", "Downloads", "Chats")) {
             compose.onNodeWithContentDescription("Open navigation").performClick()
             compose.onNodeWithText(module).performClick()
             compose.onNodeWithContentDescription("Open navigation").assertIsDisplayed()

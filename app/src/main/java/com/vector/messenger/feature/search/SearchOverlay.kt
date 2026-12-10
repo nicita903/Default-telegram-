@@ -21,6 +21,7 @@ import com.vector.messenger.feature.LocalAppearance
 fun SearchOverlay(
     visibility: MutableTransitionState<Boolean>, inputEnabled: Boolean, viewModel: SearchViewModel,
     scope: SearchScope, blockedAttempt: Int, onScope: (SearchScope) -> Unit, onClose: () -> Unit, onOpen: (Long) -> Unit,
+    onSettings: (() -> Unit)? = null,
 ) {
     val appearance = LocalAppearance.current
     val chatList = rememberLazyListState()
@@ -54,7 +55,7 @@ fun SearchOverlay(
                             CompositionLocalProvider(LocalSearchScope provides selected) {
                                 com.vector.messenger.design.MusicPalette(enabled = selected == SearchScope.Music) {
                                 SearchWorkspace(viewModel, selected, blockedAttempt, onScope, onOpen, onClose,
-                                    listState = if (selected == SearchScope.Chats) chatList else musicList)
+                                    listState = if (selected == SearchScope.Chats) chatList else musicList, onSettings = onSettings)
                                 }
                             }
                         }

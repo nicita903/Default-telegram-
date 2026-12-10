@@ -10,8 +10,8 @@ class VectorNavigationTest {
     @Test fun moduleBackPopsVisitHistoryWithoutCreatingLoops() {
         val controller = VectorNavigationController(VectorModuleHistory())
         controller.select(AppModule.Music)
-        controller.select(AppModule.Privacy)
-        controller.select(AppModule.Privacy)
+        controller.select(AppModule.Contacts)
+        controller.select(AppModule.Contacts)
         assertEquals(3, controller.history.visits.size)
         assertTrue(controller.previous())
         assertEquals(AppModule.Music, controller.module)

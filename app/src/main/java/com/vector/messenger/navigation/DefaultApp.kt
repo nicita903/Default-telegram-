@@ -54,7 +54,7 @@ import androidx.core.view.WindowInsetsCompat
 @Composable
 fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search: SearchViewModel, onAccount: () -> Unit = {}, notificationHost: com.vector.messenger.notifications.TelegramNotifications? = null, soundHost: com.vector.messenger.sound.DefaultSounds? = null) {
     val navigation = rememberVectorNavigationController()
-    // Keep the six controllers above the active content: switching modules does not reset stacks.
+    // Keep the controllers above the active content so module and settings stacks survive transitions.
     val controllers = AppModule.entries.associateWith { key(it) { rememberNavController() } }
     // Search opened from another module can reveal Chats without recording a module visit.
     // The first subsequent module Back returns to the unchanged visit-history head.
@@ -76,21 +76,52 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         if (profileNav.previousBackStackEntry != null) profileNav.popBackStack() else profileOpen = false
     }
     val displayedModule = if (transientChats) AppModule.Chats else navigation.module
-    val nav = if (profileOpen) profileNav else controllers.getValue(displayedModule)
+    val settingsNav = controllers.getValue(AppModule.Settings)
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var settingsDestination by rememberSaveable { mutableStateOf<String?>(null) }
+    var returnToSearch by rememberSaveable { mutableStateOf(false) }
+    var menu by rememberSaveable { mutableStateOf(false) }
+    // The Music palette can replace the menu composition as settings open.
+    val menuScrollPosition = rememberSaveable { mutableIntStateOf(0) }
+    fun openSettings(destination: String, fromSearch: Boolean = false) = leaveProfileEditor {
+        settingsDestination = destination
+        returnToSearch = fromSearch
+        profileOpen = false
+        menu = false
+        settingsOpen = true
+    }
+    fun settingsBack() {
+        if (settingsNav.previousBackStackEntry?.destination?.route in listOf(SettingsRoutes.Search, SettingsRoutes.Category)) {
+            settingsNav.popBackStack()
+        } else {
+            settingsOpen = false
+            menu = !returnToSearch
+        }
+    }
+    val nav = if (settingsOpen) settingsNav else if (profileOpen) profileNav else controllers.getValue(displayedModule)
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route
+    val settingsSection = entry?.arguments?.getString("section").orEmpty()
     val conversation = route == Routes.Conversation
-    val settingsSearching = displayedModule == AppModule.Settings && route == SettingsRoutes.Search
+    val settingsSearching = settingsOpen && route == SettingsRoutes.Search
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchScopeName by rememberSaveable { mutableStateOf(SearchScope.Chats.name) }
     val searchScope = SearchScope.valueOf(searchScopeName)
-    val searchVisible = !profileOpen && searchOpen && displayedModule == AppModule.Chats && !conversation
+    val searchVisible = !settingsOpen && !profileOpen && searchOpen && displayedModule == AppModule.Chats && !conversation
     val searchVisibility = remember { MutableTransitionState(false) }.apply { targetState = searchVisible }
     val searchOwnsInput = searchVisible || searchVisibility.currentState || searchVisibility.targetState
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
     fun closeSearch() { keyboard?.hide(); focusManager.clearFocus(); searchOpen = false }
+    LaunchedEffect(settingsOpen, route, settingsSection) {
+        if (settingsOpen && route == SettingsRoutes.Category && settingsSection == "music") {
+            closeSearch()
+            transientChats = false
+            navigation.select(AppModule.Music)
+            settingsOpen = false
+        }
+    }
     val appearance = LocalAppearance.current
     val chatQuery by search.chatQuery.collectAsStateWithLifecycle()
     val musicQuery by search.musicQuery.collectAsStateWithLifecycle()
@@ -119,7 +150,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val exclusions = remember { GestureExclusions() }
     val touchExploration = rememberTouchExplorationEnabled()
     val floatingInterface = com.vector.messenger.design.floatingInterfaceOpen()
-    var menu by remember { mutableStateOf(false) }
     // One dialog for the whole app: the header's New chat control and the chats list both just
     // flip this, so there is no second copy of the contact picker to keep in sync.
     var newMessage by remember { mutableStateOf(false) }
@@ -145,7 +175,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         val target = notificationDestination ?: return@LaunchedEffect
         if (!chatStatus.live) return@LaunchedEffect
         if (notificationHost?.resolveDestination(target) == true) {
-            closeSearch(); contactProfileChat = null; profileOpen = false; transientChats = false; menu = false; newMessage = false
+            closeSearch(); contactProfileChat = null; profileOpen = false; settingsOpen = false; transientChats = false; menu = false; newMessage = false
             navigation.select(AppModule.Chats)
             val chatNav = controllers.getValue(AppModule.Chats)
             if (chatNav.currentBackStackEntry?.arguments?.getLong("chatId") != target.chat || chatNav.currentBackStackEntry?.destination?.route != Routes.Conversation) {
@@ -182,12 +212,13 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val release: (VectorGestureDirection) -> Unit = { direction ->
         // Read live policy too: a state change can precede the next composition/input restart.
         if (modulePolicy() == GestureCancelReason.None) {
-            if (direction == VectorGestureDirection.Right) menu = true
+            if (direction == VectorGestureDirection.Right) { settingsOpen = false; menu = true }
+            else if (settingsOpen) settingsBack()
             else if (profileOpen) profileBack()
             else previousModule()
         }
     }
-    com.vector.messenger.design.MusicPalette(enabled = !profileOpen && displayedModule == AppModule.Music) {
+    com.vector.messenger.design.MusicPalette(enabled = !profileOpen && !settingsOpen && displayedModule == AppModule.Music) {
     CompositionLocalProvider(LocalGestureExclusions provides exclusions) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
             .vectorModuleGestures(gesture, modulePolicy, release, config = gestureConfig, haptics = appearance.haptics,
@@ -208,24 +239,24 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 snackbarHost = { SnackbarHost(snackbar) },
                 bottomBar = { if (!searchOwnsInput) com.vector.messenger.feature.audio.FloatingAudioPlayer { chatId ->
                     leaveProfileEditor {
-                    closeSearch(); menu = false; profileOpen = false
+                    closeSearch(); menu = false; profileOpen = false; settingsOpen = false
                     if (navigation.module != AppModule.Chats) transientChats = true
                     chats.open(chatId)
                     controllers.getValue(AppModule.Chats).navigate(Routes.conversation(chatId)) { launchSingleTop = true }
                     }
                 } },
                 topBar = { if (!searchOwnsInput) {
-                    val internalBack = profileOpen || nav.previousBackStackEntry != null
+                    val internalBack = settingsOpen || profileOpen || nav.previousBackStackEntry != null
                     DefaultHeader(
                         title = if (profileOpen && route == Routes.ProfileEdit) "EDIT PROFILE"
                             else if (profileOpen && route == Routes.NewPost) "NEW POST"
                             else if (profileOpen && route == Routes.Post) "POST"
                             else if (profileOpen) "PROFILE"
                             else if (conversation) contact?.title ?: "Conversation"
-                            else if (displayedModule == AppModule.Settings && route == SettingsRoutes.Search) "Search settings"
-                            else if (displayedModule == AppModule.Settings && route == SettingsRoutes.Category) SettingsRoutes.title(entry?.arguments?.getString("section").orEmpty())
+                            else if (settingsSearching) "Search settings"
+                            else if (settingsOpen && route == SettingsRoutes.Category) SettingsRoutes.title(settingsSection, entry?.arguments?.getString("focus").orEmpty())
                             else if (displayedModule == AppModule.Chats) "DEFAULT" else displayedModule.label,
-                        subtitle = if (profileOpen) "" else if (conversation) { if (chatStatus.live) "Telegram" else "Sample conversation" }
+                        subtitle = if (profileOpen || settingsOpen) "" else if (conversation) { if (chatStatus.live) "Telegram" else "Sample conversation" }
                             else if (searchVisible) "Search workspace" else if (displayedModule == AppModule.Chats) {
                                 if (!chatStatus.live) "Demo chats · not synchronized" else when (chatStatus.connection) {
                                     com.vector.core.profile.ProfileConnection.Ready -> "Telegram"
@@ -246,11 +277,8 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                         leading = {
                             if (internalBack || searchVisible || conversation) {
                                 DefaultIconControl(Icons.AutoMirrored.Filled.ArrowBack,
-                                    if (profileOpen) "Back from profile" else if (searchVisible) "Close search" else if (conversation && displayedModule == AppModule.Contacts) "Back to contacts" else if (conversation) "Back to chats" else "Back within module",
-                                    { if (searchVisible) closeSearch() else if (profileOpen) profileBack() else nav.popBackStack() },
-                                    Modifier.excludeModuleGestures(), quiet = true)
-                            } else if (displayedModule == AppModule.Settings && !profileOpen) {
-                                DefaultIconControl(Icons.AutoMirrored.Filled.ArrowBack, "Back from settings", { previousModule() },
+                                    if (settingsOpen) "Back from settings" else if (profileOpen) "Back from profile" else if (searchVisible) "Close search" else if (conversation && displayedModule == AppModule.Contacts) "Back to contacts" else if (conversation) "Back to chats" else "Back within module",
+                                    { if (settingsOpen) settingsBack() else if (searchVisible) closeSearch() else if (profileOpen) profileBack() else nav.popBackStack() },
                                     Modifier.excludeModuleGestures(), quiet = true)
                             } else {
                                 DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
@@ -278,10 +306,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
                                 com.vector.messenger.feature.ConversationOptions(contact, chats, onProfile = { contactProfileChat = contact.id })
                             }
-                            else if (displayedModule == AppModule.Settings && !settingsSearching) DefaultIconControl(Icons.Default.Search, "Search settings", {
+                            else if (settingsOpen && !settingsSearching) DefaultIconControl(Icons.Default.Search, "Search settings", {
                                 nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }
                             }, Modifier.excludeModuleGestures(), quiet = true)
-                            else if (internalBack && !conversation) DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
+                            else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
                                 Modifier.excludeModuleGestures(), quiet = true)
                             else if (!conversation && displayedModule == AppModule.Chats) DefaultIconControl(Icons.Default.Add, "New chat", { newMessage = true },
                                 Modifier.excludeModuleGestures(), quiet = true)
@@ -300,7 +328,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 Box(Modifier.fillMaxSize().padding(bodyPadding).consumeWindowInsets(padding)
                     .moduleGestureSurface(gesture, ModuleGestureSurface.Content).testTag("module_gesture_surface")) {
                     AnimatedContent(
-                        targetState = profileOpen to displayedModule,
+                        targetState = profileOpen to (if (settingsOpen) AppModule.Settings else displayedModule),
                         transitionSpec = {
                             VectorMotionSpec.moduleTransition(navigation.backwards, appearance).using(null)
                         }, label = "Module transition",
@@ -312,13 +340,19 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                 Box(Modifier.fillMaxSize().then(if (module == AppModule.Chats && searchOwnsInput) Modifier.clearAndSetSemantics {} else Modifier)) {
                                     if (destination.first) ProfileNavigationHost(profileNav)
                                     else VectorNavigationHost(module, controllers.getValue(module), chats, preferences,
-                                        onPrivacy = { transientChats = false; navigation.select(AppModule.Privacy) },
-                                        onDownloads = { transientChats = false; navigation.select(AppModule.Downloads) }, onProfile = ::openProfile, onSearch = { searchScopeName = SearchScope.Chats.name; searchOpen = true })
+                                        soundHost, onSearch = { searchScopeName = SearchScope.Chats.name; searchOpen = true })
+                                    if (module == AppModule.Settings && settingsOpen) LaunchedEffect(settingsDestination) {
+                                        val target = settingsDestination ?: return@LaunchedEffect
+                                        settingsNav.popBackStack(Routes.Settings, false)
+                                        settingsNav.navigate(target) { launchSingleTop = true }
+                                        settingsDestination = null
+                                    }
                                 }
                                 if (!destination.first && module == AppModule.Chats) SearchOverlay(searchVisibility, searchVisible && !menu && !floatingInterface && !touchExploration,
-                                    search, searchScope, blockedAttempt, ::switchSearch, ::closeSearch) { id ->
+                                    search, searchScope, blockedAttempt, ::switchSearch, ::closeSearch,
+                                    onSettings = { openSettings(SettingsRoutes.Search, fromSearch = true) }, onOpen = { id ->
                                     closeSearch(); chats.open(id); controllers.getValue(AppModule.Chats).navigate(Routes.conversation(id)) { launchSingleTop = true }
-                                }
+                                })
                             }
                         }
                     }
@@ -328,8 +362,11 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
             // Feedback overlay for the same gesture: it consumes no pointer input and sets no semantics.
             AuroraGestureCue(gesture.state, gesture.direction, appearance.hold)
             // System Back pops an internal screen first, then visit history. At the first root Android exits.
-            BackHandler(enabled = !menu && (profileOpen || searchVisible || transientChats || nav.previousBackStackEntry != null || navigation.history.canGoBack)) {
-                if (profileOpen) {
+            BackHandler(enabled = !menu && (settingsOpen || profileOpen || searchVisible || transientChats || nav.previousBackStackEntry != null || navigation.history.canGoBack)) {
+                if (settingsOpen) {
+                    if (ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true) { keyboard?.hide(); focusManager.clearFocus() }
+                    else settingsBack()
+                } else if (profileOpen) {
                     if (ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true) { keyboard?.hide(); focusManager.clearFocus() }
                     else profileBack()
                 } else if (searchVisible) {
@@ -340,8 +377,8 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     } else closeSearch()
                 } else if (nav.previousBackStackEntry != null) nav.popBackStack() else previousModule()
             }
-            VectorModuleMenu(menu, displayedModule, onDismiss = { menu = false }, onSelect = { module ->
-                menu = false; leaveProfileEditor { profileOpen = false; transientChats = false; navigation.select(module) }
+            VectorModuleMenu(menu, navigation.module, onDismiss = { menu = false }, onSelect = { module ->
+                menu = false; leaveProfileEditor { profileOpen = false; settingsOpen = false; transientChats = false; navigation.select(module) }
             }, onAccount = { menu = false; onAccount() }, onProfile = { menu = false; openProfile() }, onSearch = {
                 menu = false
                 leaveProfileEditor {
@@ -350,7 +387,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 controllers.getValue(AppModule.Chats).popBackStack(AppModule.Chats.name, false)
                 searchScopeName = SearchScope.Chats.name; searchOpen = true; menu = false
                 }
-            })
+            }, scrollPosition = menuScrollPosition, onSettings = { openSettings(SettingsRoutes.category(it)) })
             discardProfileEdit?.let { leave ->
                 DefaultDialog("Discard profile edits?", { discardProfileEdit = null }) {
                     DefaultAction("Keep editing", { discardProfileEdit = null })
@@ -387,13 +424,10 @@ private fun VectorNavigationHost(
     nav: androidx.navigation.NavHostController,
     chats: ChatsViewModel,
     preferences: PreferencesViewModel,
-    onPrivacy: () -> Unit,
-    onDownloads: () -> Unit,
-    onProfile: () -> Unit,
+    sounds: com.vector.messenger.sound.DefaultSounds?,
     onSearch: () -> Unit,
 ) {
     val appearance = LocalAppearance.current
-    val allChats by chats.chats.collectAsStateWithLifecycle()
     NavHost(navController = nav, startDestination = module.name,
         enterTransition = { VectorMotionSpec.screenEnter(appearance) }, exitTransition = { VectorMotionSpec.screenExit(appearance) },
         popEnterTransition = { VectorMotionSpec.screenEnter(appearance, backwards = true) },
@@ -402,7 +436,11 @@ private fun VectorNavigationHost(
             AppModule.Chats, AppModule.Contacts -> {
                 composable(module.name) {
                     val open: (Long) -> Unit = { id -> chats.open(id); nav.navigate(Routes.conversation(id)) { launchSingleTop = true } }
-                    if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch) else ContactsScreen(allChats.filter { it.isContact }, open)
+                    if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch)
+                    else {
+                        val allChats by chats.chats.collectAsStateWithLifecycle()
+                        ContactsScreen(allChats.filter { it.isContact }, open)
+                    }
                 }
                 composable(Routes.Conversation, arguments = listOf(navArgument("chatId") { type = NavType.LongType })) { entry ->
                     ConversationScreen(entry.arguments!!.getLong("chatId"), chats, openLinkedChat = { id ->
@@ -418,13 +456,24 @@ private fun VectorNavigationHost(
                 }
             }
             AppModule.Downloads -> composable(module.name) { DownloadsScreen() }
-            AppModule.Privacy -> composable(module.name) { PrivacyScreen(allChats.filter { it.isContact }, preferences) }
             AppModule.Settings -> {
-                composable(module.name) { SettingsScreen(preferences, onPrivacy, onDownloads, { nav.navigate(it) { launchSingleTop = true } }, onProfile) }
-                composable(SettingsRoutes.Search) { SettingsScreen(preferences, onPrivacy, onDownloads, { nav.navigate(it) { launchSingleTop = true } }, onProfile, page = "search") }
-                composable(SettingsRoutes.Category, arguments = listOf(navArgument("section") { type = NavType.StringType }, navArgument("focus") { type = NavType.StringType; defaultValue = "" })) { settingsEntry ->
-                    SettingsScreen(preferences, onPrivacy, onDownloads, { nav.navigate(it) { launchSingleTop = true } }, onProfile,
-                        page = settingsEntry.arguments?.getString("section").orEmpty(), focus = settingsEntry.arguments?.getString("focus").orEmpty())
+                val navigateSettings: (String) -> Unit = { target ->
+                    val entry = nav.currentBackStackEntry
+                    val current = when (entry?.destination?.route) {
+                        SettingsRoutes.Category -> SettingsRoutes.category(
+                            entry.arguments?.getString("section").orEmpty(),
+                            entry.arguments?.getString("focus").orEmpty(),
+                        )
+                        else -> entry?.destination?.route
+                    }
+                    if (target != current) nav.navigate(target)
+                }
+                composable(module.name) { }
+                composable(SettingsRoutes.Search) { SettingsScreen(preferences, navigateSettings, page = "search", soundEngine = sounds) }
+                composable(SettingsRoutes.Category, arguments = listOf(navArgument("section") { type = NavType.StringType }, navArgument("focus") { type = NavType.StringType; defaultValue = "" })) { entry ->
+                    val section = entry.arguments?.getString("section").orEmpty()
+                    if (section != "music") SettingsScreen(preferences, navigateSettings,
+                        page = section, focus = entry.arguments?.getString("focus").orEmpty(), soundEngine = sounds)
                 }
             }
 

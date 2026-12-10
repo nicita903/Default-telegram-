@@ -41,17 +41,4 @@ class FoundationUiTest {
         compose.onNodeWithContentDescription("Back to chats").performClick()
         compose.onNodeWithTag("chat_list").assertIsDisplayed()
     }
-    @Test fun menuProvidesSettingsMusicAndPrivacy() {
-        compose.onNodeWithContentDescription("Open navigation").performClick()
-        compose.onNodeWithText("Settings").performClick()
-        compose.onNodeWithText("Light theme").performClick()
-        compose.onNodeWithText("Ghost Mode").performScrollTo().performClick()
-        compose.onNodeWithText("Suppress typing · Alex Morgan").performClick().assertIsOn()
-        compose.onNodeWithText("Suppress recording · Alex Morgan").assertIsOff()
-        compose.onNodeWithContentDescription("Open navigation").performClick()
-        compose.onNodeWithText("Music").performClick()
-        compose.onNodeWithText("Albums").performClick()
-        // Navigation must also work when the device has a populated music library.
-        compose.onNodeWithTag("music_section:Albums").assertIsDisplayed()
-    }
 }

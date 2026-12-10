@@ -21,33 +21,33 @@ import kotlinx.coroutines.*
 import java.nio.ByteBuffer
 
 @Composable
-internal fun AntiDeleteSettings(store: AntiDeleteStore) {
+internal fun AntiDeleteSettings(store: AntiDeleteStore, inline: Boolean = false) {
     val state by store.state.collectAsStateWithLifecycle()
     var confirmEnable by remember { mutableStateOf(false) }
     var confirmDisable by remember { mutableStateOf(false) }
     var confirmClear by remember { mutableStateOf(false) }
     LaunchedEffect(store) { store.refresh() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=8.dp)) {
-        SettingsHeading("Local message retention")
-        Text("Only incoming messages received while enabled and available to Default can be retained. Telegram still deletes the originals. The deleting actor may be unknown.",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
+    Column(if (inline) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=20.dp,vertical=8.dp)) {
+        SettingsHeading("Anti-Delete")
         if (!state.authenticated) Text("Sign in to configure Anti-Delete for this account.",color=DefaultDesign.colors.secondary)
         else if (!state.ready) {
             Text(if(state.error==null)"Loading secure local archive…" else "Secure archive could not be opened.",color=DefaultDesign.colors.secondary)
             if(state.error!=null)DefaultAction("Retry opening archive",store::refresh)
         }
         else {
-            PreferenceToggle("Enable Anti-Delete",state.options.enabled) { if(it) confirmEnable=true else confirmDisable=true }
+            CompactSettingsRow("Anti-Delete", icon = SettingsIcons.Block, checked = state.options.enabled) {
+                if (state.options.enabled) confirmDisable = true else confirmEnable = true
+            }
             PreferenceToggle("Highlight deleted messages",state.options.highlight) { store.configure { p -> p.copy(highlight=it) } }
             val periods=listOf(1,7,30,90)
             SettingsValueSlider("Automatically clear after","${state.options.days} days",periods.indexOf(state.options.days).coerceAtLeast(0),periods.size) { i -> store.configure { it.copy(days=periods[i]) } }
             val sizes=listOf(10,20,50,100)
             SettingsValueSlider("Archive storage limit","${state.options.limitMb} MB",sizes.indexOf(state.options.limitMb).coerceAtLeast(0),sizes.size) { i -> store.configure { it.copy(limitMb=sizes[i]) } }
             PreferenceToggle("Keep small downloaded photos",state.options.photos) { store.configure { p -> p.copy(photos=it) } }
-            Text("Available photo sizes up to 2 MB are copied only if already downloaded. Videos, GIFs, stickers and other files retain text/captions and metadata only; missing media is labeled unavailable. The oldest snapshots are evicted at the limit.",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
+            SettingsExplanation("About local retention", "Default only retains eligible incoming messages received while enabled. Telegram still deletes the originals. Already downloaded photos up to 2 MB can be preserved; other media keep text and metadata only. Protected, expiring, view-once and Secret Chat content is excluded.")
             SettingsHeading("Preserved data")
             Text("${state.copies} deleted copies · ${android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current,state.bytes)}",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
             CompactSettingsRow("Clear preserved messages",icon=Icons.Default.Delete) { confirmClear=true }
-            Text("Disabling stops capture and clears this account's snapshots and preserved copies. Expired content is hidden immediately on loading; background cleanup may be delayed by Android. Protected, expiring, view-once and Secret Chat content is excluded.",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
         }
         state.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     }

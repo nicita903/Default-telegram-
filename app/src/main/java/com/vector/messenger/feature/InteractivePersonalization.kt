@@ -3,6 +3,9 @@ package com.vector.messenger.feature
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -76,7 +79,15 @@ import kotlinx.coroutines.launch
     LaunchedEffect(focus) {
         val other = focus in listOf("app_background", "amoled", "effects", "interface", "typography", "density", "reset_appearance")
         if (other) general = true
-        list.scrollToItem(when { focus.startsWith("composer") -> 6; other -> 9; focus == "chat_background" -> 1; focus == "messages" -> 2; else -> 0 })
+        if (focus.isNotEmpty()) list.scrollToItem(when {
+            focus == "motion" || focus in motionSettings -> 10
+            focus.startsWith("composer") -> 7
+            other -> 9
+            focus == "chat_background" -> 1
+            focus == "messages" -> 2
+            focus == "accent" -> 3
+            else -> 0
+        })
     }
     AppearancePageBackdrop {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp), state = list, contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -170,13 +181,15 @@ import kotlinx.coroutines.launch
                 Row(Modifier.horizontalScroll(rememberScrollState())) { AppBackground.entries.forEach { preset -> DefaultAction(preset.name, { if (preset == AppBackground.Custom) colorKey = "app" else vm.appearance { it.copy(appBackground = preset, amoledBlack = preset == AppBackground.Amoled) } }, compact = true) } }
                 SettingsSegments("Glass surfaces", listOf("Off", "Subtle", "Standard"), if (a.interfaceStyle != InterfaceStyle.AuroraGlass) 0 else a.transparency) { n -> vm.appearance { it.copy(interfaceStyle = if (n == 0) InterfaceStyle.Standard else InterfaceStyle.AuroraGlass, transparency = n) } }
                 SettingsSegments("Animations", listOf("Reduced", "Default"), if (a.reducedMotion) 0 else 1) { n -> vm.appearance { it.copy(reducedMotion = n == 0, intensity = if (n == 0) 35 else 100) } }
-                SettingsSegments("Touch feedback", listOf("Off", "Subtle", "Default"), if (a.haptics) a.hapticStrength else 0) { n -> vm.appearance { it.copy(haptics = n > 0, hapticStrength = n) } }
                 SettingsValueSlider("Interface text size", "${a.typeScale}%", a.typeScale - 85, 46) { n -> vm.appearance { it.copy(typeScale = 85 + n) } }
                 SettingsSegments("Interface density", listOf("Compact", "Comfortable"), if (a.compact) 0 else 1) { n -> vm.appearance { it.copy(compact = n == 0) } }
                 SettingsSegments("Message spacing", listOf("Compact", "Default", "Spacious"), a.chatDensity) { n -> vm.appearance { it.copy(chatDensity = n) } }
-                CompactSettingsRow("Motion & Gestures", icon = SettingsIcons.Controls) { onNavigate(SettingsRoutes.category("motion")) }
                 CompactSettingsRow("Reset all appearance", icon = VectorIcons.Refresh) { reset = "all" }
             }
+        }
+        item("motion") { AppearanceMotion(vm, focus) }
+        item("about") {
+            CompactSettingsRow("About Default", icon = SettingsIcons.Controls) { onNavigate(SettingsRoutes.category("about")) }
         }
     }
     }
@@ -192,6 +205,52 @@ import kotlinx.coroutines.launch
         if (target == "chat") vm.appearance { it.resetChatAppearance() } else if (target == "composer") c { ComposerAppearance() } else vm.resetAppearance()
         vm.personalization.flush(); vm.cleanupWallpapers(); reset = null
     } }
+}
+
+private val advancedMotionSettings = setOf("distance", "hold", "zoom", "pull_distance", "sensitivity", "auto_lock", "lock_visible", "lock_feedback")
+private val motionSettings = advancedMotionSettings + setOf("speed", "blur", "haptic", "modules", "pull", "dismiss", "fast")
+
+@Composable
+private fun AppearanceMotion(vm: PreferencesViewModel, focus: String) {
+    val a = LocalAppearance.current
+    var advanced by rememberSaveable { mutableStateOf(focus in advancedMotionSettings) }
+    SettingsHeading("Motion & gestures")
+    SettingsStepSlider("Animation speed", a.speed, listOf(50, 75, 100, 125, 150), "%") { value ->
+        vm.appearance { it.copy(speed = value) }
+    }
+    SettingsStepSlider("Blur intensity", a.glassBlur, (0..3).toList(), names = listOf("Off", "Low", "Medium", "High")) { value ->
+        vm.appearance { it.copy(glassBlur = value) }
+    }
+    SettingsSegments("Haptic feedback", listOf("Off", "Subtle", "Default"), if (a.haptics) a.hapticStrength else 0) { value ->
+        vm.appearance { it.copy(haptics = value > 0, hapticStrength = value) }
+    }
+    SettingToggle("Module gestures", a.modules, vm::moduleGestures)
+    SettingToggle("Pull-down search", a.pullSearch) { value -> vm.appearance { it.copy(pullSearch = value) } }
+    SettingToggle("Swipe-down dismissal", a.dismissSearch) { value -> vm.appearance { it.copy(dismissSearch = value) } }
+    SettingToggle("Fast Chat/Music switching", a.fastSearch) { value -> vm.appearance { it.copy(fastSearch = value) } }
+    CompactSettingsRow("Advanced gestures", if (advanced) "Hide" else "Show", SettingsIcons.Controls) { advanced = !advanced }
+    AnimatedVisibility(advanced, enter = expandVertically(VectorMotionSpec.transition(a)), exit = shrinkVertically(VectorMotionSpec.transition(a))) {
+        Column {
+            SettingsStepSlider("Swipe activation distance", a.distance, listOf(20, 28, 36, 48, 60), " dp") { value ->
+                vm.appearance { it.copy(distance = value) }
+            }
+            SettingsStepSlider("Hold duration", a.hold, listOf(120, 180, 240, 320, 400), " ms") { value ->
+                vm.appearance { it.copy(hold = value) }
+            }
+            SettingsStepSlider("Navigation zoom", a.zoom, listOf(0, 3, 5, 8, 10), "%") { value ->
+                vm.appearance { it.copy(zoom = value) }
+            }
+            SettingsStepSlider("Pull-down threshold", a.pullDistance, listOf(48, 60, 72, 96, 120), " dp") { value ->
+                vm.appearance { it.copy(pullDistance = value) }
+            }
+            SettingsStepSlider("Horizontal swipe sensitivity", a.sensitivity, listOf(70, 85, 100, 120, 140), "%") { value ->
+                vm.appearance { it.copy(sensitivity = value) }
+            }
+            SettingToggle("Automatic search locking", a.autoLock) { value -> vm.appearance { it.copy(autoLock = value) } }
+            SettingToggle("Lock indicator visibility", a.lockVisible) { value -> vm.appearance { it.copy(lockVisible = value) } }
+            SettingToggle("Lock feedback", a.elastic) { value -> vm.appearance { it.copy(elastic = value) } }
+        }
+    }
 }
 private fun appearanceHex(color: Long) = "#%06X".format(color and 0xFFFFFF)
 

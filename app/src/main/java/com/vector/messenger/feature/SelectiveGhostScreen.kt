@@ -20,7 +20,8 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
 @Composable
 internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit, select: (Long) -> Unit, remove: (Long) -> Unit,
-    policy: (Long, ContactPrivacy) -> Unit, refresh: () -> Unit, applyPrivacy: () -> Unit, keepCurrent: () -> Unit, focus: String = "") {
+    policy: (Long, ContactPrivacy) -> Unit, refresh: () -> Unit, applyPrivacy: () -> Unit, keepCurrent: () -> Unit, focus: String = "",
+    showMaster: Boolean = true) {
     var query by remember { mutableStateOf("") }
     val editable = state.initialized && !state.busy
     val contacts = remember(state.contacts) { state.contacts.associateBy { it.id } }
@@ -42,7 +43,7 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
     LazyColumn(Modifier.fillMaxSize().testTag("privacy_scroll"), state = listState, contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             SettingsHeading("Activity filters")
-            PreferenceToggle("Ghost Mode", state.saved.enabled, editable, enabled)
+            if (showMaster) PreferenceToggle("Ghost Mode", state.saved.enabled, editable, enabled)
             Text(if (!state.initialized && state.error != null) "Local filters · Failed" else if (!state.initialized || state.operation == GhostOperation.Saving) "Local filters · Applying" else if (state.saved.enabled) "Local filters · Enabled" else "Local filters · Disabled",
                 style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.accent)
         }

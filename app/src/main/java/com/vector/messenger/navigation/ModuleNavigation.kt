@@ -6,7 +6,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 
 enum class AppModule(val label: String) {
     Chats("Chats"), Contacts("Contacts"), Music("Music"), Downloads("Downloads"),
-    Privacy("Ghost Mode"), Settings("Settings"),
+    Settings("Settings");
+    companion object {
+        val primary = listOf(Chats, Contacts, Music, Downloads)
+    }
 }
 
 /** Visit history is independent of Navigation Compose's per-module screen back stacks. */
@@ -39,7 +42,10 @@ class VectorNavigationController(initial: VectorModuleHistory) {
 fun rememberVectorNavigationController(): VectorNavigationController = rememberSaveable(
     saver = listSaver(
         save = { it.history.visits.map(AppModule::name) },
-        restore = { VectorNavigationController(VectorModuleHistory(it.mapNotNull { value -> AppModule.entries.find { module -> module.name == value } }.ifEmpty { listOf(AppModule.Chats) } )) },
+        restore = { saved ->
+            val visits = saved.mapNotNull { value -> AppModule.primary.find { it.name == value } }
+            VectorNavigationController(VectorModuleHistory(visits.ifEmpty { listOf(AppModule.Chats) }))
+        },
     ),
 ) { VectorNavigationController(VectorModuleHistory()) }
 
@@ -48,7 +54,6 @@ object Routes {
     const val Contacts = "Contacts"
     const val Music = "Music"
     const val Downloads = "Downloads"
-    const val Privacy = "Privacy"
     const val Settings = "Settings"
     const val Profile = "Profile"
     const val ProfileEdit = "profile/edit"
@@ -56,6 +61,6 @@ object Routes {
     const val Post = "profile/post/{postId}"
     const val Conversation = "conversation/{chatId}"
     const val MusicSection = "library/{section}"
-    val main = AppModule.entries.map { it.name }
+    val main = AppModule.primary.map { it.name }
     fun conversation(id: Long): String { require(id != 0L); return "conversation/$id" }
 }

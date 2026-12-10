@@ -5,6 +5,8 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.*
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -45,11 +47,12 @@ internal fun CompactSettingsRow(title: String, value: String = "", icon: ImageVe
         VectorMotionSpec.press(pressed, appearance), label = "Setting press")
     val fill by animateColorAsState(if (pressed || highlighted) colors.accent.copy(alpha = .08f) else Color.Transparent,
         VectorMotionSpec.feedback(appearance), label = "Setting focus")
+    val reveal = revealSetting(highlighted)
     val click = { if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() }
     val action = if (checked != null) Modifier.toggleable(checked, enabled = enabled, role = Role.Switch,
         interactionSource = interaction, indication = null, onValueChange = { click() })
         else Modifier.clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = click)
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).excludeModuleGestures()
+    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).then(reveal).excludeModuleGestures()
         .graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(14.dp)).background(fill)
         .then(action).semantics(mergeDescendants = true) { if (value.isNotEmpty()) stateDescription = value else if (selected) stateDescription = "Selected" }
         .padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -83,7 +86,9 @@ internal fun SettingsHeading(title: String) {
 internal fun SettingsSegments(title: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
-    Column(Modifier.fillMaxWidth().excludeModuleGestures().padding(vertical = 8.dp)) {
+    val highlighted = title.isNotEmpty() && LocalSettingsHighlight.current == title
+    Column(Modifier.fillMaxWidth().then(revealSetting(highlighted)).excludeModuleGestures().padding(vertical = 8.dp)
+        .background(if (highlighted) colors.accent.copy(alpha = .08f) else Color.Transparent)) {
         if (title.isNotEmpty()) Text(title, color = colors.text, style = MaterialTheme.typography.bodyMedium)
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         val cell = maxWidth / options.size.coerceAtLeast(1)
@@ -114,8 +119,9 @@ internal fun SettingsSegments(title: String, options: List<String>, selected: In
 @Composable
 internal fun SettingsValueSlider(title: String, value: String, selected: Int, options: Int, onSelect: (Int) -> Unit) {
     val appearanceStore = LocalPersonalization.current?.personalization
-    Column(Modifier.fillMaxWidth().excludeModuleGestures().padding(vertical = 8.dp)
-        .background(if (LocalSettingsHighlight.current == title) DefaultDesign.colors.accent.copy(alpha = .08f) else Color.Transparent)) {
+    val highlighted = LocalSettingsHighlight.current == title
+    Column(Modifier.fillMaxWidth().then(revealSetting(highlighted)).excludeModuleGestures().padding(vertical = 8.dp)
+        .background(if (highlighted) DefaultDesign.colors.accent.copy(alpha = .08f) else Color.Transparent)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(title, Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
             Text(value, color = DefaultDesign.colors.accent, style = MaterialTheme.typography.labelMedium)
@@ -128,6 +134,18 @@ internal fun SettingsValueSlider(title: String, value: String, selected: Int, op
             colors = SliderDefaults.colors(thumbColor = DefaultDesign.colors.accent, activeTrackColor = DefaultDesign.colors.accent,
                 inactiveTrackColor = DefaultDesign.colors.secondary.copy(alpha = .18f)))
     }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun revealSetting(highlighted: Boolean): Modifier {
+    if (!highlighted) return Modifier
+    val requester = remember { BringIntoViewRequester() }
+    LaunchedEffect(requester) {
+        withFrameNanos { }
+        requester.bringIntoView()
+    }
+    return Modifier.bringIntoViewRequester(requester)
 }
 
 @Composable
@@ -151,26 +169,13 @@ internal fun SettingsColorSelector(selected: Int, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-internal fun SettingsAccountRow(onProfile: () -> Unit) {
-    val avatars = com.vector.messenger.feature.avatar.LocalAvatarViewModel.current ?: return
-    val state by avatars.ownProfile.collectAsStateWithLifecycle()
-    val profile = state.profile?.takeIf { state.authenticated }
-    val account = com.vector.messenger.feature.avatar.LocalAccountAction.current
-    Box(Modifier.padding(vertical = 10.dp)) {
-        if (profile == null) CompactSettingsRow("My Profile", "Sign in", icon = SettingsIcons.User, onClick = account)
-        else CompactSettingsRow(profile.displayName, subtitle = profile.username?.let { "@$it" } ?: "My Profile",
-            leading = { com.vector.messenger.feature.avatar.OwnAccountAvatar(52.dp) }, onClick = onProfile)
-    }
-}
-
-@Composable
 internal fun SettingsStoragePanel(viewModel: PreferencesViewModel) {
     val state by viewModel.storage.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(Unit) { viewModel.refreshStorage() }
     fun size(value: Long?) = value?.let { android.text.format.Formatter.formatFileSize(context, it) } ?: if (state.loading) "Measuring…" else "Unavailable"
     Column(Modifier.fillMaxWidth()) {
-        SettingsHeading("Telegram storage")
+        SettingsHeading("Storage usage")
         val media = state.telegramBytes
         val database = state.databaseBytes
         if (media != null && database != null) {

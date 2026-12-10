@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.lifecycle.lifecycleScope
@@ -29,6 +30,7 @@ import com.vector.core.model.CoreTextEntity
 import com.vector.messenger.design.DefaultTheme
 import com.vector.messenger.design.LocalComposerBackdropEnabled
 import com.vector.messenger.design.DefaultDesign
+import com.vector.messenger.design.DefaultAction
 import androidx.compose.ui.graphics.compositeOver
 import com.vector.messenger.feature.*
 import com.vector.messenger.feature.media.LocalMediaViewModel
@@ -36,6 +38,8 @@ import com.vector.messenger.feature.media.MediaViewModel
 import com.vector.messenger.feature.profile.ContactCategoryState
 import com.vector.messenger.feature.profile.ContactProfileContent
 import com.vector.messenger.feature.profile.ContactProfileState
+import com.vector.messenger.navigation.AppModule
+import com.vector.messenger.navigation.VectorModuleMenu
 import com.vector.messenger.telegram.ContactDetails
 import com.vector.messenger.telegram.SharedCategory
 import com.vector.messenger.telegram.SharedEntry
@@ -78,7 +82,7 @@ class PerformanceFixtureActivity : ComponentActivity() {
         if (scenario == "context") fixtures.status.value = ChatStatus(session = 1)
         setContent {
             val chatListScenario = scenario == "chats" || scenario == "large-chats"
-            var chat by remember { mutableStateOf(if (chatListScenario || scenario == "appearance") null else 1L) }
+            var chat by remember { mutableStateOf(if (chatListScenario || scenario in listOf("appearance", "unified-menu")) null else 1L) }
             val chatList = rememberLazyListState()
             val messageList = rememberLazyListState()
             val usesImages = scenario in listOf("photos", "animations")
@@ -167,6 +171,7 @@ class PerformanceFixtureActivity : ComponentActivity() {
                             usesPersonalProfile -> Unit
                             usesProfile && ready -> ProfileFixture(profilePhotos)
                             usesProfile -> Unit
+                            scenario == "unified-menu" -> UnifiedMenuFixture()
                             scenario == "appearance" -> InteractivePersonalizationPage(preferences, {}, "")
                             selected != null && ready -> key(selected) { ConversationScreen(selected, chats, if (runToken != null) messageList else null) }
                             selected != null -> Unit
@@ -176,6 +181,29 @@ class PerformanceFixtureActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    @Composable
+    private fun UnifiedMenuFixture() {
+        var menu by remember { mutableStateOf(false) }
+        var page by remember { mutableStateOf<String?>(null) }
+        var scope by remember { mutableIntStateOf(0) }
+        BackHandler(menu || page != null) {
+            if (menu) menu = false else {
+                page = null
+                menu = true
+            }
+        }
+        when (page) {
+            "appearance" -> InteractivePersonalizationPage(preferences, {}, "")
+            "notifications" -> Column(Modifier.fillMaxSize().padding(20.dp).testTag("fixture_alerts")) {
+                SettingsHeading("Chat notifications")
+                TelegramNotificationSelector(scope) { scope = it }
+            }
+            else -> DefaultAction("Open navigation", { menu = true }, Modifier.testTag("fixture_open_menu"))
+        }
+        VectorModuleMenu(menu, AppModule.Chats, onDismiss = { menu = false }, onSelect = { menu = false },
+            onSettings = { page = it; menu = false })
     }
 
     @Composable
