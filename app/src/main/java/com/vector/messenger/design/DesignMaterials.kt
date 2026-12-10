@@ -86,10 +86,9 @@ fun canBlurBackdrop(sdkInt: Int, glassBlur: Int): Boolean = sdkInt >= 31 && glas
 /** Pure scrim rule: a sheet may only be translucent when a real blur renders behind it. */
 fun backdropScrimAlpha(blurAvailable: Boolean): Float = if (blurAvailable) .62f else .92f
 
-/** True when a real backdrop blur can render right now: API 31+ with a radius above zero. */
+/** Keep user-selected blur independent of the frame budget used to simplify animations. */
 @Composable
-fun backdropBlurAvailable(): Boolean = canBlurBackdrop(Build.VERSION.SDK_INT, LocalAppearance.current.glassBlur) &&
-    !useLightweightEffects()
+fun backdropBlurAvailable(): Boolean = canBlurBackdrop(Build.VERSION.SDK_INT, LocalAppearance.current.glassBlur)
 
 /**
  * Content blur for the screen an in-window sheet covers. Compose can only blur the composables a
@@ -114,7 +113,7 @@ fun GlassDialogMaterial() {
     val window = (LocalView.current.parent as? DialogWindowProvider)?.window
     val context = LocalContext.current
     val settings = LocalAppearance.current
-    val allowed = !settings.reducedMotion && !useLightweightEffects()
+    val allowed = !settings.reducedMotion
     val radius = with(LocalDensity.current) { glassBlurRadius().roundToPx() }
     DisposableEffect(window, allowed, radius) {
         if (window != null && Build.VERSION.SDK_INT >= 31) {

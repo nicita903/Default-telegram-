@@ -20,7 +20,7 @@ import androidx.compose.runtime.State
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 
-private val LocalGraphicsBudget = staticCompositionLocalOf<State<Boolean>?> { null }
+internal val LocalGraphicsBudget = staticCompositionLocalOf<State<Boolean>?> { null }
 
 /** Leave more frame time for input and scrolling on devices with fewer resources. */
 @Composable
