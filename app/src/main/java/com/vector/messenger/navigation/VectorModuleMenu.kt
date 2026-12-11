@@ -2,11 +2,8 @@ package com.vector.messenger.navigation
 
 import com.vector.messenger.design.DesignIcon as Icon
 
-import androidx.compose.animation.*
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -26,11 +23,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.vector.messenger.design.VectorMotionSpec
 import com.vector.messenger.design.VectorIcons
 import com.vector.messenger.design.*
-import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.SettingsIcons
 import com.vector.messenger.feature.SettingsModuleTile
 import com.vector.messenger.feature.SettingsRoutes
@@ -45,133 +41,125 @@ private val AppModule.icon: ImageVector get() = when (this) {
     AppModule.Settings -> Icons.Default.Settings
 }
 
-/**
- * Full-screen module navigation. It is an in-window surface rather than a dialog, so it covers the
- * whole display, keeps the Aurora field visible behind it, and does not open a second window.
- * The screen it covers is blurred by the caller (see `backdropBlur`); the scrim here stays
- * translucent only while that blur actually renders, so the list is never sharp behind the rows.
- * A dismissible scrim surrounds the content; the caller owns the single visibility state.
- */
+/** Opaque in-window menu with overflow scrolling on short displays. */
 @Composable
-fun VectorModuleMenu(open: Boolean, active: AppModule, onDismiss: () -> Unit, onSelect: (AppModule) -> Unit,
-    onAccount: () -> Unit = {}, onSearch: () -> Unit = {}, onProfile: () -> Unit = {},
+fun VectorModuleMenu(
+    open: Boolean,
+    active: AppModule,
+    onDismiss: () -> Unit,
+    onSelect: (AppModule) -> Unit,
+    onAccount: () -> Unit = {},
+    onSearch: () -> Unit = {},
+    onProfile: () -> Unit = {},
     scrollPosition: MutableIntState = rememberSaveable { mutableIntStateOf(0) },
-    onSettings: (String) -> Unit = {}) {
-    var menuPosition by scrollPosition
-    val appearance = LocalAppearance.current
+    onSettings: (String) -> Unit = {},
+) {
+    if (!open) return
+
     val colors = DefaultDesign.colors
-    val scrim = backdropScrim()
+    val scroll = remember { ScrollState(scrollPosition.intValue) }
+    val dismiss by rememberUpdatedState({
+        scrollPosition.intValue = scroll.value
+        onDismiss()
+    })
     val swipeDistance = with(LocalDensity.current) { 48.dp.toPx() }
-    val transition = remember { MutableTransitionState(false) }.apply { targetState = open }
-    if (transition.currentState || transition.targetState) {
-        AnimatedVisibility(
-            visibleState = transition,
-            enter = VectorMotionSpec.menuEnter(appearance),
-            exit = VectorMotionSpec.menuExit(appearance),
+    val account = LocalAvatarViewModel.current?.ownProfile?.collectAsStateWithLifecycle()?.value
+    val identity = account?.profile?.takeIf { account.authenticated }
+    val openIdentity = if (identity == null) onAccount else onProfile
+    BoxWithConstraints(
+        Modifier.fillMaxSize()
+            .background(colors.base)
+            .pointerInput(swipeDistance) {
+                var displacement = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { displacement = 0f },
+                    onHorizontalDrag = { change, amount -> change.consume(); displacement += amount },
+                    onDragEnd = { if (displacement <= -swipeDistance) dismiss() },
+                )
+            }
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+    ) {
+        val settingsRows = SettingsRoutes.menuCategories.chunked(2)
+        // Header, module rows, actions, and vertical spacing at their default sizes.
+        val chromeHeight = 60.dp + 48.dp * AppModule.primary.size + 21.dp + 48.dp + 24.dp + 8.dp * settingsRows.size
+        val tileHeight = ((maxHeight - chromeHeight) / settingsRows.size).coerceAtLeast(104.dp)
+        Column(
+            Modifier.fillMaxSize()
+                .testTag("module_menu")
+                .semantics { paneTitle = "Module navigation" }
+                .verticalScroll(scroll)
+                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
         ) {
-            val scroll = remember { ScrollState(menuPosition) }
-            LaunchedEffect(open) {
-                if (open && scroll.value != menuPosition) {
-                    withFrameNanos { }
-                    scroll.scrollTo(menuPosition)
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    Modifier.weight(1f).heightIn(min = 52.dp)
+                        .clickable(onClickLabel = if (identity == null) "Open account" else "Open profile", onClick = openIdentity),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    com.vector.messenger.feature.avatar.OwnAccountAvatar(38.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(identity?.displayName ?: "Telegram account", style = MaterialTheme.typography.titleLarge,
+                            color = colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        (identity?.username?.let { "@$it" } ?: if (identity == null) "Sign in" else null)?.let {
+                            Text(it, style = MaterialTheme.typography.labelSmall, color = colors.secondary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                DefaultIconControl(Icons.Default.Close, "Close navigation", dismiss, quiet = true)
+            }
+
+            AppModule.primary.forEach { module ->
+                val selected = module == active
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .background(if (selected) colors.accent.copy(alpha = .09f) else Color.Transparent, DefaultDesign.controlShape)
+                        .semantics { this.selected = selected }
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) {
+                            scrollPosition.intValue = scroll.value
+                            onSelect(module)
+                        }
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(32.dp)
+                            .background(if (selected) colors.accent.copy(alpha = .12f) else Color.Transparent, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(module.icon, null, tint = if (selected) colors.active else colors.secondary, modifier = Modifier.size(19.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text(module.label, style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f), color = if (selected) colors.active else colors.text)
+                    if (selected) Box(Modifier.size(6.dp).background(colors.active, CircleShape))
                 }
             }
-            val dismissMenu by rememberUpdatedState({
-                if (open) {
-                    menuPosition = scroll.value
-                    onDismiss()
-                }
-            })
-            val account = LocalAvatarViewModel.current?.ownProfile?.collectAsStateWithLifecycle()?.value
-            val identity = account?.profile?.takeIf { account.authenticated }
-            Box(Modifier.fillMaxSize().background(colors.base.copy(alpha = scrim))
-                .pointerInput(swipeDistance) {
-                    var displacement = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = { displacement = 0f },
-                        onHorizontalDrag = { change, amount -> change.consume(); displacement += amount },
-                        onDragCancel = { displacement = 0f },
-                        onDragEnd = { if (displacement <= -swipeDistance) dismissMenu(); displacement = 0f },
-                    )
-                }) {
-                // Keep this shield through the existing exit animation, so rapid taps cannot
-                // reach application controls while the menu is fading out.
-                Box(Modifier.matchParentSize().testTag("module_menu_scrim")
-                    .semantics { onClick("Close navigation") { dismissMenu(); true } }
-                    .pointerInput(Unit) { detectTapGestures(onTap = { dismissMenu() }) })
-                Column(
-                    Modifier.fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.safeDrawing)
-                        .testTag("module_menu")
-                        .semantics { paneTitle = "Module navigation" }
-                        // This content-sized sibling shields empty space INSIDE the menu.
-                        .pointerInput(Unit) { detectTapGestures(onTap = {}) }
-                        .verticalScroll(scroll),
-                ) {
-                Row(Modifier.fillMaxWidth().padding(start = 22.dp, end = 12.dp, top = 14.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f).heightIn(min = 48.dp).clickable(onClickLabel = "Open profile") {
-                        if (identity != null) onProfile() else onAccount()
-                    }, verticalAlignment = Alignment.CenterVertically) {
-                        com.vector.messenger.feature.avatar.OwnAccountAvatar(44.dp, onClick = onProfile)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(identity?.displayName ?: "Telegram account", style = MaterialTheme.typography.headlineSmall, color = colors.text, maxLines = 2)
-                            (identity?.username?.let { "@$it" } ?: if (identity == null) "Sign in" else null)?.let {
-                                Text(it, style = MaterialTheme.typography.labelSmall, color = colors.secondary)
-                            }
+
+            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = colors.line)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                DefaultAction("Search", {
+                    scrollPosition.intValue = scroll.value
+                    onSearch()
+                }, Modifier.weight(1f), Icons.Default.Search)
+                DefaultAction("Account", {
+                    scrollPosition.intValue = scroll.value
+                    onAccount()
+                }, Modifier.weight(1f), Icons.Default.Person)
+            }
+            settingsRows.forEach { sections ->
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    sections.forEach { section ->
+                        SettingsModuleTile(SettingsRoutes.title(section), SettingsIcons.route(section),
+                            Modifier.weight(1f).heightIn(min = tileHeight).testTag("menu_settings_$section")) {
+                            scrollPosition.intValue = scroll.value
+                            onSettings(section)
                         }
                     }
-                    DefaultIconControl(Icons.Default.Close, "Close navigation", dismissMenu, quiet = true)
-                }
-                Spacer(Modifier.height(10.dp))
-                AppModule.primary.forEach { module ->
-                    val selected = module == active
-                    val background by animateColorAsState(
-                        if (selected) colors.accent.copy(alpha = .09f) else Color.Transparent,
-                        VectorMotionSpec.feedback(appearance), label = "Active module",
-                    )
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)
-                            .background(background, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
-                            .semantics { this.selected = selected }
-                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, role = Role.Tab) { onSelect(module) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Box(
-                            Modifier.size(36.dp)
-                                .background(if (selected) colors.accent.copy(alpha = .12f) else Color.Transparent, DefaultDesign.avatarShape),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(module.icon, null, tint = if (selected) colors.active else colors.secondary, modifier = Modifier.size(20.dp))
-                        }
-                        Spacer(Modifier.width(16.dp))
-                        Text(module.label, style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.weight(1f), color = if (selected) colors.active else colors.text)
-                        if (selected) Box(Modifier.size(6.dp).background(colors.active, CircleShape))
-                    }
-                }
-                HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 14.dp), color = colors.line)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DefaultAction("Search", onSearch, Modifier.weight(1f), Icons.Default.Search)
-                    DefaultAction("Account", onAccount, Modifier.weight(1f), Icons.Default.Person)
-                }
-                SettingsRoutes.menuCategories.chunked(2).forEach { sections ->
-                    Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        sections.forEach { section ->
-                            SettingsModuleTile(SettingsRoutes.title(section), SettingsIcons.route(section), Modifier.weight(1f)
-                                .testTag("menu_settings_$section")) {
-                                if (open) {
-                                    menuPosition = scroll.value
-                                    onSettings(section)
-                                }
-                            }
-                        }
-                    }
-                }
-                Spacer(Modifier.height(20.dp))
                 }
             }
         }

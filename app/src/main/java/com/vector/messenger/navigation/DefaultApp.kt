@@ -32,7 +32,6 @@ import com.vector.messenger.design.DefaultHeader
 import com.vector.messenger.design.ConversationHeaderStatus
 import com.vector.messenger.design.DefaultIconControl
 import com.vector.messenger.design.VectorMotionSpec
-import com.vector.messenger.design.backdropBlur
 import com.vector.messenger.design.LocalConversationHeaderInset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import com.vector.messenger.feature.*
@@ -91,9 +90,9 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         settingsOpen = true
     }
     fun settingsBack() {
-        if (settingsNav.previousBackStackEntry?.destination?.route in listOf(SettingsRoutes.Search, SettingsRoutes.Category)) {
-            settingsNav.popBackStack()
-        } else {
+        val previous = settingsNav.previousBackStackEntry?.destination?.route
+        if (previous == null || previous == Routes.Settings || !settingsNav.popBackStack()) {
+            settingsDestination = null
             settingsOpen = false
             menu = !returnToSearch
         }
@@ -109,7 +108,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val searchScope = SearchScope.valueOf(searchScopeName)
     val searchVisible = !settingsOpen && !profileOpen && searchOpen && displayedModule == AppModule.Chats && !conversation
     val searchVisibility = remember { MutableTransitionState(false) }.apply { targetState = searchVisible }
-    val searchOwnsInput = searchVisible || searchVisibility.currentState || searchVisibility.targetState
+    val searchOwnsInput = !settingsOpen && (searchVisible || searchVisibility.currentState || searchVisibility.targetState)
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
@@ -225,9 +224,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 enabled = !searchOwnsInput && !settingsSearching, scopeKey = gestureScope, contentEnabled = !conversation)) {
             Scaffold(
                 modifier = Modifier
-                    // The menu is in-window, so its backdrop is this very content: blur it while
-                    // the menu is open. Compose cannot blur what sits behind a composable.
-                    .backdropBlur(menu)
                     .graphicsLayer {
                         scaleX = scale.value; scaleY = scale.value
                         translationX = nudgeDirection * nudge * 10.dp.toPx() * motionStrength
@@ -327,8 +323,18 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 CompositionLocalProvider(LocalConversationHeaderInset provides if (overlayHeader) padding.calculateTopPadding() else 0.dp) {
                 Box(Modifier.fillMaxSize().padding(bodyPadding).consumeWindowInsets(padding)
                     .moduleGestureSurface(gesture, ModuleGestureSurface.Content).testTag("module_gesture_surface")) {
-                    AnimatedContent(
-                        targetState = profileOpen to (if (settingsOpen) AppModule.Settings else displayedModule),
+                    if (settingsOpen) {
+                        holder.SaveableStateProvider(AppModule.Settings.name) {
+                            VectorNavigationHost(AppModule.Settings, settingsNav, chats, preferences, soundHost, onSearch = {})
+                            LaunchedEffect(settingsDestination) {
+                                val target = settingsDestination ?: return@LaunchedEffect
+                                // The selected page is the root. System Back must never pop to the graph's bootstrap entry.
+                                settingsNav.navigate(target) { popUpTo(settingsNav.graph.id) }
+                                settingsDestination = null
+                            }
+                        }
+                    } else AnimatedContent(
+                        targetState = profileOpen to displayedModule,
                         transitionSpec = {
                             VectorMotionSpec.moduleTransition(navigation.backwards, appearance).using(null)
                         }, label = "Module transition",
@@ -341,12 +347,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     if (destination.first) ProfileNavigationHost(profileNav)
                                     else VectorNavigationHost(module, controllers.getValue(module), chats, preferences,
                                         soundHost, onSearch = { searchScopeName = SearchScope.Chats.name; searchOpen = true })
-                                    if (module == AppModule.Settings && settingsOpen) LaunchedEffect(settingsDestination) {
-                                        val target = settingsDestination ?: return@LaunchedEffect
-                                        settingsNav.popBackStack(Routes.Settings, false)
-                                        settingsNav.navigate(target) { launchSingleTop = true }
-                                        settingsDestination = null
-                                    }
                                 }
                                 if (!destination.first && module == AppModule.Chats) SearchOverlay(searchVisibility, searchVisible && !menu && !floatingInterface && !touchExploration,
                                     search, searchScope, blockedAttempt, ::switchSearch, ::closeSearch,
@@ -403,7 +403,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     onSearch = { contactProfileChat = null; chats.showChatTool(id, "search") })
             }
             com.vector.messenger.calling.VoiceCallHost()
-            // Also cover a quick Back before the dialog window has acquired input focus.
             BackHandler(enabled = menu) { menu = false }
             if (newMessage) DefaultDialog("New message", onDismiss = { newMessage = false }) {
                 Text(if (chatStatus.live) "Choose a Telegram conversation" else "Choose a sample contact",

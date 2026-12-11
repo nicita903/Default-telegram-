@@ -18,8 +18,8 @@ import androidx.compose.ui.graphics.vector.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.style.TextAlign
 import com.vector.messenger.calling.CallIcons
 import com.vector.messenger.design.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
@@ -86,14 +86,14 @@ internal object SettingsIcons {
     val material = colors.panel.copy(alpha = if (appearance.interfaceStyle == InterfaceStyle.AuroraGlass && !appearance.amoledBlack) .72f else 1f)
     val fill by animateColorAsState(if (pressed) colors.raised else material, VectorMotionSpec.transition(appearance), label = "Settings tile tone")
     val haptic = LocalHapticFeedback.current
-    Column(modifier.heightIn(min = 110.dp).excludeModuleGestures().graphicsLayer { scaleX = scale; scaleY = scale }
-        .clip(RoundedCornerShape(20.dp)).background(fill)
+    Column(modifier.heightIn(min = 104.dp).excludeModuleGestures().graphicsLayer { scaleX = scale; scaleY = scale }
+        .clip(RoundedCornerShape(18.dp)).background(fill)
         .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
             if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             onClick()
-        }.padding(horizontal = 12.dp, vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-        DesignIcon(icon, null, Modifier.size(30.dp), tint = if (accent) colors.accent else colors.text.copy(alpha = .86f))
+        }.padding(horizontal = 10.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
+        DesignIcon(icon, null, Modifier.size(28.dp), tint = if (accent) colors.accent else colors.text.copy(alpha = .86f))
         Text(title, color = colors.text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     }
 }

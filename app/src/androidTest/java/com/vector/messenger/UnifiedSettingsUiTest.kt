@@ -1,5 +1,6 @@
 package com.vector.messenger
 
+import android.view.KeyEvent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
+import androidx.test.platform.app.InstrumentationRegistry
 import com.vector.messenger.design.DefaultTheme
 import com.vector.messenger.navigation.AppModule
 import com.vector.messenger.navigation.VectorModuleMenu
@@ -41,15 +43,30 @@ class UnifiedSettingsUiTest {
         storage.performClick()
         compose.onNodeWithText("Manage cache").assertIsDisplayed()
         compose.onNodeWithText("Manage cache").performClick()
-        compose.onNodeWithContentDescription("Back from settings").performClick()
+        systemBack()
         compose.onNodeWithText("Manage cache").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Back from settings").performClick()
+        systemBack()
         storage.assertIsDisplayed()
         val restored = menu.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
         org.junit.Assert.assertEquals(before.coerceAtMost(restored.maxValue()), restored.value(), 1f)
         compose.onNode(hasText("Music") and isSelected()).assertIsDisplayed()
         compose.onNodeWithContentDescription("Close navigation").performScrollTo().performClick()
         compose.onNodeWithTag("music_section:Albums").assertIsDisplayed()
+    }
+
+    @Test fun androidBackReturnsDirectlyToTheMenuFromSuccessiveCategories() {
+        compose.onNodeWithContentDescription("Open navigation").performClick()
+        for ((section, content) in listOf("sounds" to "Message sounds", "privacy" to "Ghost Mode")) {
+            compose.onNodeWithTag("menu_settings_$section").performScrollTo().performClick()
+            compose.onNodeWithText(content).assertIsDisplayed()
+            systemBack()
+            compose.onNodeWithTag("module_menu").assertIsDisplayed()
+        }
+    }
+
+    private fun systemBack() {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
     }
 
     @Test fun settingsSearchOpensTheRelocatedControl() {
