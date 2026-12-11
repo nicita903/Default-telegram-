@@ -2,6 +2,8 @@ package com.vector.messenger.navigation
 
 import com.vector.messenger.design.DesignIcon as Icon
 
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -18,18 +20,22 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.vector.messenger.design.VectorIcons
 import com.vector.messenger.design.*
 import com.vector.messenger.feature.SettingsIcons
 import com.vector.messenger.feature.SettingsModuleTile
 import com.vector.messenger.feature.SettingsRoutes
+import com.vector.messenger.feature.LocalAppearance
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.messenger.feature.avatar.LocalAvatarViewModel
 
@@ -54,8 +60,41 @@ fun VectorModuleMenu(
     scrollPosition: MutableIntState = rememberSaveable { mutableIntStateOf(0) },
     onSettings: (String) -> Unit = {},
 ) {
-    if (!open) return
+    val appearance = LocalAppearance.current
+    val transition = updateTransition(open, label = "Module menu")
+    val progress = transition.animateFloat(
+        transitionSpec = { VectorMotionSpec.menuSlide(targetState, appearance) },
+        label = "Menu slide",
+    ) { if (it) 1f else 0f }
+    if (!transition.currentState && !transition.targetState && !transition.isRunning) return
 
+    Box(Modifier.fillMaxSize().clipToBounds()) {
+        // The uncovered area must not pass taps to the screen behind during either slide.
+        Box(Modifier.matchParentSize().zIndex(if (open) 0f else 1f).pointerInput(Unit) {
+            awaitPointerEventScope {
+                while (true) awaitPointerEvent().changes.forEach { it.consume() }
+            }
+        })
+        ModuleMenuContent(active, onDismiss, onSelect, onAccount, onSearch, onProfile, scrollPosition, onSettings,
+            Modifier.graphicsLayer {
+                translationX = -size.width * (1f - progress.value)
+            }.then(if (open) Modifier.testTag("module_menu_panel")
+                else Modifier.clearAndSetSemantics { testTag = "module_menu_panel" }))
+    }
+}
+
+@Composable
+private fun ModuleMenuContent(
+    active: AppModule,
+    onDismiss: () -> Unit,
+    onSelect: (AppModule) -> Unit,
+    onAccount: () -> Unit,
+    onSearch: () -> Unit,
+    onProfile: () -> Unit,
+    scrollPosition: MutableIntState,
+    onSettings: (String) -> Unit,
+    modifier: Modifier,
+) {
     val colors = DefaultDesign.colors
     val scroll = remember { ScrollState(scrollPosition.intValue) }
     val dismiss by rememberUpdatedState({
@@ -67,7 +106,7 @@ fun VectorModuleMenu(
     val identity = account?.profile?.takeIf { account.authenticated }
     val openIdentity = if (identity == null) onAccount else onProfile
     BoxWithConstraints(
-        Modifier.fillMaxSize()
+        modifier.fillMaxSize()
             .background(colors.base)
             .pointerInput(swipeDistance) {
                 var displacement = 0f

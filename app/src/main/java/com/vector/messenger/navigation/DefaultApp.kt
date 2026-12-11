@@ -217,6 +217,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
             else previousModule()
         }
     }
+    Box(Modifier.fillMaxSize()) {
     com.vector.messenger.design.MusicPalette(enabled = !profileOpen && !settingsOpen && displayedModule == AppModule.Music) {
     CompositionLocalProvider(LocalGestureExclusions provides exclusions) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)
@@ -377,17 +378,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     } else closeSearch()
                 } else if (nav.previousBackStackEntry != null) nav.popBackStack() else previousModule()
             }
-            VectorModuleMenu(menu, navigation.module, onDismiss = { menu = false }, onSelect = { module ->
-                menu = false; leaveProfileEditor { profileOpen = false; settingsOpen = false; transientChats = false; navigation.select(module) }
-            }, onAccount = { menu = false; onAccount() }, onProfile = { menu = false; openProfile() }, onSearch = {
-                menu = false
-                leaveProfileEditor {
-                profileOpen = false
-                if (displayedModule != AppModule.Chats) transientChats = true
-                controllers.getValue(AppModule.Chats).popBackStack(AppModule.Chats.name, false)
-                searchScopeName = SearchScope.Chats.name; searchOpen = true; menu = false
-                }
-            }, scrollPosition = menuScrollPosition, onSettings = { openSettings(SettingsRoutes.category(it)) })
             discardProfileEdit?.let { leave ->
                 DefaultDialog("Discard profile edits?", { discardProfileEdit = null }) {
                     DefaultAction("Keep editing", { discardProfileEdit = null })
@@ -403,7 +393,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     onSearch = { contactProfileChat = null; chats.showChatTool(id, "search") })
             }
             com.vector.messenger.calling.VoiceCallHost()
-            BackHandler(enabled = menu) { menu = false }
             if (newMessage) DefaultDialog("New message", onDismiss = { newMessage = false }) {
                 Text(if (chatStatus.live) "Choose a Telegram conversation" else "Choose a sample contact",
                     color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodyMedium)
@@ -414,6 +403,34 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
             }
         }
     }
+    }
+        VectorModuleMenu(
+            menu, navigation.module, onDismiss = { menu = false },
+            onSelect = { module ->
+                menu = false
+                leaveProfileEditor {
+                    profileOpen = false
+                    settingsOpen = false
+                    transientChats = false
+                    navigation.select(module)
+                }
+            },
+            onAccount = { menu = false; onAccount() },
+            onProfile = { menu = false; openProfile() },
+            onSearch = {
+                menu = false
+                leaveProfileEditor {
+                    profileOpen = false
+                    if (displayedModule != AppModule.Chats) transientChats = true
+                    controllers.getValue(AppModule.Chats).popBackStack(AppModule.Chats.name, false)
+                    searchScopeName = SearchScope.Chats.name
+                    searchOpen = true
+                }
+            },
+            scrollPosition = menuScrollPosition,
+            onSettings = { openSettings(SettingsRoutes.category(it)) },
+        )
+        BackHandler(enabled = menu) { menu = false }
     }
 }
 

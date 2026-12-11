@@ -82,6 +82,33 @@ class UnifiedSettingsUiTest {
 class UnifiedMenuScrollingTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun panelSlidesInFromTheLeftAndClosesToTheLeft() {
+        val open = mutableStateOf(false)
+        compose.setContent {
+            DefaultTheme {
+                VectorModuleMenu(open.value, AppModule.Chats, { open.value = false }, {})
+            }
+        }
+        val panel = compose.onNodeWithTag("module_menu_panel")
+        val screenWidth = compose.onRoot().fetchSemanticsNode().boundsInRoot.width
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.runOnIdle { open.value = true }
+            compose.mainClock.advanceTimeBy(96)
+            org.junit.Assert.assertTrue(panel.fetchSemanticsNode().boundsInRoot.right in 1f..<screenWidth)
+            compose.mainClock.advanceTimeBy(500)
+            org.junit.Assert.assertEquals(screenWidth, panel.fetchSemanticsNode().boundsInRoot.right, 1f)
+
+            compose.runOnIdle { open.value = false }
+            compose.mainClock.advanceTimeBy(96)
+            org.junit.Assert.assertTrue(panel.fetchSemanticsNode().boundsInRoot.right in 1f..<screenWidth)
+            compose.mainClock.advanceTimeBy(500)
+            panel.assertDoesNotExist()
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
     @Test fun smallViewportRestoresScrolledTilesAfterClosing() {
         val open = mutableStateOf(true)
         var destination: String? = null

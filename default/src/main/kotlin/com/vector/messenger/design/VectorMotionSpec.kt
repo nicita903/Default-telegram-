@@ -51,8 +51,8 @@ object VectorMotionSpec {
     fun searchExit(settings: AppearanceSettings) = fadeOut(exit(settings)) + slideOutVertically(exit(settings)) { (it * strength(settings)).toInt() }
     fun menuEnter(settings: AppearanceSettings) = fadeIn(transition(settings))
     fun menuExit(settings: AppearanceSettings) = fadeOut(exit(settings))
-    fun menuPanelEnter(settings: AppearanceSettings) = slideInHorizontally(transition(settings)) { (-it / 16 * strength(settings)).toInt() }
-    fun menuPanelExit(settings: AppearanceSettings) = slideOutHorizontally(exit(settings)) { (-it / 24 * strength(settings)).toInt() }
+    fun menuSlide(opening: Boolean, settings: AppearanceSettings): FiniteAnimationSpec<Float> =
+        tween(duration(if (opening) 260 else 220, settings), easing = FastOutSlowInEasing)
     fun screenEnter(settings: AppearanceSettings, backwards: Boolean = false) = fadeIn(transition(settings)) +
         slideInHorizontally(transition(settings)) { ((if (backwards) -1 else 1) * it / 24 * strength(settings)).toInt() }
     fun screenExit(settings: AppearanceSettings, backwards: Boolean = false) = fadeOut(exit(settings)) +
