@@ -3,6 +3,9 @@ package com.vector.core
 import com.vector.core.auth.*
 import com.vector.core.demo.DemoGhostRepository
 import com.vector.core.ghost.*
+import com.vector.core.identity.AccountId
+import com.vector.core.identity.CoreUserId
+import com.vector.core.identity.ProviderId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.test.*
@@ -11,7 +14,7 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SelectiveGhostTest {
-    private val allow = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowAll\"}"))
+    private val allow = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowAll\"}", predicate = PrivacyPredicate.AllowAll))
     private class Auth : AuthenticationRepository {
         override val state = MutableStateFlow(AuthState(AuthStep.Phone))
         override fun start() = Unit
@@ -20,11 +23,16 @@ class SelectiveGhostTest {
     }
     private class Store : GhostStore {
         val saved = mutableMapOf<Long, GhostSaved>()
+        val scoped = mutableMapOf<GhostPolicyScope, GhostPolicyRecord>()
         var fail = false
-        override suspend fun load(accountId: Long): GhostSaved { check(!fail); return saved[accountId] ?: GhostSaved() }
-        override suspend fun save(accountId: Long, value: GhostSaved) { check(!fail); saved[accountId] = value }
+        override suspend fun loadSelection(accountId: AccountId): GhostSaved { check(!fail); return saved[accountId.accountKey.toLong()] ?: GhostSaved() }
+        override suspend fun saveSelection(accountId: AccountId, value: GhostSaved) { check(!fail); saved[accountId.accountKey.toLong()] = value }
+        override suspend fun load(scope: GhostPolicyScope) = scoped[scope] ?: GhostPolicyRecord()
+        override suspend fun save(scope: GhostPolicyScope, record: GhostPolicyRecord) { scoped[scope] = record }
     }
     private class Client(initial: List<PrivacyRule>) : GhostClient {
+        override val providerId = ProviderId("fixture")
+        override val privacyCapabilities = setOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity)
         override val events = MutableSharedFlow<GhostEvent>(extraBufferCapacity = 16)
         var account = 1L
         val ruleSets = mutableMapOf(1L to initial, 2L to initial)
@@ -35,7 +43,8 @@ class SelectiveGhostTest {
         var normalize: (List<PrivacyRule>) -> List<PrivacyRule> = { it }
         var setCalls = 0; var actions = 0
         var contactsGate: CompletableDeferred<Unit>? = null
-        var actionPolicy: (Long, String) -> Boolean = { _, _ -> false }
+        private var installed: (AccountId, Long, GhostActivity) -> Boolean = { _, _, _ -> false }
+        fun actionPolicy(chat: Long, activity: GhostActivity) = installed(AccountId(providerId, account.toString()), chat, activity)
         override suspend fun accountId() = account
         override suspend fun contacts(): List<GhostContact> {
             contactsGate?.await()
@@ -51,11 +60,11 @@ class SelectiveGhostTest {
             val applied = normalize(rules)
             ruleSets[account] = applied; events.emit(GhostEvent.Rules(applied)); check(!failAfter)
         }
-        override suspend fun chatAction(chatId: Long, action: String): Boolean {
-            if (!actionPolicy(chatId, action)) return false
+        override suspend fun chatAction(account: AccountId, chatId: Long, action: GhostActivity): Boolean {
+            if (!installed(account, chatId, action)) return false
             actions++; return true
         }
-        override fun installActionPolicy(policy: (Long, String) -> Boolean) { actionPolicy = policy }
+        override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { installed = policy }
     }
     @Test fun selectionPersistsPerAccountAndUnknownContactsCannotBeInvented() = runTest {
         val auth = Auth(); val client = Client(allow); val store = Store()
@@ -72,19 +81,66 @@ class SelectiveGhostTest {
         repo.remove(10); runCurrent(); assertTrue(store.saved.getValue(1).contacts.isEmpty())
     }
     @Test fun typingAndAllApplicableRecordingIndicatorsAreSuppressedOnlyForSelectedDirectUsers() = runTest {
-        val auth = Auth(); val client = Client(allow); val repo = SelectiveGhostRepository(auth, client, Store(), DemoGhostRepository(), backgroundScope)
-        auth.ready(true); runCurrent(); repo.select(10); runCurrent(); repo.enabled(true); runCurrent()
-        for (action in listOf("chatActionTyping", "chatActionRecordingVoiceNote", "chatActionRecordingVideo", "chatActionRecordingVideoNote", "chatActionUploadingVoiceNote", "chatActionUploadingVideoNote", "chatActionUploadingVideo")) {
+        val auth = Auth(); val client = Client(allow)
+        val store = Store().apply { saved[1L] = GhostSaved(true, mapOf(10L to ContactPrivacy())) }
+        val repo = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        for (action in listOf(GhostActivity.Typing, GhostActivity.RecordingVoice, GhostActivity.RecordingVideo,
+            GhostActivity.RecordingVideoNote, GhostActivity.UploadingRecording)) {
             assertFalse(client.actionPolicy(10, action)); assertTrue(client.actionPolicy(11, action)); assertTrue(client.actionPolicy(0, action))
             repo.sendAction(10, action); runCurrent()
         }
-        assertEquals(0, client.actions); assertTrue(client.actionPolicy(10, "chatActionCancel"))
-        assertFalse(client.actionPolicy(-1, "chatActionTyping"))
-        assertTrue(client.actionPolicy(10, "chatActionUploadingDocument")) // Not a media-transfer interception.
-        repo.policy(10, ContactPrivacy(typing = false)); runCurrent(); assertTrue(client.actionPolicy(10, "chatActionTyping"))
-        assertFalse(client.actionPolicy(10, "chatActionRecordingVoiceNote"))
-        repo.enabled(false); runCurrent(); assertTrue(client.actionPolicy(10, "chatActionRecordingVoiceNote"))
-        auth.ready(false); runCurrent(); assertFalse(client.actionPolicy(10, "chatActionTyping"))
+        assertEquals(0, client.actions); assertTrue(client.actionPolicy(10, GhostActivity.Cancel))
+        assertFalse(client.actionPolicy(-1, GhostActivity.Typing))
+        assertTrue(client.actionPolicy(10, GhostActivity.Uploading)) // Not a media-transfer interception.
+        repo.policy(10, ContactPrivacy(typing = false)); runCurrent(); assertTrue(client.actionPolicy(10, GhostActivity.Typing))
+        assertFalse(client.actionPolicy(10, GhostActivity.RecordingVoice))
+        repo.enabled(false); runCurrent(); assertTrue(client.actionPolicy(10, GhostActivity.RecordingVoice))
+        auth.ready(false); runCurrent(); assertFalse(client.actionPolicy(10, GhostActivity.Typing))
+    }
+
+    @Test fun resolvesEveryCapabilityIndependentlyAndIsolatesAccountsAndProviders() = runTest {
+        val store = Store()
+        val policies = GhostPolicies(store)
+        val first = AccountId(ProviderId("fixture"), "1")
+        val second = first.copy(accountKey = "2")
+        val other = first.copy(providerId = ProviderId("future"))
+        val contact = CoreUserId(first, "10")
+        val supported = setOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity)
+        assertFalse(policies.allows(first, contact, GhostActivity.Typing, supported))
+        assertTrue(policies.allows(first, contact, GhostActivity.Cancel, supported))
+        policies.set(GhostPolicyScope.Global, GhostPolicy(typing = true, readReporting = true))
+        policies.set(GhostPolicyScope.Provider(first.providerId), GhostPolicy(typing = false, uploading = true))
+        policies.set(GhostPolicyScope.Account(first), GhostPolicy(typing = true, recording = true))
+        policies.setContact(contact, GhostPolicy(typing = false))
+        listOf(first, second, other).forEach { policies.prepare(it) }
+        assertTrue(policies.allows(first, contact, GhostActivity.Typing, supported))
+        assertFalse(policies.allows(first, contact, GhostActivity.RecordingVoice, supported))
+        assertFalse(policies.allows(first, contact, GhostActivity.Uploading, supported))
+        assertFalse(policies.allows(first, CoreUserId(first, "11"), GhostActivity.Typing, supported))
+        assertTrue(policies.allows(second, CoreUserId(second, "10"), GhostActivity.Typing, supported))
+        assertTrue(policies.allows(second, null, GhostActivity.RecordingVoice, supported))
+        assertFalse(policies.allows(other, CoreUserId(other, "10"), GhostActivity.Typing, supported))
+        assertTrue(policies.allows(other, null, GhostActivity.Uploading, supported))
+        assertFalse(policies.suppresses(first, contact, PrivacyCapability.ReadReporting, supported))
+        assertTrue(policies.suppresses(first, contact, PrivacyCapability.ReadReporting, setOf(PrivacyCapability.ReadReporting)))
+        assertThrows(IllegalArgumentException::class.java) {
+            policies.allows(second, contact, GhostActivity.Typing, supported)
+        }
+        policies.setContact(contact, null)
+        assertFalse(policies.allows(first, contact, GhostActivity.Typing, supported))
+    }
+
+    @Test fun explicitUploadPolicyReplacesLegacyRecordingCoupling() = runTest {
+        val auth = Auth(); val client = Client(allow); val store = Store()
+        val repo = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent(); repo.select(10); runCurrent(); repo.enabled(true); runCurrent()
+        repo.policy(10, ContactPrivacy(recording = true, uploading = false)); runCurrent()
+        assertFalse(client.actionPolicy(10, GhostActivity.RecordingVoice))
+        assertTrue(client.actionPolicy(10, GhostActivity.UploadingRecording))
+        repo.policy(10, ContactPrivacy(recording = false, uploading = true)); runCurrent()
+        assertTrue(client.actionPolicy(10, GhostActivity.RecordingVoice))
+        assertFalse(client.actionPolicy(10, GhostActivity.Uploading))
     }
     @Test fun orderedRulesPreserveUnrelatedAndUnknownRulesAndRestoreOnlyWhenUnchanged() = runTest {
         val original = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowUsers\",\"user_ids\":[99]}", 1),
@@ -138,7 +194,7 @@ class SelectiveGhostTest {
         val auth = Auth(); val client = Client(allow); val store = Store().apply { fail = true }
         val repo = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
         auth.ready(true); runCurrent(); assertFalse(repo.state.value.initialized); assertNotNull(repo.state.value.error)
-        assertFalse(client.actionPolicy(10, "chatActionTyping")); assertEquals(0, client.setCalls)
+        assertFalse(client.actionPolicy(10, GhostActivity.Typing)); assertEquals(0, client.setCalls)
         store.fail = false; repo.refresh(); runCurrent(); assertTrue(repo.state.value.initialized)
     }
     @Test fun existingDenialsAreNotDuplicatedAndTheServerExceptionLimitIsRespected() {
@@ -179,11 +235,11 @@ class SelectiveGhostTest {
         val rules = listOf(PrivacyRule.AllowUsers(setOf(99L)), PrivacyRule.DenyUsers(setOf(10L, 11L))) + allow
         assertTrue(excludesUsers(rules, setOf(10L, 11L)))
         assertFalse(excludesUsers(rules, setOf(99L)))
-        val contactsOnly = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleRestrictContacts\"}")) + allow
+        val contactsOnly = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleRestrictContacts\"}", predicate = PrivacyPredicate.DenyContacts)) + allow
         assertEquals(VisibilityDecision.Restricted, visibilityDecision(contactsOnly, 10, contact = true))
         assertEquals(VisibilityDecision.Allowed, visibilityDecision(contactsOnly, 10, contact = false))
         assertEquals(VisibilityDecision.Unknown, visibilityDecision(contactsOnly, 10))
-        val premium = listOf(PrivacyRule.DenyUsers(setOf(10L)), PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowPremiumUsers\"}")) + allow
+        val premium = listOf(PrivacyRule.DenyUsers(setOf(10L)), PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowPremiumUsers\"}", predicate = PrivacyPredicate.AllowPremium)) + allow
         assertEquals(VisibilityDecision.Restricted, visibilityDecision(premium, 10, premium = true))
     }
     @Test fun mergeMovesOnlySelectedExceptionsAndDoesNotExceedTheLimitThroughDuplicates() {
@@ -222,7 +278,7 @@ class SelectiveGhostTest {
         assertEquals(CapabilityStatus.Enabled, repo.state.value.serverFilter(10)) // Existing, freshly observed exclusion.
     }
     @Test fun contactMembershipChangesReevaluateEffectiveServerStateWithoutChangingRules() = runTest {
-        val rules = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleRestrictContacts\"}")) + allow
+        val rules = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleRestrictContacts\"}", predicate = PrivacyPredicate.DenyContacts)) + allow
         val auth = Auth(); val client = Client(rules); val repo = SelectiveGhostRepository(auth, client, Store(), DemoGhostRepository(), backgroundScope)
         auth.ready(true); runCurrent(); repo.select(10); runCurrent()
         assertEquals(CapabilityStatus.Enabled, repo.state.value.serverFilter(10))

@@ -33,8 +33,10 @@ class VoiceTest {
     }
     private class Ghost : GhostRepository by DemoGhostRepository() {
         var saved = GhostSaved()
-        val actions = mutableListOf<String>()
-        override fun sendAction(chatId: Long, action: String) { if (saved.allowsAction(42, action)) actions += action }
+        val actions = mutableListOf<GhostActivity>()
+        override fun sendAction(chatId: Long, action: GhostActivity) {
+            if (saved.contactOverride(42, action) != true) actions += action
+        }
     }
     @Test fun waveformUsesKnownFiveBitPackingAndMeasuredSilence() {
         assertArrayEquals(byteArrayOf(-1, 127), packWaveform(listOf(31, 31, 31)))
@@ -57,7 +59,7 @@ class VoiceTest {
         val controller = VoiceRecordingController(capture, chats, ghost, {}, backgroundScope, backgroundScope); runCurrent()
         controller.start(-100, null); runCurrent(); assertTrue(capture.active)
         controller.cancel(); runCurrent(); assertFalse(capture.active); assertEquals(0, chats.sent)
-        assertEquals(RecordingPhase.Idle, controller.state.value.phase); assertTrue("chatActionCancel" in ghost.actions)
+        assertEquals(RecordingPhase.Idle, controller.state.value.phase); assertTrue(GhostActivity.Cancel in ghost.actions)
     }
     @Test fun lockedRecordingSendsOnceWithReplyAndOnlyClearsAfterNativeAcceptance() = runTest {
         val capture = Capture(); val chats = Chats(); val ghost = Ghost()
@@ -113,8 +115,8 @@ class VoiceTest {
         ghost.saved = GhostSaved(true, mapOf(42L to ContactPrivacy(recording = true)))
         val controller = VoiceRecordingController(capture, chats, ghost, {}, backgroundScope, backgroundScope); runCurrent()
         controller.start(-100, null); runCurrent(); advanceTimeBy(4500); runCurrent()
-        assertFalse("chatActionRecordingVoiceNote" in ghost.actions)
-        controller.send(); runCurrent(); assertEquals(1, chats.sent); assertTrue("chatActionCancel" in ghost.actions)
+        assertFalse(GhostActivity.RecordingVoice in ghost.actions)
+        controller.send(); runCurrent(); assertEquals(1, chats.sent); assertTrue(GhostActivity.Cancel in ghost.actions)
     }
     @Test fun leavingLockedRecordingAndPermissionFailureKeepTextMessagingAvailable() = runTest {
         val capture = Capture(); val chats = Chats()

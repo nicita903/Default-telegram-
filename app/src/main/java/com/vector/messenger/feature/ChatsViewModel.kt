@@ -1,5 +1,7 @@
 package com.vector.messenger.feature
 
+import com.vector.core.ghost.GhostActivity
+
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vector.core.*
@@ -48,7 +50,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
         val now = android.os.SystemClock.elapsedRealtime()
         if (typingChat != chatId || now - lastTyping >= 4000) {
             typingChat = chatId; lastTyping = now
-            ghost?.sendAction(chatId, "chatActionTyping")
+            ghost?.sendAction(chatId, GhostActivity.Typing)
         }
         typingIdle?.cancel()
         typingIdle = viewModelScope.launch { kotlinx.coroutines.delay(5000); stopTyping(chatId) }
@@ -56,7 +58,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     fun stopTyping(chatId: Long, notify: Boolean = true) {
         if (typingChat != chatId) return
         typingChat = null; typingIdle?.cancel(); typingIdle = null; lastTyping = 0
-        if (notify) ghost?.sendAction(chatId, "chatActionCancel")
+        if (notify) ghost?.sendAction(chatId, GhostActivity.Cancel)
     }
     val chats = repository.chats
     val messages = repository.messages

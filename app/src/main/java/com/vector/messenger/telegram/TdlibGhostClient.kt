@@ -1,6 +1,9 @@
 package com.vector.messenger.telegram
 
 import com.vector.core.ghost.*
+import com.vector.core.identity.AccountId
+import com.vector.messenger.telegram.provider.TelegramIds
+import com.vector.messenger.telegram.provider.TelegramPrivacyCapabilities
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Semaphore
@@ -24,7 +27,17 @@ internal fun decodePrivacyRules(array: JSONArray): List<PrivacyRule> = array.obj
     else {
         // User-id order is immaterial; normalize known set-valued fields without dropping unknown fields.
         if (users != null) rule.put("user_ids", JSONArray((0 until users.length()).map { users.getLong(it) }.sorted()))
-        PrivacyRule.Other(canonicalJson(rule), users?.length() ?: 0)
+        val predicate = if (rule.length() != 1) null else when (rule.optString("@type")) {
+            "userPrivacySettingRuleRestrictAll" -> PrivacyPredicate.DenyAll
+            "userPrivacySettingRuleAllowAll" -> PrivacyPredicate.AllowAll
+            "userPrivacySettingRuleAllowContacts" -> PrivacyPredicate.AllowContacts
+            "userPrivacySettingRuleRestrictContacts" -> PrivacyPredicate.DenyContacts
+            "userPrivacySettingRuleAllowPremiumUsers" -> PrivacyPredicate.AllowPremium
+            "userPrivacySettingRuleAllowBots" -> PrivacyPredicate.AllowBots
+            "userPrivacySettingRuleRestrictBots" -> PrivacyPredicate.DenyBots
+            else -> null
+        }
+        PrivacyRule.Other(canonicalJson(rule), users?.length() ?: 0, predicate)
     }
 }
 internal fun encodePrivacyRules(rules: List<PrivacyRule>) = JSONArray().apply {
@@ -40,6 +53,8 @@ internal fun ghostContact(user: JSONObject, manager: TdlibClientManager): GhostC
     user.optJSONObject("profile_photo")?.optJSONObject("small")?.let(manager::messagingPhoto), premium = user.optBoolean("is_premium"))
 
 class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
+    override val providerId = TelegramIds.provider
+    override val privacyCapabilities = TelegramPrivacyCapabilities
     private val setting get() = request("userPrivacySettingShowStatus")
     override val events: Flow<GhostEvent> = manager.ghostUpdates.mapNotNull { json ->
         try { when (json.optString("@type")) {
@@ -49,18 +64,20 @@ class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
             else -> null
         } } catch (_: Exception) { null }
     }.flowOn(Dispatchers.IO)
-    private suspend fun call(payload: JSONObject): JSONObject {
-        val result = manager.messagingRequest(payload)
+    private suspend fun call(payload: JSONObject, owner: Long = manager.messagingAccount): JSONObject {
+        check(owner > 0L)
+        val result = manager.messagingRequest(payload, owner)
         check(result.optString("@type") != "error") { "Telegram privacy request failed" }
         return result
     }
     override suspend fun accountId() = call(request("getMe")).getLong("id")
     override suspend fun contacts(): List<GhostContact> = withContext(Dispatchers.IO) {
-        val users = call(request("getContacts")).getJSONArray("user_ids")
+        val owner = manager.messagingAccount
+        val users = call(request("getContacts"), owner).getJSONArray("user_ids")
         val semaphore = Semaphore(4)
         coroutineScope { (0 until users.length()).map { index -> async {
             semaphore.withPermit {
-                val user = call(request("getUser", "user_id" to users.getLong(index)))
+                val user = call(request("getUser", "user_id" to users.getLong(index)), owner)
                 if (user.optBoolean("is_contact") && user.optJSONObject("type")?.optString("@type") == "userTypeRegular") ghostContact(user, manager) else null
             }
         } }.awaitAll().filterNotNull() }
@@ -69,10 +86,20 @@ class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
     override suspend fun setRules(rules: List<PrivacyRule>) {
         call(request("setUserPrivacySettingRules", "setting" to setting, "rules" to request("userPrivacySettingRules", "rules" to encodePrivacyRules(rules))))
     }
-    override fun installActionPolicy(policy: (Long, String) -> Boolean) = manager.installChatActionPolicy(policy)
-    override suspend fun chatAction(chatId: Long, action: String): Boolean {
-        if (!manager.hasActionTarget(chatId)) call(request("getChat", "chat_id" to chatId))
-        val result = call(request("sendChatAction", "chat_id" to chatId, "topic_id" to null, "business_connection_id" to "", "action" to request(action)))
+    override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) = manager.installChatActionPolicy(policy)
+    override suspend fun chatAction(account: AccountId, chatId: Long, action: GhostActivity): Boolean {
+        if (account.providerId != providerId) return false
+        val owner = account.accountKey.toLongOrNull() ?: return false
+        val type = when (action) {
+            GhostActivity.Typing -> "chatActionTyping"
+            GhostActivity.RecordingVoice -> "chatActionRecordingVoiceNote"
+            GhostActivity.RecordingVideo -> "chatActionRecordingVideo"
+            GhostActivity.RecordingVideoNote -> "chatActionRecordingVideoNote"
+            GhostActivity.Cancel -> "chatActionCancel"
+            GhostActivity.Uploading, GhostActivity.UploadingRecording -> return false // Upload hints need the file type and progress.
+        }
+        if (action != GhostActivity.Cancel && !manager.hasActionTarget(chatId)) call(request("getChat", "chat_id" to chatId), owner)
+        val result = call(request("sendChatAction", "chat_id" to chatId, "topic_id" to null, "business_connection_id" to "", "action" to request(type)), owner)
         return !result.optBoolean("@default_suppressed")
     }
 }

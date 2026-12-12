@@ -2,18 +2,21 @@ package com.vector.core.ghost
 
 import com.vector.core.*
 import com.vector.core.auth.*
+import com.vector.core.identity.AccountId
+import com.vector.core.identity.CoreUserId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
 
 /** Privacy operations are serialized separately from authentication and message requests. */
 class SelectiveGhostRepository(authentication: AuthenticationRepository, private val client: GhostClient,
-    private val store: GhostStore, private val demo: GhostRepository, private val scope: CoroutineScope) : GhostRepository {
+    private val store: GhostStore, private val demo: GhostRepository, private val scope: CoroutineScope,
+    private val policies: GhostPolicies = GhostPolicies(store)) : GhostRepository {
     private val mutable = MutableStateFlow(GhostState())
     override val state = mutable.asStateFlow()
     override val preferences = demo.preferences
     private var sessionScope: CoroutineScope? = null
-    private var account: Long? = null
+    @Volatile private var account: AccountId? = null
     private var currentRules: List<PrivacyRule>? = null
     private var rulesRevision = 0L
     private var generation = 0L
@@ -24,15 +27,20 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     private val requests = Mutex()
 
     init {
-        client.installActionPolicy { peer, action ->
+        client.installActionPolicy { identity, peer, action ->
             val current = mutable.value
-            current.saved.allowsAction(peer, action, current.authenticated && current.initialized)
+            if (action == GhostActivity.Cancel) true
+            else if (identity != account ||
+                !current.authenticated || !current.initialized || peer < 0L) false
+            else policies.allows(identity, peer.takeIf { it > 0L }?.let { CoreUserId(identity, it.toString()) },
+                action, client.privacyCapabilities, current.saved.contactOverride(peer, action))
         }
         scope.launch {
             authentication.state.map { it.step == AuthStep.Ready }.distinctUntilChanged().collectLatest { ready ->
                 generation++; account = null; currentRules = null; contactVersions.clear(); contactCache.clear(); contactPublication = null; contactRevision = 0
                 rulesRevision = 0
-                mutable.value = GhostState(authenticated = ready, busy = ready, operation = if (ready) GhostOperation.Loading else GhostOperation.Idle)
+                mutable.value = GhostState(authenticated = ready, busy = ready, operation = if (ready) GhostOperation.Loading else GhostOperation.Idle,
+                    privacyCapabilities = client.privacyCapabilities)
                 if (!ready) return@collectLatest
                 coroutineScope {
                     sessionScope = this
@@ -58,6 +66,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                             } }
                         }
                         initialize()
+                        launch { policies.settings.collect { reconcileDisplay() } }
                         awaitCancellation()
                     } finally { sessionScope = null }
                 }
@@ -66,8 +75,11 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     }
     private suspend fun initialize() {
         try {
-            val id = client.accountId(); currentCoroutineContext().ensureActive(); account = id
-            val saved = store.load(id); currentCoroutineContext().ensureActive()
+            val id = AccountId(client.providerId, client.accountId().also { check(it > 0) }.toString())
+            currentCoroutineContext().ensureActive(); account = id
+            val saved = store.loadSelection(id)
+            policies.prepare(id)
+            currentCoroutineContext().ensureActive()
             mutable.update { it.copy(saved = saved, initialized = true) }
             try { val contacts = clientContacts(); mutable.update { it.copy(contacts = contacts, contactsLoaded = true) } }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -101,9 +113,19 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val state = mutable.value
         val rules = currentRules
         val journal = state.saved.journal
+        val identity = account
+        val activity = if (!state.initialized || identity == null) emptyMap() else state.saved.contacts.keys.associateWith { id ->
+            val contact = CoreUserId(identity, id.toString())
+            listOf(GhostActivity.Typing, GhostActivity.RecordingVoice, GhostActivity.Uploading).mapNotNull { activity ->
+                val feature = requireNotNull(activity.capability)
+                feature.takeIf {
+                    policies.suppresses(identity, contact, feature, client.privacyCapabilities, state.saved.contactOverride(id, activity))
+                }
+            }.toSet()
+        }
         val conflict = (journal.applied != null && rules != null && rules != journal.applied) ||
             (journal.pending != null && rules != null && rules != journal.pending.before && rules != journal.pending.after)
-        mutable.value = state.copy(serverLoaded = rules != null, conflict = conflict,
+        mutable.value = state.copy(serverLoaded = rules != null, conflict = conflict, suppressedActivity = activity,
             confirmed = state.serverError == null && !conflict && journal.pending == null && journal.target == state.saved.desiredStatus() &&
                 rules != null && excludesRequested(rules, state.saved.desiredStatus()),
             visibility = state.saved.contacts.keys.associateWith { id ->
@@ -117,7 +139,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     }
     private suspend fun persist(saved: GhostSaved) {
         val id = account ?: return
-        store.save(id, saved); currentCoroutineContext().ensureActive()
+        store.saveSelection(id, saved); currentCoroutineContext().ensureActive()
         mutable.update { it.copy(saved = saved) }; reconcileDisplay()
     }
     private fun operation(requireInitialized: Boolean = true, kind: GhostOperation = GhostOperation.Saving, block: suspend () -> Unit) {
@@ -136,7 +158,8 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     override fun enabled(value: Boolean) = operation { persist(mutable.value.saved.copy(enabled = value)) }
     override fun select(userId: Long) = operation {
         if (mutable.value.contacts.none { it.id == userId } || mutable.value.saved.contacts.size >= 1000) return@operation
-        persist(mutable.value.saved.copy(contacts = mutable.value.saved.contacts + (userId to (mutable.value.saved.contacts[userId] ?: ContactPrivacy()))))
+        persist(mutable.value.saved.copy(contacts = mutable.value.saved.contacts +
+            (userId to (mutable.value.saved.contacts[userId] ?: ContactPrivacy(uploading = false)))))
     }
     override fun remove(userId: Long) = operation { persist(mutable.value.saved.copy(contacts = mutable.value.saved.contacts - userId)) }
     override fun policy(userId: Long, value: ContactPrivacy) = operation {
@@ -153,7 +176,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             readRules(); reconcilePending(account!!); reconcileDisplay()
         }
     }
-    private suspend fun reconcilePending(id: Long) {
+    private suspend fun reconcilePending(id: AccountId) {
         val saved = mutable.value.saved
         val pending = saved.journal.pending ?: return
         val actual = currentRules ?: return
@@ -163,7 +186,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             actual == pending.before -> saved.journal.copy(pending = null)
             else -> { mutable.update { it.copy(conflict = true, confirmed = false) }; return }
         }
-        store.save(id, saved.copy(journal = journal)); currentCoroutineContext().ensureActive()
+        store.saveSelection(id, saved.copy(journal = journal)); currentCoroutineContext().ensureActive()
         mutable.update { it.copy(saved = saved.copy(journal = journal)) }
     }
     override fun applyPrivacy() = operation(kind = GhostOperation.Applying) {
@@ -201,9 +224,10 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         persist(mutable.value.saved.copy(journal = PrivacyJournal()))
         mutable.update { it.copy(error = "Current Telegram rules kept. Existing exclusions remain; Apply only adds your selected exclusions.") }
     }
-    override fun sendAction(chatId: Long, action: String) {
+    override fun sendAction(chatId: Long, action: GhostActivity) {
         if (!mutable.value.authenticated || !mutable.value.initialized) return
-        sessionScope?.launch { try { client.chatAction(chatId, action) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+        val identity = account ?: return
+        sessionScope?.launch { try { client.chatAction(identity, chatId, action) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
     override fun update(contactId: Long, preferences: GhostPreferences) { if (!mutable.value.authenticated) demo.update(contactId, preferences) }
 }

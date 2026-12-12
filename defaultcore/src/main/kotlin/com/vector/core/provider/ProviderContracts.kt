@@ -49,6 +49,7 @@ interface MessagingProvider {
     val providerId: ProviderId
     val lifecycle: ProviderLifecycle get() = ProviderLifecycle.BorrowedApplicationSession
     val capabilities: ProviderCapabilities
+    val privacyCapabilities: Set<com.vector.core.ghost.PrivacyCapability> get() = emptySet()
     val connection: StateFlow<ProviderConnectionState>
     val accounts: StateFlow<List<CoreAccount>>
     /** Deferred operation failures. Only fixed/sanitized categories, never raw provider payloads. */

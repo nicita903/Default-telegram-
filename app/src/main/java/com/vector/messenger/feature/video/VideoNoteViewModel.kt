@@ -1,4 +1,6 @@
 package com.vector.messenger.feature.video
+
+import com.vector.core.ghost.GhostActivity
 import com.vector.core.provider.description
 
 import android.Manifest
@@ -144,7 +146,7 @@ class VideoNoteViewModel @Inject constructor(@ApplicationContext private val con
                         when (event) {
                             is VideoRecordEvent.Start -> {
                                 mutable.update { it.copy(phase = VideoNotePhase.Recording) }
-                                actions = viewModelScope.launch { while (isActive) { ghost.sendAction(state.value.chat, "chatActionRecordingVideoNote"); delay(4000) } }
+                                actions = viewModelScope.launch { while (isActive) { ghost.sendAction(state.value.chat, GhostActivity.RecordingVideoNote); delay(4000) } }
                             }
                             is VideoRecordEvent.Status -> {
                                 val millis = event.recordingStats.recordedDurationNanos / 1_000_000
@@ -152,7 +154,7 @@ class VideoNoteViewModel @Inject constructor(@ApplicationContext private val con
                                 if (millis >= 59_900) finish(!state.value.locked)
                             }
                             is VideoRecordEvent.Finalize -> {
-                                active = null; actions?.cancel(); ghost.sendAction(state.value.chat, "chatActionCancel"); detach()
+                                active = null; actions?.cancel(); ghost.sendAction(state.value.chat, GhostActivity.Cancel); detach()
                                 if (cancelled) { file.delete(); return@start }
                                 if (event.hasError() && event.error != VideoRecordEvent.Finalize.ERROR_DURATION_LIMIT_REACHED) { mutable.update { it.copy(phase = VideoNotePhase.Failed, error = "Recording failed. Discard or retry.") }; return@start }
                                 encode(file)
@@ -187,8 +189,8 @@ class VideoNoteViewModel @Inject constructor(@ApplicationContext private val con
         if (state.value.phase !in listOf(VideoNotePhase.Recording, VideoNotePhase.Paused)) return
         autoSend = send; mutable.update { it.copy(phase = VideoNotePhase.Encoding) }; active?.stop()
     }
-    fun pause() { if (state.value.phase == VideoNotePhase.Recording) { active?.pause(); mutable.update { it.copy(phase = VideoNotePhase.Paused) }; actions?.cancel(); ghost.sendAction(state.value.chat, "chatActionCancel") }
-        else if (state.value.phase == VideoNotePhase.Paused) { active?.resume(); mutable.update { it.copy(phase = VideoNotePhase.Recording) }; actions = viewModelScope.launch { while (isActive) { ghost.sendAction(state.value.chat, "chatActionRecordingVideoNote"); delay(4000) } } } }
+    fun pause() { if (state.value.phase == VideoNotePhase.Recording) { active?.pause(); mutable.update { it.copy(phase = VideoNotePhase.Paused) }; actions?.cancel(); ghost.sendAction(state.value.chat, GhostActivity.Cancel) }
+        else if (state.value.phase == VideoNotePhase.Paused) { active?.resume(); mutable.update { it.copy(phase = VideoNotePhase.Recording) }; actions = viewModelScope.launch { while (isActive) { ghost.sendAction(state.value.chat, GhostActivity.RecordingVideoNote); delay(4000) } } } }
     fun switchCamera() { if (state.value.phase in listOf(VideoNotePhase.Starting, VideoNotePhase.Recording, VideoNotePhase.Paused)) mutable.update { it.copy(front = !it.front) } }
     fun send() {
         val note = clip ?: return
@@ -224,7 +226,7 @@ class VideoNoteViewModel @Inject constructor(@ApplicationContext private val con
     fun cancel(error: String? = null) {
         val chat = state.value.chat
         generation++; cancelled = true; actions?.cancel(); work?.cancel(); active?.stop(); active = null; detach()
-        ghost.sendAction(state.value.chat, "chatActionCancel")
+        ghost.sendAction(state.value.chat, GhostActivity.Cancel)
         clip?.let { discard(it) }; clip = null
         raw?.let { file -> viewModelScope.launch(Dispatchers.IO) { file.delete() } }; raw = null
         encoded?.let { file -> viewModelScope.launch(Dispatchers.IO) { file.delete() } }; encoded = null

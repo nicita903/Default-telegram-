@@ -71,6 +71,6 @@ interface GhostRepository {
     fun refresh() {}
     fun applyPrivacy() {}
     fun useCurrentRules() {}
-    fun sendAction(chatId: Long, action: String) {}
+    fun sendAction(chatId: Long, action: com.vector.core.ghost.GhostActivity) {}
 }
 private object DefaultGhostState { val state = kotlinx.coroutines.flow.MutableStateFlow(com.vector.core.ghost.GhostState()) }

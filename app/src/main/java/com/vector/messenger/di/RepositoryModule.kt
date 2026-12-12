@@ -44,8 +44,13 @@ object RepositoryModule {
         telegram: com.vector.messenger.telegram.provider.TelegramProvider, engine: com.vector.core.messaging.MessagingEngine,
         scope: kotlinx.coroutines.CoroutineScope): ChatRepository =
         com.vector.messenger.telegram.provider.CoreChatRepository(source, telegram, engine, scope)
+    @Provides @Singleton fun ghostStore(@dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context) =
+        com.vector.messenger.feature.SecureGhostStore(context)
+    @Provides @Singleton fun ghostPolicies(store: com.vector.messenger.feature.SecureGhostStore) =
+        com.vector.core.ghost.GhostPolicies(store)
     @Provides @Singleton fun ghost(authentication: com.vector.core.auth.AuthenticationRepository,
-        client: com.vector.messenger.telegram.TdlibClientManager, @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context,
+        client: com.vector.messenger.telegram.TdlibClientManager, store: com.vector.messenger.feature.SecureGhostStore,
+        policies: com.vector.core.ghost.GhostPolicies,
         scope: kotlinx.coroutines.CoroutineScope): GhostRepository = com.vector.core.ghost.SelectiveGhostRepository(authentication,
-        com.vector.messenger.telegram.TdlibGhostClient(client), com.vector.messenger.feature.SecureGhostStore(context), DemoGhostRepository(), scope)
+        com.vector.messenger.telegram.TdlibGhostClient(client), store, DemoGhostRepository(), scope, policies)
 }

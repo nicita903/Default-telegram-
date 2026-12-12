@@ -5,9 +5,14 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.AtomicFile
 import com.vector.core.ghost.*
+import com.vector.core.identity.CoreIdentityCodec
+import com.vector.core.identity.AccountId
 import com.vector.messenger.telegram.decodePrivacyRules
 import com.vector.messenger.telegram.encodePrivacyRules
+import com.vector.messenger.telegram.provider.TelegramIds
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -21,10 +26,15 @@ import javax.crypto.spec.GCMParameterSpec
 
 /** Separate platform-keystore protection for local preferences. Never accesses TDLib keys/files. */
 class SecureGhostStore(private val context: Context, private val alias: String = "DEFAULT.Ghost.Local.v1", private val folder: String = "ghost") : GhostStore {
-    private fun file(account: Long): AtomicFile {
-        require(account > 0)
-        val hash = MessageDigest.getInstance("SHA-256").digest(account.toString().toByteArray()).joinToString("") { "%02x".format(it) }
-        return AtomicFile(File(File(context.noBackupFilesDir, folder), "$hash.v1"))
+    private val lock = Mutex()
+    private fun file(identity: String, version: Int): AtomicFile {
+        val hash = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+        return AtomicFile(File(File(context.noBackupFilesDir, folder), "$hash.v$version"))
+    }
+    private fun GhostPolicyScope.storageKey() = when (this) {
+        GhostPolicyScope.Global -> "ghost-policy:global"
+        is GhostPolicyScope.Provider -> "ghost-policy:provider:${id.value}"
+        is GhostPolicyScope.Account -> "ghost-policy:account:${CoreIdentityCodec.encode(id)}"
     }
     private fun key(existing: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -37,35 +47,61 @@ class SecureGhostStore(private val context: Context, private val alias: String =
                 .setKeySize(256).setRandomizedEncryptionRequired(true).build())
         }.generateKey()
     }
-    override suspend fun load(accountId: Long): GhostSaved = withContext(Dispatchers.IO) {
-        val file = file(accountId)
-        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return@withContext GhostSaved()
-        val bytes = file.readFully(); check(bytes.size in 30..2_000_000 && bytes[0] == 1.toByte())
+    private fun selectionKey(accountId: AccountId) = "ghost-selection:${CoreIdentityCodec.encode(accountId)}"
+
+    override suspend fun loadSelection(accountId: AccountId): GhostSaved = migration.withLock {
+        val current = read(selectionKey(accountId), 2)
+        if (current != null) return@withLock decodeGhostSaved(current)
+        val legacyKey = accountId.accountKey.takeIf {
+            accountId.providerId == TelegramIds.provider && it.toLongOrNull()?.let { id -> id > 0 && id.toString() == it } == true
+        } ?: return@withLock GhostSaved()
+        val legacy = read(legacyKey, 1)?.let(::decodeGhostSaved) ?: return@withLock GhostSaved()
+        write(selectionKey(accountId), 2, encodeGhostSaved(legacy))
+        legacy
+    }
+    private val migration = Mutex()
+    override suspend fun saveSelection(accountId: AccountId, value: GhostSaved) = migration.withLock {
+        write(selectionKey(accountId), 2, encodeGhostSaved(value))
+    }
+    override suspend fun load(scope: GhostPolicyScope): GhostPolicyRecord =
+        read(scope.storageKey(), 2)?.let { decodePolicyRecord(it, scope is GhostPolicyScope.Account) } ?: GhostPolicyRecord()
+
+    override suspend fun save(scope: GhostPolicyScope, record: GhostPolicyRecord) {
+        require(scope is GhostPolicyScope.Account || record.contacts.isEmpty())
+        write(scope.storageKey(), 2, encodePolicyRecord(record))
+    }
+
+    private suspend fun read(identity: String, version: Int): JSONObject? = withContext(Dispatchers.IO) { lock.withLock {
+        val file = file(identity, version)
+        if (!file.baseFile.exists() && !File(file.baseFile.path + ".bak").exists()) return@withLock null
+        val bytes = file.readFully(); check(bytes.size in 30..2_000_000 && bytes[0] == version.toByte())
         val plain = Cipher.getInstance("AES/GCM/NoPadding").run {
             init(Cipher.DECRYPT_MODE, key(true), GCMParameterSpec(128, bytes.copyOfRange(1, 13)))
-            updateAAD(accountId.toString().toByteArray()); doFinal(bytes.copyOfRange(13, bytes.size))
+            updateAAD(identity.toByteArray()); doFinal(bytes.copyOfRange(13, bytes.size))
         }
-        try { decodeGhostSaved(JSONObject(String(plain, Charsets.UTF_8))) } finally { plain.fill(0) }
-    }
-    override suspend fun save(accountId: Long, value: GhostSaved): Unit = withContext(Dispatchers.IO) {
-        val file = file(accountId)
+        try { JSONObject(String(plain, Charsets.UTF_8)) } finally { plain.fill(0) }
+    } }
+    private suspend fun write(identity: String, version: Int, json: JSONObject): Unit = withContext(Dispatchers.IO) { lock.withLock {
+        val file = file(identity, version)
         val existing = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
-        val plain = encodeGhostSaved(value).toString().toByteArray(Charsets.UTF_8)
+        val plain = json.toString().toByteArray(Charsets.UTF_8)
         try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-                init(Cipher.ENCRYPT_MODE, key(existing)); updateAAD(accountId.toString().toByteArray())
+                init(Cipher.ENCRYPT_MODE, key(existing)); updateAAD(identity.toByteArray())
             }
-            val encrypted = byteArrayOf(1) + cipher.iv + cipher.doFinal(plain)
+            val encrypted = byteArrayOf(version.toByte()) + cipher.iv + cipher.doFinal(plain)
             check(file.baseFile.parentFile!!.exists() || file.baseFile.parentFile!!.mkdirs())
             val stream = file.startWrite()
             try { stream.write(encrypted); file.finishWrite(stream) } catch (failure: Exception) { file.failWrite(stream); throw failure }
         } finally { plain.fill(0) }
-    }
+    } }
 }
 
 internal fun encodeGhostSaved(saved: GhostSaved): JSONObject = JSONObject().put("enabled", saved.enabled)
     .put("contacts", JSONArray().apply { saved.contacts.toSortedMap().forEach { (id, value) -> put(JSONObject().put("id", id)
-        .put("typing", value.typing).put("recording", value.recording).put("status", value.status)) } })
+        .put("typing", value.typing).put("recording", value.recording).put("status", value.status)
+        .put("uploading", value.uploading ?: JSONObject.NULL)
+        .put("legacyRecordingUploads", value.legacyRecordingUploads ?: JSONObject.NULL)) } })
     .put("baseline", saved.journal.baseline?.let(::encodePrivacyRules) ?: JSONObject.NULL)
     .put("applied", saved.journal.applied?.let(::encodePrivacyRules) ?: JSONObject.NULL)
     .put("target", JSONArray(saved.journal.target.sorted()))
@@ -77,9 +113,32 @@ internal fun decodeGhostSaved(json: JSONObject): GhostSaved {
     check(array.length() <= 1000)
     val contacts = (0 until array.length()).associate { index -> array.getJSONObject(index).let {
         val id = it.getLong("id"); require(id > 0)
-        id to ContactPrivacy(it.optBoolean("typing", true), it.optBoolean("recording", true), it.optBoolean("status"))
+        id to ContactPrivacy(it.optBoolean("typing", true), it.optBoolean("recording", true), it.optBoolean("status"),
+            it.optionalBoolean("uploading"), it.optionalBoolean("legacyRecordingUploads"))
     } }
     val pending = json.optJSONObject("pending")?.let { PrivacyAttempt(decodePrivacyRules(it.getJSONArray("before")), decodePrivacyRules(it.getJSONArray("after")), ids(it.optJSONArray("target"))) }
     return GhostSaved(json.optBoolean("enabled"), contacts, PrivacyJournal(json.optJSONArray("baseline")?.let(::decodePrivacyRules),
         json.optJSONArray("applied")?.let(::decodePrivacyRules), ids(json.optJSONArray("target")), pending))
+}
+
+private fun JSONObject.optionalBoolean(key: String): Boolean? =
+    if (isNull(key)) null else get(key) as? Boolean ?: error("Invalid privacy policy")
+
+private fun GhostPolicy.encode() = JSONObject()
+    .put("typing", typing ?: JSONObject.NULL).put("recording", recording ?: JSONObject.NULL)
+    .put("uploading", uploading ?: JSONObject.NULL).put("readReporting", readReporting ?: JSONObject.NULL)
+
+private fun JSONObject.decodePolicy() = GhostPolicy(optionalBoolean("typing"), optionalBoolean("recording"),
+    optionalBoolean("uploading"), optionalBoolean("readReporting"))
+
+private fun encodePolicyRecord(record: GhostPolicyRecord) = JSONObject().put("policy", record.policy.encode())
+    .put("contacts", JSONObject().apply { record.contacts.forEach { (id, policy) -> put(id, policy.encode()) } })
+
+private fun decodePolicyRecord(json: JSONObject, accountScoped: Boolean): GhostPolicyRecord {
+    val contacts = json.getJSONObject("contacts")
+    check(accountScoped || contacts.length() == 0)
+    return GhostPolicyRecord(json.getJSONObject("policy").decodePolicy(), contacts.keys().asSequence().associateWith {
+        require(it.isNotEmpty())
+        contacts.getJSONObject(it).decodePolicy()
+    })
 }

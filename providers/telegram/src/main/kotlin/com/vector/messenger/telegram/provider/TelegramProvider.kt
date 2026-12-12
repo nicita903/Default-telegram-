@@ -27,6 +27,7 @@ class TelegramProvider(
 ) : MessagingProvider, TextMessaging, MessageEditing, MessageDeletion, MessageReactions, ConversationCommands,
     MessageForwarding, PhotoMessaging, ExpressionMessaging, VoiceMessaging, VideoNoteMessaging, UploadOperations, HistoryOperations {
     override val providerId = TelegramIds.provider
+    override val privacyCapabilities = TelegramPrivacyCapabilities
     override val capabilities = ProviderCapabilities(setOf(CoreCapability.Text, CoreCapability.Editing,
         CoreCapability.Deletion, CoreCapability.DeleteForEveryone, CoreCapability.Reactions, CoreCapability.History, CoreCapability.ReadReceipts,
         CoreCapability.Forwarding, CoreCapability.Photos, CoreCapability.Stickers, CoreCapability.Animations, CoreCapability.CustomEmoji,

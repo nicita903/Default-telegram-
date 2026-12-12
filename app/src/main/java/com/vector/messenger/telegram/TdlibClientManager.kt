@@ -4,8 +4,12 @@ import android.content.Context
 import android.os.Build
 import android.util.Base64
 import com.vector.core.auth.*
+import com.vector.core.ghost.GhostActivity
+import com.vector.core.identity.AccountId
 import com.vector.core.messaging.SessionEvent
 import com.vector.core.profile.*
+import com.vector.messenger.telegram.provider.TelegramIds
+import com.vector.messenger.telegram.provider.telegramGhostActivity
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -104,10 +108,11 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         send(request("processPushNotification", "payload" to payload))
     }
     private val mediaTypes = setOf("updateFile", "updateFileAddedToDownloads", "updateFileDownload", "updateFileRemovedFromDownloads")
-    private val actionTargets = ConcurrentHashMap<Long, Long>()
-    @Volatile private var actionPolicy: (Long, String) -> Boolean = { _, action -> action == "chatActionCancel" }
-    internal fun installChatActionPolicy(policy: (Long, String) -> Boolean) { actionPolicy = policy }
-    internal fun hasActionTarget(chatId: Long) = actionTargets.containsKey(chatId)
+    private data class ActionTarget(val account: Long, val epoch: Long, val peer: Long)
+    private val actionTargets = ConcurrentHashMap<Long, ActionTarget>()
+    @Volatile private var actionPolicy: (AccountId, Long, GhostActivity) -> Boolean = { _, _, action -> action == GhostActivity.Cancel }
+    internal fun installChatActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { actionPolicy = policy }
+    internal fun hasActionTarget(chatId: Long) = actionTargets[chatId]?.let { it.account == messagingAccount && it.epoch == sessionEpoch } == true
     private fun cacheActionTarget(chat: JSONObject) {
         val type = chat.optJSONObject("type") ?: return
         val peer = when (type.optString("@type")) {
@@ -115,7 +120,8 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
             "chatTypeBasicGroup", "chatTypeSupergroup" -> 0L
             else -> -1L
         }
-        actionTargets[chat.optLong("id")] = peer
+        val owner = messagingAccount
+        if (owner > 0) actionTargets[chat.optLong("id")] = ActionTarget(owner, sessionEpoch, peer)
     }
     private val debugUpdateTiming = context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
     private class MessagingEnvelope(val epoch: Long, val value: JSONObject, val queuedAt: Long)
@@ -418,9 +424,13 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
 
     private suspend fun send(payload: JSONObject, expectedClient: Int = clientId): JSONObject {
         check(expectedClient != 0 && clientId == expectedClient)
-        if (payload.optString("@type") == "sendChatAction") {
-            val action = payload.optJSONObject("action")?.optString("@type") ?: "chatActionCancel"
-            if (!actionPolicy(actionTargets[payload.optLong("chat_id")] ?: -1L, action)) return request("ok", "@default_suppressed" to true)
+        val activity = telegramGhostActivity(payload.optString("@type"), payload.optJSONObject("action")?.optString("@type"))
+        if (activity != null && activity != GhostActivity.Cancel) {
+            val owner = messagingAccount
+            val epoch = sessionEpoch
+            val target = actionTargets[payload.optLong("chat_id")]?.takeIf { it.account == owner && it.epoch == epoch }
+            if (owner == 0L || !actionPolicy(AccountId(TelegramIds.provider, owner.toString()), target?.peer ?: -1L, activity) ||
+                owner != messagingAccount || epoch != sessionEpoch) return request("ok", "@default_suppressed" to true)
         }
         val id = ids.incrementAndGet()
         val deferred = CompletableDeferred<JSONObject>()

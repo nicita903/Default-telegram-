@@ -88,10 +88,24 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
                     }
                     DefaultIconControl(Icons.Default.Close, "Remove $name from Ghost Mode", { remove(id) }, enabled = editable, quiet = true)
                 }
-                PreferenceToggle("Suppress typing · $name", value.typing, editable) { policy(id, value.copy(typing = it)) }
-                Text("Typing filter · ${state.localFilter(id).name}", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
-                PreferenceToggle("Suppress recording · $name", value.recording, editable) { policy(id, value.copy(recording = it)) }
-                Text("Recording filter · ${state.localFilter(id, recording = true).name} · Voice recorder integrated; video unsupported", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
+                if (PrivacyCapability.Typing in state.privacyCapabilities) {
+                    PreferenceToggle("Suppress typing · $name", value.typing, editable) { policy(id, value.copy(typing = it)) }
+                    Text("Typing filter · ${state.localFilter(id).name}", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
+                }
+                if (PrivacyCapability.Recording in state.privacyCapabilities) {
+                    PreferenceToggle("Suppress recording · $name", value.recording, editable) {
+                        policy(id, value.copy(recording = it,
+                            legacyRecordingUploads = value.legacyRecordingUploads ?: value.recording))
+                    }
+                    Text("Recording filter · ${state.localFilter(id, recording = true).name}", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
+                }
+                if (PrivacyCapability.UploadActivity in state.privacyCapabilities) {
+                    PreferenceToggle("Suppress upload activity · $name", value.uploading == true, editable) {
+                        policy(id, value.copy(uploading = it))
+                    }
+                    if (value.uploading == null && (value.legacyRecordingUploads ?: value.recording)) Text("Existing setting hides recording upload indicators only",
+                        style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
+                }
                 PreferenceToggle("Request Last Seen & Online exclusion · $name", value.status, editable) { policy(id, value.copy(status = it)) }
                 Text("Telegram exclusion · ${state.serverFilter(id).name}", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
             }
@@ -112,7 +126,7 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
         }
         if (available.isEmpty()) item { Text("No matching unselected contacts", style = MaterialTheme.typography.bodySmall, color = DefaultDesign.colors.secondary) }
         item {
-            SettingsExplanation("What Ghost Mode can hide", "Visible messages are still reported as read. Last-seen exclusions do not hide read receipts. Sending or reading messages can briefly expose online activity, including in shared groups. Premium does not bypass explicit exclusions. Local indicator suppression covers direct chats in Default, not other clients or shared groups. Voice recording actions pass through the filter; voice uploads remain enabled. Typing broadcasts and video recording are not implemented. Logging out does not restore server privacy rules.")
+            SettingsExplanation("What Ghost Mode can hide", "Local filters control the activity indicators Default sends. Messages, recordings and uploads still go through. Read receipts keep their existing behavior. Last Seen & Online exclusions are applied separately to your Telegram account.")
         }
     }
 }

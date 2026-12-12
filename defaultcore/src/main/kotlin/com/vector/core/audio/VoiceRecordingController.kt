@@ -1,4 +1,6 @@
 package com.vector.core.audio
+
+import com.vector.core.ghost.GhostActivity
 import com.vector.core.provider.description
 
 import com.vector.core.*
@@ -47,7 +49,7 @@ class VoiceRecordingController(private val recorder: VoiceCapture, private val c
                 recorder.start { reason -> if (epoch == generation) cancel(reason) }
                 ensureActive(); if (epoch != generation) return@launch
                 mutable.update { it.copy(phase = if (lockRequested) RecordingPhase.Locked else RecordingPhase.Recording) }
-                launch { while (isActive) { ghost.sendAction(chatId, "chatActionRecordingVoiceNote"); delay(4000) } }
+                launch { while (isActive) { ghost.sendAction(chatId, GhostActivity.RecordingVoice); delay(4000) } }
                 while (isActive) {
                     val (elapsed, amplitude) = recorder.meter()
                     if (measured.size < 7500) measured += amplitude
@@ -61,7 +63,7 @@ class VoiceRecordingController(private val recorder: VoiceCapture, private val c
     fun lock() { lockRequested = true; if (mutable.value.phase == RecordingPhase.Recording) mutable.update { it.copy(phase = RecordingPhase.Locked) } }
     private fun stopJobs() {
         job?.cancel(); job = null
-        mutable.value.chatId?.let { ghost.sendAction(it, "chatActionCancel") }
+        mutable.value.chatId?.let { ghost.sendAction(it, GhostActivity.Cancel) }
     }
     fun send() {
         if (mutable.value.phase == RecordingPhase.Starting) { cancel("Hold until recording begins before releasing."); return }

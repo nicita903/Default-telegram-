@@ -19,6 +19,22 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class DefaultCoreTelegramTest {
+    @Test fun ghostClassifiesOnlySupportedIndicatorRequests() {
+        fun activity(request: String, hint: String?) =
+            com.vector.messenger.telegram.provider.telegramGhostActivity(request, hint)
+        assertEquals(com.vector.core.ghost.GhostActivity.Typing, activity("sendChatAction", "chatActionTyping"))
+        assertEquals(com.vector.core.ghost.GhostActivity.RecordingVideoNote, activity("sendChatAction", "chatActionRecordingVideoNote"))
+        assertEquals(com.vector.core.ghost.GhostActivity.Uploading, activity("sendChatAction", "chatActionUploadingDocument"))
+        assertEquals(com.vector.core.ghost.GhostActivity.UploadingRecording, activity("sendChatAction", "chatActionUploadingVoiceNote"))
+        assertEquals(com.vector.core.ghost.GhostActivity.Cancel, activity("sendChatAction", "chatActionCancel"))
+        for (request in listOf("sendMessage", "sendMessageAlbum", "preliminaryUploadFile", "viewMessages")) {
+            assertNull(activity(request, "chatActionUploadingDocument"))
+        }
+        assertNull(activity("sendChatAction", "chatActionChoosingSticker"))
+        assertFalse(com.vector.core.ghost.PrivacyCapability.ReadReporting in
+            com.vector.messenger.telegram.provider.TelegramPrivacyCapabilities)
+    }
+
     internal class Auth : AuthenticationRepository {
         override val state = MutableStateFlow(AuthState(AuthStep.Ready))
         override fun start() = error("Provider must never start authentication")

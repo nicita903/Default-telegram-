@@ -1,17 +1,23 @@
 package com.vector.core.ghost
 
 import com.vector.core.profile.ProfilePhoto
+import com.vector.core.identity.AccountId
+import com.vector.core.identity.ProviderId
 import kotlinx.coroutines.flow.Flow
 
 data class GhostContact(val id: Long, val name: String, val username: String? = null, val photo: ProfilePhoto? = null, val premium: Boolean = false) {
     override fun toString() = "GhostContact([redacted])"
 }
-data class ContactPrivacy(val typing: Boolean = true, val recording: Boolean = true, val status: Boolean = false)
+data class ContactPrivacy(val typing: Boolean = true, val recording: Boolean = true, val status: Boolean = false,
+    val uploading: Boolean? = null, val legacyRecordingUploads: Boolean? = null)
 sealed interface PrivacyRule {
     data class DenyUsers(val ids: Set<Long>) : PrivacyRule { override fun toString() = "DenyUsers([redacted])" }
     data class AllowUsers(val ids: Set<Long>) : PrivacyRule { override fun toString() = "AllowUsers([redacted])" }
-    data class Other(val json: String, val userCount: Int = 0) : PrivacyRule { override fun toString() = "PrivacyRule([redacted])" }
+    data class Other(val json: String, val userCount: Int = 0, val predicate: PrivacyPredicate? = null) : PrivacyRule {
+        override fun toString() = "PrivacyRule([redacted])"
+    }
 }
+enum class PrivacyPredicate { DenyAll, AllowAll, AllowContacts, DenyContacts, AllowPremium, AllowBots, DenyBots }
 data class PrivacyAttempt(val before: List<PrivacyRule>, val after: List<PrivacyRule>, val target: Set<Long>)
 data class PrivacyJournal(val baseline: List<PrivacyRule>? = null, val applied: List<PrivacyRule>? = null,
     val target: Set<Long> = emptySet(), val pending: PrivacyAttempt? = null)
@@ -26,13 +32,19 @@ data class GhostState(val authenticated: Boolean = false, val initialized: Boole
     val contacts: List<GhostContact> = emptyList(), val saved: GhostSaved = GhostSaved(),
     val serverLoaded: Boolean = false, val confirmed: Boolean = false, val conflict: Boolean = false, val error: String? = null,
     val operation: GhostOperation = GhostOperation.Idle, val serverError: String? = null, val contactsLoaded: Boolean = false,
-    val visibility: Map<Long, CapabilityStatus> = emptyMap()) {
+    val visibility: Map<Long, CapabilityStatus> = emptyMap(),
+    val privacyCapabilities: Set<PrivacyCapability> = emptySet(),
+    val suppressedActivity: Map<Long, Set<PrivacyCapability>> = emptyMap()) {
     override fun toString() = "GhostState(authenticated=$authenticated, initialized=$initialized, busy=$busy, confirmed=$confirmed, conflict=$conflict)"
 }
-fun GhostState.localFilter(userId: Long, recording: Boolean = false): CapabilityStatus = when {
+fun GhostState.localFilter(userId: Long, recording: Boolean = false): CapabilityStatus =
+    localFilter(userId, if (recording) PrivacyCapability.Recording else PrivacyCapability.Typing)
+
+fun GhostState.localFilter(userId: Long, feature: PrivacyCapability): CapabilityStatus = when {
+    feature !in privacyCapabilities -> CapabilityStatus.Unsupported
     !initialized -> if (error != null) CapabilityStatus.Failed else CapabilityStatus.Applying
     busy && operation == GhostOperation.Saving -> CapabilityStatus.Applying
-    saved.enabled && saved.contacts[userId]?.let { if (recording) it.recording else it.typing } == true -> CapabilityStatus.Enabled
+    feature in suppressedActivity[userId].orEmpty() -> CapabilityStatus.Enabled
     else -> CapabilityStatus.Disabled
 }
 fun GhostState.serverFilter(userId: Long): CapabilityStatus = when {
@@ -41,36 +53,36 @@ fun GhostState.serverFilter(userId: Long): CapabilityStatus = when {
     !serverLoaded -> CapabilityStatus.Unsupported
     else -> visibility[userId] ?: CapabilityStatus.Unsupported
 }
-interface GhostStore {
-    suspend fun load(accountId: Long): GhostSaved
-    suspend fun save(accountId: Long, value: GhostSaved)
+interface GhostStore : GhostPolicyStore {
+    suspend fun loadSelection(accountId: AccountId): GhostSaved
+    suspend fun saveSelection(accountId: AccountId, value: GhostSaved)
 }
 sealed interface GhostEvent {
     data class Rules(val rules: List<PrivacyRule>) : GhostEvent
     data class Contact(val contact: GhostContact, val present: Boolean) : GhostEvent
 }
 interface GhostClient {
+    val providerId: ProviderId
+    val privacyCapabilities: Set<PrivacyCapability>
     val events: Flow<GhostEvent>
     suspend fun accountId(): Long
     suspend fun contacts(): List<GhostContact>
     suspend fun rules(): List<PrivacyRule>
     suspend fun setRules(rules: List<PrivacyRule>)
-    suspend fun chatAction(chatId: Long, action: String): Boolean
+    suspend fun chatAction(account: AccountId, chatId: Long, action: GhostActivity): Boolean
     /** peerId: >0 private user, 0 group/channel, -1 unresolved. Cancel always clears activity. */
-    fun installActionPolicy(policy: (Long, String) -> Boolean)
+    fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean)
 }
 
-fun GhostSaved.allowsAction(peerId: Long, action: String, initialized: Boolean = true): Boolean {
-    if (action == "chatActionCancel") return true
-    if (peerId == 0L) return true // Group actions cannot selectively hide activity from one member.
-    if (peerId < 0 || !initialized) return false
-    val selected = contacts[peerId]
-    if (!enabled || selected == null) return true
+/** Old recording preferences also covered upload indicators for recordings. Preserve that intent. */
+internal fun GhostSaved.contactOverride(peerId: Long, action: GhostActivity): Boolean? {
+    val selected = contacts[peerId]?.takeIf { enabled } ?: return null
     return when (action) {
-        "chatActionTyping" -> !selected.typing
-        "chatActionRecordingVoiceNote", "chatActionRecordingVideo", "chatActionRecordingVideoNote",
-        "chatActionUploadingVoiceNote", "chatActionUploadingVideoNote", "chatActionUploadingVideo" -> !selected.recording
-        else -> true
+        GhostActivity.Typing -> selected.typing
+        GhostActivity.RecordingVoice, GhostActivity.RecordingVideo, GhostActivity.RecordingVideoNote -> selected.recording
+        GhostActivity.UploadingRecording -> selected.uploading ?: selected.legacyRecordingUploads ?: selected.recording
+        GhostActivity.Uploading -> selected.uploading
+        GhostActivity.Cancel -> null
     }
 }
 
@@ -97,24 +109,24 @@ fun visibilityDecision(rules: List<PrivacyRule>, userId: Long, contact: Boolean?
         when (rule) {
             is PrivacyRule.DenyUsers -> if (userId in rule.ids) return VisibilityDecision.Restricted
             is PrivacyRule.AllowUsers -> if (userId in rule.ids) return VisibilityDecision.Allowed
-            is PrivacyRule.Other -> when (rule.json) {
-                "{\"@type\":\"userPrivacySettingRuleRestrictAll\"}" -> return VisibilityDecision.Restricted
-                "{\"@type\":\"userPrivacySettingRuleAllowAll\"}" -> return VisibilityDecision.Allowed
-                "{\"@type\":\"userPrivacySettingRuleAllowContacts\"}", "{\"@type\":\"userPrivacySettingRuleRestrictContacts\"}" -> {
+            is PrivacyRule.Other -> when (rule.predicate) {
+                PrivacyPredicate.DenyAll -> return VisibilityDecision.Restricted
+                PrivacyPredicate.AllowAll -> return VisibilityDecision.Allowed
+                PrivacyPredicate.AllowContacts, PrivacyPredicate.DenyContacts -> {
                     if (contact == null) return VisibilityDecision.Unknown
-                    if (contact) return if (rule.json.contains("RestrictContacts")) VisibilityDecision.Restricted else VisibilityDecision.Allowed
+                    if (contact) return if (rule.predicate == PrivacyPredicate.DenyContacts) VisibilityDecision.Restricted else VisibilityDecision.Allowed
                 }
-                "{\"@type\":\"userPrivacySettingRuleAllowPremiumUsers\"}" -> {
+                PrivacyPredicate.AllowPremium -> {
                     if (premium == null) return VisibilityDecision.Unknown
                     if (premium) return VisibilityDecision.Allowed
                 }
-                "{\"@type\":\"userPrivacySettingRuleAllowBots\"}" -> if (bot) return VisibilityDecision.Allowed
-                "{\"@type\":\"userPrivacySettingRuleRestrictBots\"}" -> if (bot) return VisibilityDecision.Restricted
-                else -> return VisibilityDecision.Unknown
+                PrivacyPredicate.AllowBots -> if (bot) return VisibilityDecision.Allowed
+                PrivacyPredicate.DenyBots -> if (bot) return VisibilityDecision.Restricted
+                null -> return VisibilityDecision.Unknown
             }
         }
     }
-    return VisibilityDecision.Restricted // TDLib's documented no-match default.
+    return VisibilityDecision.Restricted
 }
 fun excludesUsers(rules: List<PrivacyRule>, users: Set<Long>) = users.all { visibilityDecision(rules, it) == VisibilityDecision.Restricted }
 
