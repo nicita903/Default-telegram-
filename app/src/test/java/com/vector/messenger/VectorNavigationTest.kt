@@ -8,6 +8,41 @@ import org.junit.Test
 class VectorNavigationTest {
     private fun recognizer() = VectorGestureRecognizer(GestureThresholds(28f, 8f, 20f, 14f))
 
+    @Test fun searchHoldRequiresFullDwellAndArmsOnce() {
+        val machine = VectorGestureRecognizer(GestureThresholds(72f, 8f, 22f, 22f), rightOnly = true)
+        machine.down()
+        machine.move(80f, 0f)
+        machine.beginHold(500, SearchHoldMillis)
+        assertFalse(machine.activate(659))
+        assertNull(machine.release())
+        machine.down()
+        machine.move(80f, 0f)
+        machine.beginHold(500, SearchHoldMillis)
+        assertTrue(machine.activate(660))
+        assertFalse(machine.activate(661))
+        assertEquals(VectorGestureDirection.Right, machine.release())
+    }
+
+    @Test fun searchNamesWaitForAnIdentityOrUseThePublicUsername() {
+        assertNull(com.vector.messenger.feature.search.contactDisplayName("   "))
+        assertEquals("@alex", com.vector.messenger.feature.search.contactDisplayName("", "alex"))
+        assertEquals("Alex", com.vector.messenger.feature.search.contactDisplayName(" Alex ", "alex"))
+    }
+
+    @Test fun searchPullTracksFromZeroAndAddsResistancePastTheThreshold() {
+        assertEquals(0f, searchPullFraction(0f, 72f), 0f)
+        assertTrue(searchPullFraction(8f, 72f) > 0f)
+        val activation = searchPullFraction(72f, 72f)
+        assertEquals(.5f, activation, .001f)
+        assertTrue(searchPullFraction(144f, 72f) - activation < activation)
+        val motion = MenuMotion(false)
+        motion.preview(searchPullFraction(45f, 72f))
+        assertFalse(motion.finishDrag(1.6f))
+        motion.preview(searchPullFraction(83f, 72f))
+        motion.preview(searchPullFraction(40f, 72f))
+        assertTrue(motion.finishDrag(-.4f))
+    }
+
     @Test fun globalGestureRejectsLeftAndCanCancelAfterRightHold() {
         val global = VectorGestureRecognizer(GestureThresholds(28f, 8f, 20f, 14f), rightOnly = true)
         global.down()

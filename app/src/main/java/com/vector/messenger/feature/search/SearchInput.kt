@@ -9,23 +9,27 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.input.pointer.PointerType
 import com.vector.messenger.navigation.MenuMotion
 import kotlin.math.abs
 
-/** Attach only to the grab handle and exit control, outside scrolling content and system edges. */
+/** The footer owns upward dismissal. Result lists and system edges are outside its hit area. */
 internal fun Modifier.searchExitGesture(
-    enabled: Boolean, thresholdDp: Int, motion: MenuMotion, onDismiss: () -> Unit,
+    enabled: Boolean, thresholdDp: Int, motion: MenuMotion, onThreshold: () -> Unit, onDismiss: () -> Unit,
 ): Modifier = composed {
     val dismiss by rememberUpdatedState(onDismiss)
+    val thresholdFeedback by rememberUpdatedState(onThreshold)
     pointerInput(enabled, thresholdDp, motion) {
         if (!enabled) return@pointerInput
         val travel = 2f * thresholdDp.dp.toPx()
         val slop = viewConfiguration.touchSlop
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
+            if (down.type != PointerType.Touch) return@awaitEachGesture
             val velocity = VelocityTracker()
             velocity.addPosition(down.uptimeMillis, down.position)
             var ownsDrag = false
+            var ticked = false
             var start = 1f
             try {
                 while (true) {
@@ -37,7 +41,10 @@ internal fun Modifier.searchExitGesture(
                         if (ownsDrag) {
                             change.consume()
                             val speed = velocity.calculateVelocity().y / travel
-                            if (motion.finishDrag(speed)) dismiss()
+                            if (motion.finishDrag(speed)) {
+                                if (!ticked) thresholdFeedback()
+                                dismiss()
+                            }
                         }
                         break
                     }
@@ -50,6 +57,10 @@ internal fun Modifier.searchExitGesture(
                         motion.startDrag()
                     }
                     motion.preview(start + (delta.y + slop).coerceAtMost(0f) / travel)
+                    if (!ticked && motion.progress < .5f) {
+                        ticked = true
+                        thresholdFeedback()
+                    }
                     change.consume()
                 }
             } finally {

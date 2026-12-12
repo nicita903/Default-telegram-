@@ -306,7 +306,7 @@ internal fun ComposerControl(
     icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean,
     emphasized: Boolean = false, inset: () -> androidx.compose.ui.unit.Dp = { 6.dp },
     onLongClick: (() -> Unit)? = null, customColor: Long? = null, animateIcon: Boolean = false,
-    label: String? = null, modifier: Modifier = Modifier,
+    label: String? = null, modifier: Modifier = Modifier, selectedSurface: Boolean = false, stackedLabel: Boolean = false,
 ) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
@@ -316,21 +316,28 @@ internal fun ComposerControl(
         VectorMotionSpec.press(pressed, settings), label = "Composer press")
     val fill = animateColorAsState(when {
         emphasized && enabled -> customColor?.let { androidx.compose.ui.graphics.Color(it) } ?: if (pressed) colors.pressedAccent else colors.accent
+        selectedSurface -> colors.accent.copy(alpha = if (pressed) .27f else .18f)
         pressed -> colors.text.copy(alpha = .14f)
-        else -> customColor?.let { androidx.compose.ui.graphics.Color(it) } ?: colors.text.copy(alpha = if (settings.amoledBlack) .09f else .065f)
+        else -> customColor?.let { androidx.compose.ui.graphics.Color(it) } ?: composerControlSurface()
     }, VectorMotionSpec.feedback(settings), label = "Composer surface")
     Box(modifier.fillMaxSize().combinedClickable(interactionSource = interaction, indication = null,
         enabled = enabled, role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = 6.dp)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-            .clip(settings.composer.radius?.let { RoundedCornerShape(it.dp) } ?: RoundedCornerShape(50)).background(fill.value), contentAlignment = Alignment.Center) {
+            .clip(composerControlShape()).background(fill.value), contentAlignment = Alignment.Center) {
             val iconSize = when (settings.composer.buttonSize) { 0 -> 18.dp; 2 -> 22.dp; else -> 20.dp }
             val tint = when {
                 !enabled -> colors.secondary.copy(alpha = .5f)
                 emphasized -> if (customColor == null) colors.onAccent else accentForSurface(colors.onAccent, fill.value)
                 else -> if (customColor == null) colors.text else accentForSurface(colors.text, fill.value)
             }
-            if (label != null) {
+            if (label != null && stackedLabel) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    DesignIcon(icon, null, Modifier.size(iconSize), tint = tint)
+                    Text(label, color = tint, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else if (label != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DesignIcon(icon, null, Modifier.size(iconSize), tint = tint)
                     Text(label, color = tint, style = MaterialTheme.typography.labelLarge,
@@ -343,3 +350,9 @@ internal fun ComposerControl(
         }
     }
 }
+
+@Composable internal fun composerControlShape() =
+    LocalAppearance.current.composer.radius?.let { RoundedCornerShape(it.dp) } ?: RoundedCornerShape(50)
+
+@Composable internal fun composerControlSurface() =
+    DefaultDesign.colors.text.copy(alpha = if (LocalAppearance.current.amoledBlack) .09f else .065f)

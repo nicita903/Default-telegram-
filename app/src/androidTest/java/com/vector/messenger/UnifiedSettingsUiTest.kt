@@ -129,7 +129,7 @@ class UnifiedSettingsUiTest {
 
     @Test fun newChatOpensTheSelectedContactConversation() {
         val search = androidx.lifecycle.ViewModelProvider(compose.activity)[com.vector.messenger.feature.search.SearchViewModel::class.java]
-        val contact = search.chats.value.firstOrNull { it.isContact }
+        val contact = search.chats.value.firstOrNull { it.isContact && it.unread == 0 && it.title.isNotBlank() }
         org.junit.Assume.assumeNotNull(contact)
         val title = requireNotNull(contact).title
         compose.onNodeWithContentDescription("New chat").assertDoesNotExist()
@@ -139,6 +139,44 @@ class UnifiedSettingsUiTest {
         compose.onNode(hasText(title) and hasClickAction()).performClick()
         compose.onNodeWithTag("search_layer").assertDoesNotExist()
         compose.onNodeWithTag("message_composer").assertIsDisplayed()
+    }
+
+    @Test fun telegramCreationOffersOnlySupportedActionsAndRequiresInput() {
+        openSearch()
+        compose.onNodeWithTag("search_handle").assertDoesNotExist()
+        compose.onNodeWithTag("search_new_chat").performClick()
+        val search = androidx.lifecycle.ViewModelProvider(compose.activity)[com.vector.messenger.feature.search.SearchViewModel::class.java]
+        if (!search.status.value.live) {
+            compose.onNodeWithTag("search_create").assertDoesNotExist()
+            return
+        }
+        val creation = hasAnyAncestor(hasTestTag("search_create"))
+        for ((action, field) in listOf("Contact" to "Phone number with country code",
+            "Group" to "Find members", "Channel" to "Channel name")) {
+            compose.onNode(hasText(action) and hasClickAction() and creation).performClick()
+            compose.onNodeWithContentDescription(field).assertIsDisplayed()
+            compose.onNodeWithTag("creation_submit").assertIsNotEnabled()
+            if (action == "Contact") compose.onNodeWithContentDescription("Last name (optional)").assertIsDisplayed()
+            if (action == "Group") {
+                compose.onNodeWithText("Choose photo").assertIsDisplayed()
+                val candidate = search.chats.value.firstOrNull { it.isContact && it.userId != null &&
+                    it.userId != search.telegramContacts?.ownUser && it.title.isNotBlank() }
+                if (candidate != null) {
+                    compose.onNodeWithTag("creation_form").performScrollToNode(hasText(candidate.title))
+                    compose.onNode(hasText(candidate.title) and hasAnyAncestor(isDialog()) and hasClickAction()).performClick()
+                    compose.onNodeWithTag("group_member_chips").assertIsDisplayed()
+                    compose.onNodeWithContentDescription("Remove ${candidate.title}").performClick()
+                    compose.onNodeWithTag("group_member_chips").assertDoesNotExist()
+                }
+            }
+            if (action == "Channel") {
+                compose.onNodeWithText("Public channel").performClick()
+                compose.onNodeWithContentDescription("Public username").assertIsDisplayed()
+            }
+            systemBack()
+            compose.waitUntil(5_000) { compose.onAllNodes(isDialog()).fetchSemanticsNodes().isEmpty() }
+        }
+        compose.onNodeWithText("Secret chat").assertDoesNotExist()
     }
 
     private fun openSearch() {
@@ -157,14 +195,21 @@ class UnifiedSettingsUiTest {
         val list = compose.onNodeWithTag("chat_list")
         val threshold = with(compose.density) { appearance.pullDistance.dp.toPx() }
         list.performTouchInput {
-            swipe(center, center + androidx.compose.ui.geometry.Offset(0f, threshold * .2f), 250)
+            val start = androidx.compose.ui.geometry.Offset(center.x, height * .20f)
+            swipe(start, start + androidx.compose.ui.geometry.Offset(0f, threshold * 1.35f), 85)
         }
         compose.onNodeWithTag("search_input").assertDoesNotExist()
         list.performTouchInput {
             val start = androidx.compose.ui.geometry.Offset(center.x, height * .20f)
-            swipe(start, start + androidx.compose.ui.geometry.Offset(0f, threshold * 2.5f), 350)
+            down(start)
+            moveBy(androidx.compose.ui.geometry.Offset(0f, threshold * 1.45f))
         }
+        compose.onNodeWithTag("search_pull_icon").assertIsDisplayed()
+        compose.onNodeWithTag("search_input").assertDoesNotExist()
+        Thread.sleep(210)
+        list.performTouchInput { up() }
         compose.waitUntil(5_000) { compose.onNodeWithTag("search_input").isDisplayed() }
+        compose.onNodeWithTag("search_pull_icon").assertDoesNotExist()
         compose.onNodeWithTag("search_exit").performTouchInput {
             swipe(center, center + androidx.compose.ui.geometry.Offset(0f, -threshold * 2.5f), 350)
         }

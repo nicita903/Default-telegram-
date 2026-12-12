@@ -32,6 +32,18 @@ object VectorIcons {
     val More by lazy { icon("More") { moveTo(5f,12f);lineTo(5.1f,12f);moveTo(12f,12f);lineTo(12.1f,12f);moveTo(19f,12f);lineTo(19.1f,12f) } }
     val Report by lazy { icon("Report") { moveTo(12f,3f);lineTo(22f,21f);lineTo(2f,21f);close();moveTo(12f,9f);lineTo(12f,14f);moveTo(12f,17f);lineTo(12f,17.1f) } }
     val Plus by lazy { icon("Plus") { moveTo(5f, 12f); lineTo(19f, 12f); moveTo(12f, 5f); lineTo(12f, 19f) } }
+    val PersonPlus by lazy { icon("Add contact") {
+        moveTo(13f, 7f); curveTo(13f, 11f, 7f, 11f, 7f, 7f)
+        curveTo(7f, 3f, 13f, 3f, 13f, 7f); close()
+        moveTo(3f, 20f); lineTo(3f, 18f); curveTo(3f, 12f, 17f, 12f, 17f, 18f); lineTo(17f, 20f)
+        moveTo(16f, 9f); lineTo(22f, 9f); moveTo(19f, 6f); lineTo(19f, 12f)
+    } }
+    val Megaphone by lazy { icon("Megaphone") {
+        moveTo(4f, 9f); lineTo(9f, 9f); lineTo(18f, 5f); lineTo(18f, 17f)
+        lineTo(9f, 13f); lineTo(4f, 13f); quadTo(2f, 13f, 2f, 11f); quadTo(2f, 9f, 4f, 9f); close()
+        moveTo(7f, 13f); lineTo(9f, 20f); lineTo(12f, 20f); lineTo(10f, 14f)
+        moveTo(21f, 8f); lineTo(22f, 7f); moveTo(21f, 14f); lineTo(22f, 15f)
+    } }
     val Check by lazy { icon("Confirm") { moveTo(5f, 12f); lineTo(10f, 17f); lineTo(20f, 6f) } }
     val Send by lazy { icon("Send") { moveTo(3f, 4f); lineTo(22f, 12f); lineTo(3f, 20f); lineTo(6f, 12f); close(); moveTo(6f, 12f); lineTo(22f, 12f) } }
     val VideoCamera by lazy { icon("Video camera") { moveTo(4f, 5f); lineTo(14f, 5f); quadTo(16f, 5f, 16f, 7f); lineTo(16f, 17f); quadTo(16f, 19f, 14f, 19f); lineTo(4f, 19f); quadTo(2f, 19f, 2f, 17f); lineTo(2f, 7f); quadTo(2f, 5f, 4f, 5f); close(); moveTo(16f, 9f); lineTo(22f, 6f); lineTo(22f, 18f); lineTo(16f, 15f) } }

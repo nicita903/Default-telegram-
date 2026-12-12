@@ -62,9 +62,15 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     val messages = repository.messages
     val status = repository.status
     val history = repository.history
+    private val searchedChatState = MutableStateFlow<Pair<Long, Chat>?>(null)
+    internal val searchedChat = searchedChatState.asStateFlow()
+    internal fun rememberSearchedChat(chat: Chat) {
+        searchedChatState.value = status.value.session to chat
+    }
     init {
         viewModelScope.launch {
             status.map { it.session }.distinctUntilChanged().collect {
+                if (searchedChatState.value?.first != it) searchedChatState.value = null
                 selectionHeaderState.value=null
                 typingIdle?.cancel(); typingIdle = null; typingChat = null; lastTyping = 0
                 scrollBookmarks.clear()

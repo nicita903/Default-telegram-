@@ -9,6 +9,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import com.vector.messenger.design.DesignIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -103,20 +104,25 @@ fun DefaultInput(
     singleLine: Boolean = true, maxLines: Int = 1, framed: Boolean = true,
     trailing: @Composable (() -> Unit)? = null,
     surface: androidx.compose.ui.graphics.Color? = null,
+    shape: androidx.compose.ui.graphics.Shape = DefaultDesign.inputShape,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    leadingContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = DefaultDesign.colors
     var focused by remember { mutableStateOf(false) }
     val frame by animateColorAsState(if (focused) colors.accent else colors.line, VectorMotionSpec.feedback(LocalAppearance.current), label = "Input focus")
-    val shape = DefaultDesign.inputShape
     BasicTextField(
         value, onValueChange, singleLine = singleLine, maxLines = maxLines,
+        keyboardOptions = keyboardOptions,
         textStyle = MaterialTheme.typography.bodyLarge.merge(TextStyle(color = colors.text)),
         cursorBrush = SolidColor(colors.accent),
         modifier = modifier.onFocusChanged { focused = it.isFocused }.semantics { contentDescription = placeholder },
         decorationBox = { editor ->
             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(surface ?: colors.panel.copy(alpha = .9f), shape)
                 .then(if (framed && focused) Modifier.border(1.dp, frame, shape) else Modifier), verticalAlignment = Alignment.CenterVertically) {
-                leadingIcon?.let { Icon(it, null, Modifier.padding(start = 14.dp).size(18.dp), tint = colors.secondary) }
+                if (leadingContent != null) {
+                    Box(Modifier.padding(start = 14.dp).size(18.dp), contentAlignment = Alignment.Center) { leadingContent() }
+                } else leadingIcon?.let { Icon(it, null, Modifier.padding(start = 14.dp).size(18.dp), tint = colors.secondary) }
                 Box(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) Text(placeholder, color = colors.secondary, style = MaterialTheme.typography.bodyLarge)
                     editor()

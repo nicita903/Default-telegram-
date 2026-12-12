@@ -155,7 +155,7 @@ private fun ConfigureFloatingWindow(progress: Float? = null) {
 /** Retains the modal through its exit transition; the shared backdrop follows the same clock. */
 @Composable
 fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> Unit, originBounds: Rect? = null,
-    onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+    onBack: (() -> Unit)? = null, borderlessForm: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     val settings = LocalAppearance.current
     val lightweightEffects = useLightweightEffects()
     val state = remember { MutableTransitionState(false) }
@@ -176,11 +176,16 @@ fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> U
                 val expandedWidth = (maxWidth - 24.dp).coerceAtLeast(1.dp)
                 // Keep media grids at their final size on the lighter rendering path.
                 val origin = originBounds?.takeIf { !lightweightEffects && it.height > 0f && it.width > 0f }
-                val originScaleY = origin?.let { with(density) { it.height / expandedHeight.toPx().coerceAtLeast(1f) } }?.coerceIn(.35f, 1f)
-                val originScaleX = origin?.let { with(density) { it.width / expandedWidth.toPx().coerceAtLeast(1f) } }?.coerceIn(.35f, 1f)
-                val offset = if (origin != null && containerBounds != null) origin.center.y - containerBounds!!.center.y else 0f
+                val minimumScale = if (borderlessForm) .08f else .35f
+                val originScaleY = origin?.let { with(density) { it.height / expandedHeight.toPx().coerceAtLeast(1f) } }?.coerceIn(minimumScale, 1f)
+                val originScaleX = origin?.let { with(density) { it.width / expandedWidth.toPx().coerceAtLeast(1f) } }?.coerceIn(minimumScale, 1f)
+                val originOffset = if (origin != null && containerBounds != null) origin.center - containerBounds!!.center
+                    else androidx.compose.ui.geometry.Offset.Zero
                 // Preview dialogs register with this scoped host, blurring the workspace once.
-                Box(Modifier.width(expandedWidth).height(expandedHeight).graphicsLayer { translationY = offset * (1f - progress) }) { FloatingBackdropHost {
+                Box(Modifier.width(expandedWidth).height(expandedHeight).graphicsLayer {
+                    if (borderlessForm) translationX = originOffset.x * (1f - progress)
+                    translationY = originOffset.y * (1f - progress)
+                }) { FloatingBackdropHost {
                     Box(Modifier.fillMaxSize()
                         .graphicsLayer {
                             alpha = progress
@@ -190,10 +195,11 @@ fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> U
                             scaleY = startScaleY + (1f - startScaleY) * progress
                             translationY = if (origin == null) with(density) { 12.dp.toPx() } * (1f - progress) else 0f
                         }.clip(RoundedCornerShape(24.dp))
-                        .background(if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = if (LocalFlatSurfaces.current) 1f else .94f))) {
+                        .background(if (borderlessForm) androidx.compose.ui.graphics.Color.Transparent
+                            else if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = if (LocalFlatSurfaces.current) 1f else .94f))) {
                         Box(Modifier.matchParentSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { })
                         Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
-                        Box(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
+                        if (!borderlessForm) Box(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {
                             var distance = 0f
                             detectVerticalDragGestures(onDragStart = { distance = 0f }, onDragEnd = { if (distance > 48.dp.toPx()) dismiss() }, onDragCancel = { distance = 0f }) { change, amount ->
                                 distance += amount; change.consume()

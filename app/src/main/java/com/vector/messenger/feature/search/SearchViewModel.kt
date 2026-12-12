@@ -19,6 +19,7 @@ fun searchLocked(query: String, automatic: Boolean) = automatic && query.isNotEm
 @HiltViewModel
 class SearchViewModel @Inject constructor(
     private val saved: SavedStateHandle, repository: ChatRepository, private val music: MusicLibraryRepository,
+    internal val telegramContacts: SearchTelegramContacts? = null,
 ) : ViewModel() {
     val chatQuery = query(SearchScope.Chats)
     val musicQuery = query(SearchScope.Music)

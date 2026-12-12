@@ -88,7 +88,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     com.vector.messenger.telegram.SessionUiTimeline(messages.isNotEmpty(), conversation = true)
     val newestFirst = remember(messages) { messages.asReversed() }
     val byId = remember(messages) { messages.associateBy { it.id } }
+    val searched by viewModel.searchedChat.collectAsStateWithLifecycle()
     val chat = chats.find { it.id == chatId }
+        ?: searched?.takeIf { it.first == status.session && it.second.id == chatId }?.second
     var draft by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var editId by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }
     var editDraft by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }

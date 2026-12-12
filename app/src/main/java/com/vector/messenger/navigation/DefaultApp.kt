@@ -111,21 +111,13 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     var searchScopeName by rememberSaveable { mutableStateOf(SearchScope.Chats.name) }
     val searchScope = SearchScope.valueOf(searchScopeName)
     val searchVisible = !settingsOpen && !profileOpen && searchOpen && !conversation
-    val searchMotion = rememberMenuMotion(searchVisible)
-    val searchPull = remember { PullSearchState() }
+    val searchMotion = rememberMenuMotion(searchVisible, verticalSearch = true)
+    val searchPull = remember(searchMotion) {
+        PullSearchState(searchMotion::preview, { velocity -> searchMotion.finishDrag(velocity) },
+            searchMotion::cancelDrag, searchMotion::armSearch)
+    }
     val searchOwnsInput = searchVisible
     val searchCoversScreen = searchVisible || searchMotion.visible || searchMotion.moving
-    LaunchedEffect(searchVisible, menuViewport, menu, settingsOpen) {
-        if (searchVisible || menu || settingsOpen || menuViewport.height == 0) return@LaunchedEffect
-        try {
-            snapshotFlow { if (searchPull.tracking) searchPull.distance else 0f }.collect { distance ->
-                if (distance > 0) searchMotion.preview(distance / menuViewport.height)
-                else if (searchMotion.dragging) searchMotion.cancelDrag()
-            }
-        } finally {
-            if (searchPull.tracking) searchMotion.cancelDrag()
-        }
-    }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val view = LocalView.current
@@ -139,7 +131,9 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         }
     }
     val appearance = LocalAppearance.current
-    fun openSearch() {
+    fun openSearch(fromPull: Boolean = false) {
+        if (!fromPull) searchPull.sharedIcon = false
+        searchMotion.armSearch()
         searchScopeName = SearchScope.Chats.name
         searchOpen = true
     }
@@ -153,7 +147,9 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val chatStatus by chats.status.collectAsStateWithLifecycle()
     val messageSelection by chats.selectionHeader.collectAsStateWithLifecycle()
     var contactProfileChat by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
+    val searched by chats.searchedChat.collectAsStateWithLifecycle()
     val contact = allChats.find { it.id == entry?.arguments?.getLong("chatId") }
+        ?: searched?.takeIf { it.first == chatStatus.session && it.second.id == entry?.arguments?.getLong("chatId") }?.second
     val subtitleSource = remember(entry?.id, contact?.userId, contact?.kind, chatStatus.session, chatStatus.live) {
         if (conversation && chatStatus.live && contact != null) chats.subtitle(contact.id, contact.userId, contact.kind)
         else kotlinx.coroutines.flow.flowOf(com.vector.core.ConversationSubtitle(if (chatStatus.live) "Telegram" else "Sample conversation"))
@@ -362,7 +358,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     if (destination.first) ProfileNavigationHost(profileNav)
                                     else VectorNavigationHost(module, controllers.getValue(module), chats, preferences,
                                         soundHost, searchPull = searchPull,
-                                        onSearch = ::openSearch)
+                                        onSearch = { openSearch(searchPull.tracking) })
                                 }
                             }
                         }
@@ -410,12 +406,18 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
             search, searchScope, { searchScopeName = it.name }, ::closeSearch,
             onSettings = { openSettings(SettingsRoutes.Search, fromSearch = true) },
             onOpen = ::startConversation,
-            modifier = Modifier.zIndex(-1f), spatial = searchMotion,
+            onCreated = { chat, notice ->
+                chats.rememberSearchedChat(chat)
+                startConversation(chat.id)
+                if (notice != null) scope.launch { snackbar.showSnackbar(notice) }
+            },
+            modifier = Modifier.zIndex(-1f), spatial = searchMotion, pull = searchPull,
             onMusic = {
                 closeSearch()
                 transientChats = false
                 navigation.select(AppModule.Music)
             })
+        SearchPullIcon(searchPull, searchMotion, Modifier.zIndex(2f))
         VectorModuleMenu(
             menu, navigation.module, onDismiss = { menu = false },
             onSelect = { module ->

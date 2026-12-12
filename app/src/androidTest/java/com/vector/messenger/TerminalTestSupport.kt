@@ -35,6 +35,9 @@ class TerminalTestAppearance(private val compose: AndroidComposeTestRule<*, Main
 
 fun openChatSearch(compose: AndroidComposeTestRule<*, MainActivity>) {
     val distance = with(compose.density) { 130.dp.toPx() }
-    compose.onNodeWithTag("chat_list").performTouchInput { swipe(Offset(center.x, 30f), Offset(center.x, 30f + distance), 400) }
+    val list = compose.onNodeWithTag("chat_list")
+    list.performTouchInput { down(Offset(center.x, 30f)); moveBy(Offset(0f, distance)) }
+    Thread.sleep(210)
+    list.performTouchInput { up() }
     compose.onNodeWithTag("search_input").assertIsDisplayed()
 }

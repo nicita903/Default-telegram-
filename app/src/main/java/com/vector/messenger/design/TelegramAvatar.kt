@@ -23,7 +23,8 @@ import kotlinx.coroutines.flow.flowOf
 
 /** One session-aware, sampled image cache for every avatar and media thumbnail. */
 @Composable
-fun TelegramAvatar(name: String, photo: ProfilePhoto?, size: Dp, id: Long = 0, user: Boolean = false, onClick: (() -> Unit)? = null) {
+fun TelegramAvatar(name: String, photo: ProfilePhoto?, size: Dp, id: Long = 0, user: Boolean = false,
+    allowGallery: Boolean = true, onClick: (() -> Unit)? = null) {
     val edge = with(androidx.compose.ui.platform.LocalDensity.current) { size.roundToPx().coerceIn(32, 256) }
     val avatars = LocalAvatarViewModel.current
     val owner = remember(id, user) { AvatarOwner(id, user) }
@@ -44,7 +45,7 @@ fun TelegramAvatar(name: String, photo: ProfilePhoto?, size: Dp, id: Long = 0, u
                 AvatarDiagnostics.record(AvatarStage.DecodeReady); avatars?.decoded(it.fileId)
             }
         }
-        val interactive = onClick != null || (avatars != null && id != 0L && avatars.state.value.authenticated)
+        val interactive = onClick != null || (allowGallery && avatars != null && id != 0L && avatars.state.value.authenticated)
         Box(Modifier.size(size).clip(DefaultDesign.avatarShape)
             .then(if (interactive) Modifier.excludeModuleGestures().clickable(onClickLabel = if (onClick != null) "Open profile" else "View ${display.name} profile photo") {
                 if (onClick != null) onClick() else avatars?.open(owner, display.name, display.photo)

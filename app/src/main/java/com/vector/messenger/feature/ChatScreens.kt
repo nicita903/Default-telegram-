@@ -153,19 +153,35 @@ private fun ChatRow(chat: Chat, selected: Boolean, onClick: () -> Unit, onLongCl
 
 @Composable
 fun ContactsScreen(contacts: List<Chat>, onSelect: (Long) -> Unit) {
-    val colors = DefaultDesign.colors
     LazyColumn {
         items(contacts, key = { it.id }, contentType = { "contact" }) { contact ->
-            Row(Modifier.fillMaxWidth().clickable { onSelect(contact.id) }.heightIn(min = 76.dp).padding(horizontal = 20.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                TelegramAvatar(contact.title, contact.photo, 44.dp, contact.userId ?: contact.id, user = contact.userId != null)
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(contact.title, style = MaterialTheme.typography.titleMedium, color = colors.text)
-                    Text(if (contact.userId != null) "Telegram contact" else if (!contact.isContact) "Group members" else "Contact", style = MaterialTheme.typography.bodySmall, color = colors.secondary)
-                }
-            }
+            ContactDirectoryRow(contact.title, contact.photo, contact.userId ?: contact.id, contact.userId != null,
+                status = if (contact.userId != null) "Telegram contact" else if (!contact.isContact) "Group members" else "Contact",
+                modifier = Modifier.padding(horizontal = 20.dp), onClick = { onSelect(contact.id) })
             DefaultRule(Modifier.padding(start = 76.dp))
         }
+    }
+}
+
+@Composable
+internal fun ContactDirectoryRow(
+    name: String, photo: com.vector.core.profile.ProfilePhoto?, id: Long, user: Boolean,
+    status: String = if (user) "Telegram contact" else "Contact",
+    modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true,
+    trailing: @Composable (() -> Unit)? = null, onClick: () -> Unit,
+) {
+    val colors = DefaultDesign.colors
+    Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)
+        .heightIn(min = if (compact) 54.dp else 76.dp).then(modifier)
+        .padding(vertical = if (compact) 6.dp else 12.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        TelegramAvatar(name, photo, if (compact) 36.dp else 44.dp, id, user, allowGallery = trailing == null)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(name, style = MaterialTheme.typography.titleMedium, color = colors.text,
+                maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(status, style = MaterialTheme.typography.bodySmall, color = colors.secondary, maxLines = 1)
+        }
+        trailing?.invoke()
     }
 }
 

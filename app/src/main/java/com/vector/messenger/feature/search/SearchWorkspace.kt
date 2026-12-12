@@ -33,27 +33,15 @@ private val LinkPattern = Regex("https?://\\S+")
 
 @Composable
 internal fun SearchWorkspace(viewModel: SearchViewModel, scope: SearchScope, onOpen: (Long) -> Unit,
-    listState: LazyListState, onMusic: () -> Unit) {
+    listState: LazyListState, onMusic: () -> Unit, onCreated: (com.vector.core.Chat, String?) -> Unit,
+    feedback: () -> Unit, form: ContactFormOrigin?, formVisible: Boolean, onDismissForm: () -> Unit) {
     val query by viewModel.query(scope).collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize()) {
         when (scope) {
             SearchScope.Chats -> ChatSearchResults(viewModel, query, listState, onOpen)
             SearchScope.Music -> MusicSearchResults(viewModel, query, listState, onMusic)
-            SearchScope.Contacts -> ContactSearchResults(viewModel, query, listState, onOpen)
-        }
-    }
-}
-
-@Composable
-private fun ContactSearchResults(viewModel: SearchViewModel, query: String, listState: LazyListState, onOpen: (Long) -> Unit) {
-    val chats by viewModel.chats.collectAsStateWithLifecycle()
-    val contacts = remember(chats, query) { chats.filter { it.isContact && it.title.contains(query.trim(), ignoreCase = true) } }
-    LazyColumn(Modifier.fillMaxSize().testTag("search_contacts"), state = listState,
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp)) {
-        if (contacts.isEmpty()) item { SearchCaption(if (query.isBlank()) "No contacts available" else "No matching contacts") }
-        items(contacts, key = { it.id }, contentType = { "contact" }) { contact ->
-            SearchResultRow(contact.title, "", avatar = contact.title, avatarPhoto = contact.photo,
-                avatarId = contact.userId ?: contact.id, avatarUser = contact.userId != null) { onOpen(contact.id) }
+            SearchScope.Contacts -> ContactSearchResults(viewModel, query, listState, onOpen, onCreated, feedback,
+                form, formVisible, onDismissForm)
         }
     }
 }
@@ -177,7 +165,7 @@ private fun SearchChoices(options: List<String>, selected: String, inset: Boolea
 }
 
 @Composable
-private fun SearchResultRow(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Person, avatar: String? = null, avatarPhoto: com.vector.core.profile.ProfilePhoto? = null, avatarId: Long = 0, avatarUser: Boolean = false, onClick: () -> Unit) {
+internal fun SearchResultRow(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Person, avatar: String? = null, avatarPhoto: com.vector.core.profile.ProfilePhoto? = null, avatarId: Long = 0, avatarUser: Boolean = false, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick)
         .heightIn(min = 52.dp).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (avatar != null) TelegramAvatar(avatar, avatarPhoto, 40.dp, avatarId, avatarUser)
