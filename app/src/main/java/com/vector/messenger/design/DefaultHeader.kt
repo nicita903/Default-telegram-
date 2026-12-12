@@ -35,6 +35,7 @@ fun DefaultHeader(
     onContact: (() -> Unit)? = null,
     compactConversation: Boolean = false,
     selectionCount: Int = 0, onExitSelection: () -> Unit = {},
+    compactModuleSpacing: Boolean = false,
 ) {
     if (compactConversation) {
         var lastSelectionCount by remember {mutableIntStateOf(selectionCount)}
@@ -55,7 +56,7 @@ fun DefaultHeader(
     Box(
         modifier.fillMaxWidth()
             .windowInsetsPadding(WindowInsets.statusBars.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = if (compactModuleSpacing) 4.dp else 6.dp)
             .heightIn(min = 52.dp)
             .then(titleModifier),
     ) {

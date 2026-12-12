@@ -12,7 +12,11 @@ sealed interface ChatUpdate {
     data class Snapshot(val value: TelegramChat) : ChatUpdate
     data class Position(val id: Long, val value: ChatPosition) : ChatUpdate
     data class Positions(val id: Long, val values: List<ChatPosition>) : ChatUpdate
-    data class Preview(val id: Long, val text: String, val time: String, val lastId: Long, val positions: List<ChatPosition>, val restricted: Boolean = false, val date: Long? = null) : ChatUpdate
+    data class Draft(val id: Long, val text: String?, val positions: List<ChatPosition>) : ChatUpdate
+    data class Preview(val id: Long, val text: String, val time: String, val lastId: Long, val positions: List<ChatPosition>,
+        val restricted: Boolean = false, val date: Long? = null,
+        val thumbnail: com.vector.core.media.TelegramMedia? = null,
+        val emoji: List<com.vector.core.media.CustomEmoji> = emptyList()) : ChatUpdate
     data class Title(val id: Long, val title: String) : ChatUpdate
     data class Photo(val id: Long, val photo: ProfilePhoto?) : ChatUpdate
     data class Unread(val id: Long, val count: Int, val lastReadInbox: Long = 0) : ChatUpdate

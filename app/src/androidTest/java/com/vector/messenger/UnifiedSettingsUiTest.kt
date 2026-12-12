@@ -226,6 +226,28 @@ class UnifiedSettingsUiTest {
 class UnifiedMenuScrollingTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun pinnedChatsMoveAboveUnpinnedRowsWithoutChangingRowHeight() {
+        val first = com.vector.core.Chat(1, "First fixture", "•", "12:04", order = 300)
+        val second = com.vector.core.Chat(2, "Second fixture", "Preview", "12:03", pinned = true, order = 200)
+        val third = com.vector.core.Chat(3, "Third fixture", "Preview", "12:02", order = 100)
+        val rows = kotlinx.coroutines.flow.MutableStateFlow(listOf(first, second, third))
+        val repository = object : com.vector.core.ChatRepository by com.vector.core.demo.DemoChatRepository() {
+            override val chats = rows
+        }
+        compose.setContent {
+            val viewModel = androidx.compose.runtime.remember { com.vector.messenger.feature.ChatsViewModel(repository) }
+            DefaultTheme { com.vector.messenger.feature.ChatsScreen(viewModel, {}) }
+        }
+        compose.waitUntil(5_000) { compose.onNodeWithText(first.title).isDisplayed() }
+        fun row(title: String) = compose.onNode(hasText(title) and hasClickAction()).fetchSemanticsNode().boundsInRoot
+        org.junit.Assert.assertTrue(row(second.title).top < row(first.title).top)
+        org.junit.Assert.assertEquals(row(first.title).height, row(second.title).height, 1f)
+        compose.onNodeWithText("•").assertIsDisplayed()
+        compose.runOnIdle { rows.value = listOf(first, second.copy(pinned = false), third) }
+        compose.waitUntil(5_000) { row(first.title).top < row(second.title).top }
+        compose.onNodeWithContentDescription("Pinned conversation").assertDoesNotExist()
+    }
+
     @Test fun switchingToContactDiscoveryAndBackRestoresGeneralResultScroll() {
         val repository = object : com.vector.core.ChatRepository by com.vector.core.demo.DemoChatRepository() {
             override val chats = kotlinx.coroutines.flow.MutableStateFlow((1L..60L).map {

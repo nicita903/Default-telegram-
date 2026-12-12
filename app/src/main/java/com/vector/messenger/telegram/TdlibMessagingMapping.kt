@@ -3,6 +3,9 @@ package com.vector.messenger.telegram
 import com.vector.core.*
 import com.vector.core.messaging.*
 import com.vector.core.profile.ProfilePhoto
+import com.vector.core.media.CustomEmoji
+import com.vector.core.media.MediaKind
+import com.vector.core.media.TelegramMedia
 import org.json.JSONObject
 import org.json.JSONArray
 import java.time.Instant
@@ -126,13 +129,61 @@ internal fun mapTelegramMessage(json: JSONObject): Message {
     )
 }
 private fun restrictedMessage(message: JSONObject) = restricted(message) || message.optJSONObject("self_destruct_type") != null || message.optJSONObject("ephemeral_content") != null
-private fun messagePreview(message: JSONObject): String {
-    if (restrictedMessage(message)) return "Content unavailable"
+private data class ChatRowPreview(
+    val text: String, val thumbnail: TelegramMedia? = null, val emoji: List<CustomEmoji> = emptyList(),
+)
+
+private val VisualChatPreviews = setOf("messagePhoto", "messageVideo", "messageAnimation", "messageVideoNote",
+    "messageSticker", "messageAnimatedEmoji")
+
+private fun messagePreview(message: JSONObject): ChatRowPreview {
+    if (restrictedMessage(message)) return ChatRowPreview("Content unavailable")
     val content = message.optJSONObject("content") ?: JSONObject()
-    return contentText(content).ifEmpty {
-        if (content.optString("@type") == "messageVideoNote") "Video message" else if (content.optString("@type") == "messageDocument") content.optJSONObject("document")?.safeText("file_name")?.ifBlank { "File" } ?: "File" else "Photo"
+    if (restricted(content) || content.optBoolean("is_secret")) return ChatRowPreview("Content unavailable")
+    val type = content.optString("@type")
+    if (type == "messageText") {
+        val text = contentText(content)
+        val raw = content.optJSONObject("text")?.safeText("text")
+        val emoji = if (text == raw) mapCustomEmoji(content).take(4) else emptyList()
+        return ChatRowPreview(text, emoji = emoji)
     }
+    val media = if (type in VisualChatPreviews && !content.optBoolean("has_spoiler")) mapTelegramMedia(content) else null
+    val artwork = media?.thumbnail ?: media?.file?.takeIf {
+        media.mime.startsWith("image/") && media.kind in setOf(MediaKind.Photo, MediaKind.Sticker, MediaKind.AnimatedEmoji) &&
+            it.complete && maxOf(media.width, media.height) in 1..384
+    }
+    val text = when (type) {
+        "messageSticker" -> listOf(content.optJSONObject("sticker")?.safeText("emoji").orEmpty(), "Sticker")
+            .filter(String::isNotBlank).joinToString(" ")
+        "messageAnimatedEmoji" -> content.safeText("emoji").ifBlank { "Animated emoji" }
+        "messagePhoto" -> contentText(content).ifBlank { "Photo" }
+        "messageVideo" -> contentText(content).ifBlank { "Video" }
+        "messageAnimation" -> contentText(content).ifBlank { "GIF" }
+        "messageVideoNote" -> "Video message"
+        "messageAudio" -> content.optJSONObject("audio")?.let { audio ->
+            val title = audio.safeText("title").ifBlank { audio.safeText("file_name") }
+            listOf(audio.safeText("performer"), title).filter(String::isNotBlank).joinToString(" · ")
+        }.orEmpty().ifBlank { "Music" }
+        "messageDocument" -> content.optJSONObject("caption")?.let { contentText(content) }.orEmpty().ifBlank {
+            content.optJSONObject("document")?.safeText("file_name").orEmpty().ifBlank { "File" }
+        }
+        "messageCall" -> com.vector.messenger.calling.mapTelegramCall(message)?.description ?: "Call"
+        "messageChatAddMembers", "messageChatJoinByLink", "messageChatJoinByRequest" -> "Member joined"
+        "messageChatDeleteMember" -> "Member left"
+        "messageBasicGroupChatCreate" -> "Group created"
+        "messageSupergroupChatCreate" -> "Conversation created"
+        "messageChatChangeTitle" -> "Conversation renamed"
+        "messageChatChangePhoto", "messageChatDeletePhoto" -> "Conversation photo changed"
+        "messagePinMessage" -> "Message pinned"
+        "messageChatSetMessageAutoDeleteTime" -> "Auto-delete settings changed"
+        "messageVideoChatStarted", "messageVideoChatEnded", "messageVideoChatScheduled" -> "Group call"
+        else -> contentText(content).ifBlank { "Message" }
+    }
+    return ChatRowPreview(text, artwork?.let { media?.copy(file = it, thumbnail = null) })
 }
+
+private fun draftPreview(draft: JSONObject?): String? =
+    draft?.optJSONObject("input_message_text")?.optJSONObject("text")?.safeText("text")?.takeIf(String::isNotBlank)
 internal fun mapPosition(json: JSONObject): ChatPosition? {
     val list = json.optJSONObject("list")?.optString("@type")
     if (list !in setOf("chatListMain", "chatListArchive")) return null
@@ -148,8 +199,9 @@ internal fun mapTelegramChat(json: JSONObject, photo: (JSONObject) -> ProfilePho
         else -> ChatKind.Contact
     }
     val last = json.optJSONObject("last_message")
+    val preview = if (blocked) ChatRowPreview("Content unavailable") else last?.let(::messagePreview)
     return TelegramChat(Chat(json.getLong("id"), json.safeText("title"),
-        if (blocked) "Content unavailable" else last?.let(::messagePreview).orEmpty(),
+        preview?.text.orEmpty(),
         telegramTime(last?.optLong("date") ?: 0), unread = json.optInt("unread_count"),
         isContact = kind == ChatKind.Contact && !blocked, kind = kind,
         photo = json.optJSONObject("photo")?.optJSONObject("small")?.let(photo),
@@ -157,7 +209,9 @@ internal fun mapTelegramChat(json: JSONObject, photo: (JSONObject) -> ProfilePho
         protectedContent = blocked || json.optBoolean("has_protected_content"),
         canSendPhotos = !blocked && json.optJSONObject("permissions")?.optBoolean("can_send_photos") == true,
         canSendDocuments = !blocked && json.optJSONObject("permissions")?.optBoolean("can_send_documents") == true,
-        userId = type.optLong("user_id").takeIf { it > 0 }, lastActivityEpochSeconds = last?.optLong("date")?.takeIf { it > 0 }), positions(json),
+        userId = type.optLong("user_id").takeIf { it > 0 }, lastActivityEpochSeconds = last?.optLong("date")?.takeIf { it > 0 },
+        draft = if (blocked) null else draftPreview(json.optJSONObject("draft_message")),
+        previewThumbnail = preview?.thumbnail, previewEmoji = preview?.emoji.orEmpty()), positions(json),
         lastMessageId = last?.optLong("id") ?: 0, lastReadOutbox = json.optLong("last_read_outbox_message_id"), lastReadInbox = json.optLong("last_read_inbox_message_id"),
         peerId = if (type.optString("@type") == "chatTypeSupergroup") type.optLong("supergroup_id") else type.optLong("user_id"),
         supergroup = type.optString("@type") == "chatTypeSupergroup", lastRestricted = last?.let(::restrictedMessage) == true)
@@ -167,11 +221,13 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
     return when (json.optString("@type")) {
         "updateNewChat" -> ChatUpdate.Snapshot(mapTelegramChat(json.getJSONObject("chat"), photo))
         "updateChatPosition" -> mapPosition(json.getJSONObject("position"))?.let { ChatUpdate.Position(id, it) }
-        "updateChatDraftMessage" -> ChatUpdate.Positions(id, positions(json))
+        "updateChatDraftMessage" -> ChatUpdate.Draft(id, draftPreview(json.optJSONObject("draft_message")), positions(json))
         "updateChatLastMessage" -> {
             val last = json.optJSONObject("last_message")
-            ChatUpdate.Preview(id, last?.let(::messagePreview).orEmpty(),
-                telegramTime(last?.optLong("date") ?: 0), last?.optLong("id") ?: 0, positions(json), last?.let(::restrictedMessage) == true, last?.optLong("date")?.takeIf { it > 0 })
+            val preview = last?.let(::messagePreview)
+            ChatUpdate.Preview(id, preview?.text.orEmpty(),
+                telegramTime(last?.optLong("date") ?: 0), last?.optLong("id") ?: 0, positions(json), last?.let(::restrictedMessage) == true,
+                last?.optLong("date")?.takeIf { it > 0 }, preview?.thumbnail, preview?.emoji.orEmpty())
         }
         "updateChatTitle" -> ChatUpdate.Title(id, json.safeText("title"))
         "updateChatPhoto" -> ChatUpdate.Photo(id, json.optJSONObject("photo")?.optJSONObject("small")?.let(photo))

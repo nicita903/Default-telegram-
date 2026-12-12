@@ -61,6 +61,7 @@ import com.vector.messenger.feature.media.*
 import com.vector.core.media.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -92,6 +93,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val chat = chats.find { it.id == chatId }
         ?: searched?.takeIf { it.first == status.session && it.second.id == chatId }?.second
     var draft by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    LaunchedEffect(chatId, status.session) {
+        val session = status.session
+        if (draft.text.isNotBlank()) viewModel.updateDraftPreview(chatId, session, draft.text)
+        snapshotFlow { draft.text }.drop(1).collect { viewModel.updateDraftPreview(chatId, session, it) }
+    }
     var editId by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }
     var editDraft by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var replyTo by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }

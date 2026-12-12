@@ -9,6 +9,36 @@ import org.junit.Test
 
 class TelegramMessagingMappingTest {
     private fun message() = JSONObject("""{"@type":"message","id":1234567890123,"chat_id":-1001234567,"date":1700000000,"is_outgoing":true,"can_be_saved":true,"content":{"@type":"messageText","text":{"text":"Synthetic fixture","entities":[]}}}""")
+
+    @Test fun chatPreviewsKeepSymbolsAndLabelTypedMedia() {
+        val chat = JSONObject().put("id", 1).put("title", "Fixture")
+        fun preview(content: String): Chat = mapTelegramChat(chat.put("last_message", message().put("content", JSONObject(content)))) { null }.chat
+        assertEquals("·", preview("""{"@type":"messageText","text":{"text":"·"}}""").preview)
+        assertEquals("GIF", preview("""{"@type":"messageAnimation","caption":{"text":""}}""").preview)
+        assertEquals("Video message", preview("""{"@type":"messageVideoNote"}""").preview)
+        assertEquals("notes.pdf", preview("""{"@type":"messageDocument","document":{"file_name":"notes.pdf"}}""").preview)
+        assertEquals("Artist · Song", preview("""{"@type":"messageAudio","audio":{"title":"Song","performer":"Artist"}}""").preview)
+        assertEquals("Group created", preview("""{"@type":"messageBasicGroupChatCreate"}""").preview)
+        assertEquals("Outgoing voice call · Unanswered",
+            preview("""{"@type":"messageCall","discard_reason":{"@type":"callDiscardReasonMissed"}}""").preview)
+
+        val sticker = """{"@type":"messageSticker","sticker":{"emoji":"🌟","format":{"@type":"stickerFormatTgs"},"sticker":{"id":4},"thumbnail":{"file":{"id":5}}}}"""
+        assertEquals("🌟 Sticker", preview(sticker).preview)
+        assertEquals(5, preview(sticker).previewThumbnail?.file?.id)
+        assertNull(preview(sticker.replace("\"sticker\":{", "\"has_spoiler\":true,\"sticker\":{")).previewThumbnail)
+    }
+
+    @Test fun chatDraftUpdatesAndClearsIndependentlyOfLastMessage() {
+        val draft = JSONObject("""{"input_message_text":{"text":{"text":"Working draft"}}}""")
+        val chat = JSONObject().put("id", 1).put("title", "Fixture").put("draft_message", draft).put("last_message", message())
+        val snapshot = mapTelegramChat(chat) { null }.chat
+        assertEquals("Working draft", snapshot.draft)
+        assertEquals("Synthetic fixture", snapshot.preview)
+        val update = JSONObject().put("@type", "updateChatDraftMessage").put("chat_id", 1).put("draft_message", draft)
+        assertEquals("Working draft", (mapChatUpdate(update) { null } as ChatUpdate.Draft).text)
+        update.remove("draft_message")
+        assertNull((mapChatUpdate(update) { null } as ChatUpdate.Draft).text)
+    }
     @Test fun negativeChatIdsAnd64BitOrdersRemainExactAndGroupsChannelsAreDistinct() {
         val json = JSONObject("""{"id":-1001234567,"title":"Synthetic","type":{"@type":"chatTypeSupergroup","supergroup_id":42,"is_channel":true},"permissions":{"can_send_basic_messages":false},"positions":[{"list":{"@type":"chatListMain"},"order":"9223372036854775806","is_pinned":true}],"unread_count":7}""")
         val mapped = mapTelegramChat(json) { null }

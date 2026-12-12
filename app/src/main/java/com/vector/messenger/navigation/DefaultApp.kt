@@ -289,6 +289,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                 }
                             } else "",
                         compactConversation = conversation,
+                        compactModuleSpacing = !settingsOpen && !profileOpen && displayedModule == AppModule.Chats,
                         selectionCount = messageSelection?.takeIf {conversation && !profileOpen && it.session==chatStatus.session && it.chatId==entry?.arguments?.getLong("chatId")}?.count ?: 0,
                         onExitSelection = {entry?.arguments?.getLong("chatId")?.let(chats::exitMessageSelection)},
                         subtitleContent = if (conversation) ({ key(entry?.id, chatStatus.session) { ConversationHeaderStatus(subtitleSource) } }) else null,

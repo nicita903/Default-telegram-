@@ -12,6 +12,9 @@ data class Chat(
     val canSendDocuments: Boolean = canSend,
     val userId: Long? = null,
     val lastActivityEpochSeconds: Long? = null,
+    val draft: String? = null,
+    val previewThumbnail: com.vector.core.media.TelegramMedia? = null,
+    val previewEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(),
 ) { override fun toString() = "Chat([redacted])" }
 enum class ChatKind { Contact, Group, Channel }
 enum class Delivery { Received, LocalDemo, Sending, Sent, Read, Failed }

@@ -76,6 +76,7 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
     active: Boolean = true, color: Color = MaterialTheme.colorScheme.onSurface, style: TextStyle = MaterialTheme.typography.bodyLarge,
     formatted: CoreText? = null, onLink: ((ConversationLink) -> Unit)? = null,
     onLinkHitTest: (((Offset) -> ConversationLink?)?) -> Unit = {},
+    thumbnailOnly: Boolean = false,
 ) {
     val media = rememberCustomEmoji(entities)
     val vm = LocalMediaViewModel.current
@@ -104,10 +105,11 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
         onDispose { reportHitTest(null) }
     }
     val valid = remember(text, entities) { entities.sortedBy { it.offset }.filter { it.offset >= 0 && it.length > 0 && it.offset + it.length <= text.length } }
-    val annotated = remember(text, valid, media, vm, formatted, links, accent, hitTest) { buildAnnotatedString {
+    val annotated = remember(text, valid, media, vm, formatted, links, accent, hitTest, thumbnailOnly) { buildAnnotatedString {
         var position = 0
         for (entity in valid) {
-            if (entity.offset < position || media[entity.id] == null || vm == null) continue
+            val sticker = media[entity.id]
+            if (entity.offset < position || sticker == null || vm == null || thumbnailOnly && sticker.thumbnail == null) continue
             append(text.substring(position, entity.offset))
             appendInlineContent("${entity.offset}:${entity.id}", text.substring(entity.offset, entity.offset + entity.length))
             position = entity.offset + entity.length
@@ -134,14 +136,22 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
             else addStyle(linkStyle, range.start, range.end)
         }
     } }
-    val inline = remember(valid, media, vm, active) { valid.mapNotNull { entity -> media[entity.id]?.let { sticker ->
-        "${entity.offset}:${entity.id}" to InlineTextContent(Placeholder(1.15.em, 1.15.em, PlaceholderVerticalAlign.TextCenter)) {
-            if (vm != null) {
+    val inline = remember(valid, media, vm, active, thumbnailOnly, color, style) { valid.mapNotNull { entity -> media[entity.id]?.let { sticker ->
+        "${entity.offset}:${entity.id}" to InlineTextContent(Placeholder(1.15.em, 1.15.em, PlaceholderVerticalAlign.TextCenter)) { fallback ->
+            if (thumbnailOnly) {
+                sticker.thumbnail?.let {
+                    ChatPreviewThumbnail(sticker.copy(file = it, thumbnail = null), Modifier.fillMaxSize()) {
+                        Text(fallback, style = style, color = color, maxLines = 1)
+                    }
+                }
+            } else if (vm != null) {
                 val item = MediaItem(0, 0, sticker, false)
                 ExpressionMedia(item, vm, Modifier.fillMaxSize().clickable(onClickLabel = "Load custom emoji") { vm.preview(item) }, active)
             }
         }
     } }.toMap() }
     Text(annotated, if (hitTest) modifier.onGloballyPositioned { coordinates[0] = it } else modifier,
-        color = color, style = style, inlineContent = inline, onTextLayout = { if (hitTest) layout[0] = it })
+        color = color, style = style, inlineContent = inline, maxLines = if (thumbnailOnly) 1 else Int.MAX_VALUE,
+        overflow = if (thumbnailOnly) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip,
+        onTextLayout = { if (hitTest) layout[0] = it })
 }

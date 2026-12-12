@@ -62,6 +62,13 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     val messages = repository.messages
     val status = repository.status
     val history = repository.history
+    private val draftPreviews = MutableStateFlow<Map<Long, String>>(emptyMap())
+    internal fun updateDraftPreview(chatId: Long, session: Long, text: String) {
+        if (status.value.session != session) return
+        draftPreviews.update { drafts ->
+            if (text.isBlank()) drafts - chatId else drafts + (chatId to text)
+        }
+    }
     private val searchedChatState = MutableStateFlow<Pair<Long, Chat>?>(null)
     internal val searchedChat = searchedChatState.asStateFlow()
     internal fun rememberSearchedChat(chat: Chat) {
@@ -74,6 +81,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
                 selectionHeaderState.value=null
                 typingIdle?.cancel(); typingIdle = null; typingChat = null; lastTyping = 0
                 scrollBookmarks.clear()
+                draftPreviews.value = emptyMap()
             }
         }
     }
@@ -100,7 +108,11 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     private val filter = MutableStateFlow(ChatFilter.All)
     val search = query.asStateFlow()
     val selectedFilter = filter.asStateFlow()
-    val filteredChats = combine(chats, query, filter, ::filterChats)
+    val filteredChats = combine(chats, query, filter, draftPreviews) { rows, term, kind, drafts ->
+        filterChats(rows, term, kind).map { chat ->
+            drafts[chat.id]?.let { chat.copy(draft = it) } ?: chat
+        }
+    }
         .flowOn(kotlinx.coroutines.Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     private val errorState = MutableStateFlow<String?>(null)

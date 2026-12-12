@@ -133,7 +133,8 @@ class SessionChatRepository(
     }
     private fun projected(record: TelegramChat): Chat {
         val rule = access[record.peerId to record.supergroup]
-        return if (rule?.restricted == true) record.chat.copy(preview = "Content unavailable", canSend = false, canSendPhotos = false, canSendDocuments = false, protectedContent = true, photo = null)
+        return if (rule?.restricted == true) record.chat.copy(preview = "Content unavailable", canSend = false, canSendPhotos = false, canSendDocuments = false, protectedContent = true, photo = null,
+            draft = null, previewThumbnail = null, previewEmoji = emptyList())
         else {
             val chat = record.chat
             val canSend = rule?.canSendOverride ?: chat.canSend
@@ -189,7 +190,10 @@ class SessionChatRepository(
             is ChatUpdate.Snapshot -> { records[update.value.chat.id] = update.value; orderDirty = true; scheduleChats() }
             is ChatUpdate.Position -> change(update.id) { it.copy(positions = it.positions.filterNot { p -> p.archived == update.value.archived } + update.value) }
             is ChatUpdate.Positions -> change(update.id) { it.copy(positions = update.values) }
-            is ChatUpdate.Preview -> change(update.id) { it.copy(chat = it.chat.copy(preview = update.text, time = update.time, lastActivityEpochSeconds = update.date), lastMessageId = update.lastId, positions = update.positions, lastRestricted = update.restricted) }
+            is ChatUpdate.Draft -> change(update.id) { it.copy(chat = it.chat.copy(draft = update.text), positions = update.positions) }
+            is ChatUpdate.Preview -> change(update.id) { it.copy(chat = it.chat.copy(preview = update.text, time = update.time,
+                lastActivityEpochSeconds = update.date, previewThumbnail = update.thumbnail, previewEmoji = update.emoji),
+                lastMessageId = update.lastId, positions = update.positions, lastRestricted = update.restricted) }
             is ChatUpdate.Title -> change(update.id) { it.copy(chat = it.chat.copy(title = update.title)) }
             is ChatUpdate.Photo -> change(update.id) { it.copy(chat = it.chat.copy(photo = update.photo)) }
             is ChatUpdate.Unread -> change(update.id) { it.copy(chat = it.chat.copy(unread = update.count), lastReadInbox = update.lastReadInbox) }
