@@ -5,6 +5,8 @@ import com.vector.core.profile.ProfilePhoto
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import com.vector.core.model.*
@@ -13,6 +15,10 @@ import com.vector.core.provider.ProviderError
 /** Typed adapter over the original manager. No JNI client or receive coroutine is created here. */
 class TdlibMessagingClient(private val manager: TdlibClientManager, private val expectedAccount: Long? = null, private val archive: com.vector.messenger.feature.antidelete.AntiDeleteStore? = null) : TelegramMessagingClient {
     override val connection = manager.connection
+    private val nativeDialogs = Mutex()
+    private val openedChats = mutableSetOf<Long>()
+    private var dialogEpoch = -1L
+    private var dialogOwner = 0L
     private fun account() = expectedAccount ?: manager.messagingAccount
     private val liveUpdates = manager.messagingUpdates.mapNotNull { update ->
         val copies = try {
@@ -302,10 +308,52 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
         voiceMessageRequest(chatId, clip, replyTo)))
     override suspend fun resend(chatId: Long, messageId: Long) = call(request("resendMessages", "chat_id" to chatId,
         "message_ids" to JSONArray().put(messageId), "quote" to null, "paid_message_star_count" to 0)).optJSONArray("messages")?.objects()?.map(::mapTelegramMessage).orEmpty()
-    override suspend fun openChat(chatId: Long) { call(request("openChat", "chat_id" to chatId)) }
-    override suspend fun closeChat(chatId: Long) { call(request("closeChat", "chat_id" to chatId)) }
-    override suspend fun view(chatId: Long, ids: List<Long>) { call(request("viewMessages", "chat_id" to chatId, "message_ids" to JSONArray(ids),
-        "source" to request("messageSourceChatHistory"), "force_read" to false)) }
+    private fun synchronizeNativeDialogs(owner: Long, epoch: Long) {
+        if (dialogOwner == owner && dialogEpoch == epoch) return
+        openedChats.clear()
+        dialogOwner = owner
+        dialogEpoch = epoch
+    }
+
+    private suspend fun ensureNativeChatOpen(chatId: Long, owner: Long): Boolean {
+        if (chatId in openedChats) return true
+        if (!manager.hasActionTarget(chatId)) call(request("getChat", "chat_id" to chatId), owner)
+        val result = call(request("openChat", "chat_id" to chatId), owner)
+        return !result.optBoolean("@default_read_suppressed") && openedChats.add(chatId)
+    }
+
+    override suspend fun openChat(chatId: Long) {
+        val owner = account()
+        val epoch = manager.expressionEpoch
+        nativeDialogs.withLock {
+            if (owner == 0L || owner != manager.messagingAccount || epoch != manager.expressionEpoch) return@withLock
+            synchronizeNativeDialogs(owner, epoch)
+            ensureNativeChatOpen(chatId, owner)
+        }
+    }
+
+    override suspend fun closeChat(chatId: Long) {
+        val owner = account()
+        val epoch = manager.expressionEpoch
+        nativeDialogs.withLock {
+            if (owner == 0L || owner != manager.messagingAccount || epoch != manager.expressionEpoch) return@withLock
+            synchronizeNativeDialogs(owner, epoch)
+            // TDLib can flush earlier accepted reads on close. A private visit has no native open to balance.
+            if (openedChats.remove(chatId)) call(request("closeChat", "chat_id" to chatId), owner)
+        }
+    }
+
+    override suspend fun view(chatId: Long, ids: List<Long>) {
+        val owner = account()
+        val epoch = manager.expressionEpoch
+        val opened = nativeDialogs.withLock {
+            if (owner == 0L || owner != manager.messagingAccount || epoch != manager.expressionEpoch) return@withLock false
+            synchronizeNativeDialogs(owner, epoch)
+            ensureNativeChatOpen(chatId, owner)
+        }
+        if (opened && epoch == manager.expressionEpoch) call(request("viewMessages", "chat_id" to chatId,
+            "message_ids" to JSONArray(ids), "source" to request("messageSourceChatHistory"), "force_read" to false), owner)
+    }
     override suspend fun pin(chatId: Long, archived: Boolean, pinned: Boolean) { call(request("toggleChatIsPinned", "chat_list" to list(archived), "chat_id" to chatId, "is_pinned" to pinned)) }
     override suspend fun archive(chatId: Long, archived: Boolean) { call(request("addChatToList", "chat_id" to chatId, "chat_list" to list(archived))) }
     override suspend fun downloadAvatar(fileId: Int): ProfilePhoto = manager.messagingPhoto(call(request("downloadFile", "file_id" to fileId,

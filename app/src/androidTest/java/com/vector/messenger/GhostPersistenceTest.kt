@@ -64,11 +64,13 @@ class GhostPersistenceTest {
             val other = account.copy(providerId = ProviderId("fixture"))
             val contact = "sensitive-contact-key"
             val scope = GhostPolicyScope.Account(account)
-            val policy = GhostPolicyRecord(GhostPolicy(uploading = true), mapOf(contact to GhostPolicy(typing = false)))
+            val policy = GhostPolicyRecord(GhostPolicy(uploading = true, readReporting = true),
+                mapOf(contact to GhostPolicy(typing = false, readReporting = false)))
             val store = SecureGhostStore(context, alias, folder)
             store.save(scope, policy)
             assertEquals(policy, SecureGhostStore(context, alias, folder).load(scope))
             assertEquals(GhostPolicyRecord(), store.load(GhostPolicyScope.Account(other)))
+            assertEquals(GhostPolicyRecord(), store.load(GhostPolicyScope.Account(TelegramIds.account(222))))
             assertFalse(root.listFiles()!!.single().readBytes().toString(Charsets.ISO_8859_1).contains(contact))
         } finally { root.deleteRecursively(); keys.deleteEntry(alias) }
     }
@@ -83,7 +85,7 @@ class GhostPersistenceTest {
             val store = SecureGhostStore(context, alias, folder)
             val original = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowAll\"}", predicate = PrivacyPredicate.AllowAll))
             val proposed = statusExceptions(original, setOf(1234567890123))
-            val saved = GhostSaved(true, mapOf(1234567890123L to ContactPrivacy(status = true)),
+            val saved = GhostSaved(true, mapOf(1234567890123L to ContactPrivacy(status = true, readReporting = true)),
                 PrivacyJournal(original, null, emptySet(), PrivacyAttempt(original, proposed, setOf(1234567890123))))
             store.saveSelection(TelegramIds.account(111), saved)
             assertEquals(saved, SecureGhostStore(context, alias, folder).loadSelection(TelegramIds.account(111)))

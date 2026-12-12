@@ -9,7 +9,7 @@ data class GhostContact(val id: Long, val name: String, val username: String? = 
     override fun toString() = "GhostContact([redacted])"
 }
 data class ContactPrivacy(val typing: Boolean = true, val recording: Boolean = true, val status: Boolean = false,
-    val uploading: Boolean? = null, val legacyRecordingUploads: Boolean? = null)
+    val uploading: Boolean? = null, val legacyRecordingUploads: Boolean? = null, val readReporting: Boolean? = null)
 sealed interface PrivacyRule {
     data class DenyUsers(val ids: Set<Long>) : PrivacyRule { override fun toString() = "DenyUsers([redacted])" }
     data class AllowUsers(val ids: Set<Long>) : PrivacyRule { override fun toString() = "AllowUsers([redacted])" }
@@ -72,6 +72,7 @@ interface GhostClient {
     suspend fun chatAction(account: AccountId, chatId: Long, action: GhostActivity): Boolean
     /** peerId: >0 private user, 0 group/channel, -1 unresolved. Cancel always clears activity. */
     fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean)
+    fun installReadPolicy(policy: (AccountId, Long) -> Boolean) {}
 }
 
 /** Old recording preferences also covered upload indicators for recordings. Preserve that intent. */

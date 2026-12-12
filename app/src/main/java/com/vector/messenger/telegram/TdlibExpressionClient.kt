@@ -17,6 +17,10 @@ internal data class GifPage(val results: List<GifResult>, val next: String = "",
 @Singleton
 class TdlibExpressionClient @Inject constructor(private val manager: TdlibClientManager) {
     internal val messageAccount get() = manager.messagingAccount
+    internal suspend fun markMessagesRead(owner: Long, chat: Long, ids: List<Long>) {
+        val result = manager.markMessagesRead(owner, chat, ids)
+        if (result.optString("@type") == "error") throw ExpressionFailure("Telegram could not mark the conversation as read.")
+    }
     internal suspend fun scopedMessageRequest(account: Long, type: String, vararg fields: Pair<String, Any?>): JSONObject {
         if (account == 0L) throw ExpressionFailure("This Telegram session is unavailable.")
         val result = manager.messagingRequest(request(type, *fields), account)

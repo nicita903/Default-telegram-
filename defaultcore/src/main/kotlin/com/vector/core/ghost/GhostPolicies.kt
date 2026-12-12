@@ -9,6 +9,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 enum class PrivacyCapability { Typing, Recording, UploadActivity, ReadReporting, LastSeenAndOnline }
+enum class ReadReportOrigin { Automatic, Explicit }
 
 /** Null means inherit. A false override explicitly allows the activity. */
 data class GhostPolicy(
@@ -109,5 +110,15 @@ class GhostPolicies(private val store: GhostPolicyStore) {
         if (feature !in supported) return true
         if (scopes(account).any { it !in records.value }) return false
         return !suppresses(account, contact, feature, supported, legacyContactOverride)
+    }
+
+    fun allowsReadReporting(
+        account: AccountId, contact: CoreUserId?, origin: ReadReportOrigin, supported: Set<PrivacyCapability>,
+        contactOverride: Boolean? = null,
+    ): Boolean {
+        require(contact == null || contact.accountId == account)
+        if (origin == ReadReportOrigin.Explicit || PrivacyCapability.ReadReporting !in supported) return true
+        if (scopes(account).any { it !in records.value }) return false
+        return !suppresses(account, contact, PrivacyCapability.ReadReporting, supported, contactOverride)
     }
 }

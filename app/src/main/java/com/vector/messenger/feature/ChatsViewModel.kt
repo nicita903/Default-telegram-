@@ -25,7 +25,6 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     val expressions: com.vector.messenger.telegram.TdlibExpressionClient? = null,
     val antiDelete: com.vector.messenger.feature.antidelete.AntiDeleteStore? = null,
     val contactLibrary: com.vector.messenger.telegram.ContactLibraryRepository? = null) : ViewModel() {
-    val manualReadAllowed get() = ghost?.state?.value?.let { it.initialized && !it.saved.enabled } ?: true
     internal val messageStatusTransitions = MessageStatusTransitions()
     private val selectionHeaderState=MutableStateFlow<ConversationSelectionHeader?>(null)
     val selectionHeader=selectionHeaderState.asStateFlow()

@@ -35,6 +35,13 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             else policies.allows(identity, peer.takeIf { it > 0L }?.let { CoreUserId(identity, it.toString()) },
                 action, client.privacyCapabilities, current.saved.contactOverride(peer, action))
         }
+        client.installReadPolicy { identity, peer ->
+            val current = mutable.value
+            identity == account && current.authenticated && current.initialized && peer >= 0L &&
+                policies.allowsReadReporting(identity, peer.takeIf { it > 0L }?.let { CoreUserId(identity, it.toString()) },
+                    ReadReportOrigin.Automatic, client.privacyCapabilities,
+                    current.saved.contacts[peer]?.readReporting?.takeIf { current.saved.enabled })
+        }
         scope.launch {
             authentication.state.map { it.step == AuthStep.Ready }.distinctUntilChanged().collectLatest { ready ->
                 generation++; account = null; currentRules = null; contactVersions.clear(); contactCache.clear(); contactPublication = null; contactRevision = 0
@@ -116,12 +123,15 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val identity = account
         val activity = if (!state.initialized || identity == null) emptyMap() else state.saved.contacts.keys.associateWith { id ->
             val contact = CoreUserId(identity, id.toString())
-            listOf(GhostActivity.Typing, GhostActivity.RecordingVoice, GhostActivity.Uploading).mapNotNull { activity ->
+            val suppressed = listOf(GhostActivity.Typing, GhostActivity.RecordingVoice, GhostActivity.Uploading).mapNotNull { activity ->
                 val feature = requireNotNull(activity.capability)
                 feature.takeIf {
                     policies.suppresses(identity, contact, feature, client.privacyCapabilities, state.saved.contactOverride(id, activity))
                 }
             }.toSet()
+            if (policies.allowsReadReporting(identity, contact, ReadReportOrigin.Automatic, client.privacyCapabilities,
+                    state.saved.contacts[id]?.readReporting?.takeIf { state.saved.enabled })) suppressed
+            else suppressed + PrivacyCapability.ReadReporting
         }
         val conflict = (journal.applied != null && rules != null && rules != journal.applied) ||
             (journal.pending != null && rules != null && rules != journal.pending.before && rules != journal.pending.after)

@@ -63,7 +63,7 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
         MenuAction(if(chat.pinned)"Unpin" else "Pin",VectorIcons.Pin,enabled=!working) { vm.pin(chat.id);dismiss() }
         data?.let { d ->
             if (vm.contactLibrary != null && chat.id != d.owner) MenuAction(if(d.muted)"Unmute notifications" else "Mute notifications",SettingsIcons.Bell,enabled=!working) { act("mute") }
-            if ((d.unread > 0 || d.marked) && vm.manualReadAllowed) MenuAction("Mark as read",VectorIcons.Check,enabled=!working) { act("read") }
+            if (d.unread > 0 || d.marked) MenuAction("Mark as read",VectorIcons.Check,enabled=!working) { act("read") }
             else MenuAction("Mark as unread",VectorIcons.Chat,enabled=!working) { act("unread") }
         }
         MenuAction(if(chat.archived)"Unarchive" else "Archive",VectorIcons.Download,enabled=!working) { vm.archive(chat.id);dismiss() }

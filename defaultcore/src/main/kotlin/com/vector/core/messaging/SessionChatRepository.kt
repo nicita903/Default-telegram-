@@ -57,6 +57,7 @@ class SessionChatRepository(
     private var sessionScope: CoroutineScope? = null
     private var publish: Job? = null
     private var historyJob: Job? = null
+    private var automaticReadJob: Job? = null
     private var historyGeneration = 0L
     private val listJobs = mutableMapOf<Boolean, Job>()
     private val avatarRequests = mutableSetOf<Int>()
@@ -97,7 +98,10 @@ class SessionChatRepository(
                             loadMoreChats(false); loadMoreChats(true)
                             awaitCancellation()
                         }
-                    } finally { sessionScope = null }
+                    } finally {
+                        automaticReadJob = null
+                        sessionScope = null
+                    }
                 }
             }
         }
@@ -308,6 +312,8 @@ class SessionChatRepository(
         if (!live || active == chatId) return
         val restore = retainedChat == chatId
         val old = active; active = chatId; retainedChat = chatId
+        automaticReadJob?.cancel()
+        automaticReadJob = sessionScope?.coroutineContext?.get(Job)?.let { SupervisorJob(it) }
         if (!restore) { atLatest = true; viewportNearLatest = true; viewportScrolling = false; seenArrivals.clear() }
         historyGeneration++; historyJob?.cancel()
         if (!restore) {
@@ -317,7 +323,13 @@ class SessionChatRepository(
             historyState.update { it.copy(loading = false) }
             if (window.isNotEmpty()) diagnostic(SessionEvent.CachedMessagesAvailable)
         }
-        sessionScope?.launch { try { old?.let { client.closeChat(it) }; client.openChat(chatId) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
+        sessionScope?.launch {
+            try {
+                old?.let { client.closeChat(it) }
+                if (active == chatId) client.openChat(chatId)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {}
+        }
         sessionScope?.launch {
             try {
                 val allowed = client.photoPermission(chatId)
@@ -336,6 +348,8 @@ class SessionChatRepository(
     override fun closeConversation(chatId: Long) {
         if (!live || active != chatId) return
         active = null; historyGeneration++; historyJob?.cancel(); historyJob = null
+        automaticReadJob?.cancel()
+        automaticReadJob = null
         // Stop visibility/read reporting, not the bounded same-account message cache.
         historyState.update { it.copy(loading = false) }
         sessionScope?.launch { try { client.closeChat(chatId) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
@@ -673,10 +687,11 @@ class SessionChatRepository(
     }
     override fun viewMessages(chatId: Long, messageIds: List<Long>) {
         if (!live || active != chatId || history.value.initializing) return
+        val readJob = automaticReadJob ?: return
         val ids = messageIds.filter { it in window && window[it]?.outgoing == false && window[it]?.localCopy != true && it !in visibleReads && window[it]?.delivery !in listOf(Delivery.Sending, Delivery.Failed) }.take(100)
         if (ids.isEmpty()) return
         visibleReads += ids
-        sessionScope?.launch {
+        sessionScope?.launch(readJob) {
             try { client.view(chatId, ids) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { visibleReads.removeAll(ids.toSet()) }

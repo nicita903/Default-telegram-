@@ -3,6 +3,8 @@ package com.vector.messenger
 import com.vector.core.*
 import com.vector.core.account.*
 import com.vector.core.auth.*
+import com.vector.core.ghost.PrivacyCapability
+import com.vector.core.ghost.ReadReportOrigin
 import com.vector.core.identity.*
 import com.vector.core.media.*
 import com.vector.core.model.*
@@ -31,8 +33,29 @@ class DefaultCoreTelegramTest {
             assertNull(activity(request, "chatActionUploadingDocument"))
         }
         assertNull(activity("sendChatAction", "chatActionChoosingSticker"))
-        assertFalse(com.vector.core.ghost.PrivacyCapability.ReadReporting in
-            com.vector.messenger.telegram.provider.TelegramPrivacyCapabilities)
+    }
+
+    @Test fun ghostReadGateProtectsDirectChats() =
+        assertReadGate("chatTypePrivate", userId = 42, expectedPeer = 42)
+
+    @Test fun ghostReadGateProtectsBasicGroupsAndSupergroups() {
+        assertReadGate("chatTypeBasicGroup", userId = 0, expectedPeer = 0)
+        assertReadGate("chatTypeSupergroup", userId = 0, expectedPeer = 0)
+    }
+
+    @Test fun ghostReadGateProtectsChannelsUsingTdlibsSupergroupChatType() =
+        assertReadGate("chatTypeSupergroup", userId = 0, expectedPeer = 0)
+
+    private fun assertReadGate(type: String, userId: Long, expectedPeer: Long) {
+        assertTrue(PrivacyCapability.ReadReporting in TelegramPrivacyCapabilities)
+        assertEquals(expectedPeer, telegramPrivacyPeer(type, userId))
+        assertFalse(telegramMayReportRead("openChat", ReadReportOrigin.Automatic) { false })
+        assertFalse(telegramMayReportRead("viewMessages", ReadReportOrigin.Automatic) { false })
+        assertTrue(telegramMayReportRead("openChat", ReadReportOrigin.Automatic) { true })
+        assertTrue(telegramMayReportRead("viewMessages", ReadReportOrigin.Automatic) { true })
+        assertTrue(telegramMayReportRead("viewMessages", ReadReportOrigin.Explicit) { error("Explicit action checked automatic policy") })
+        assertFalse(telegramMayReportRead("openChat", ReadReportOrigin.Explicit) { false })
+        assertTrue(telegramMayReportRead("getChatHistory", ReadReportOrigin.Automatic) { error("History checked read policy") })
     }
 
     internal class Auth : AuthenticationRepository {

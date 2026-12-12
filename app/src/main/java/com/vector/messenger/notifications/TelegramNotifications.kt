@@ -514,7 +514,10 @@ class TelegramNotifications @Inject constructor(@ApplicationContext private val 
                     notices[chat] = when { outcome == false || result.delivery == com.vector.core.Delivery.Failed -> "Reply failed · open Default to retry"; outcome == true || result.delivery != com.vector.core.Delivery.Sending -> "Reply sent"; else -> "Reply sending…" }
                     render(chat, false)
                 }
-                "read" -> { checked(request("viewMessages", "chat_id" to chat, "message_ids" to JSONArray(ids), "source" to request("messageSourceNotification"), "force_read" to true), account) }
+                "read" -> {
+                    val result = manager.markMessagesRead(account, chat, ids, fromNotification = true)
+                    check(result.optString("@type") != "error")
+                }
                 "mute" -> {
                     val info = checked(request("getChat", "chat_id" to chat), account)
                     val settings = info.getJSONObject("notification_settings")

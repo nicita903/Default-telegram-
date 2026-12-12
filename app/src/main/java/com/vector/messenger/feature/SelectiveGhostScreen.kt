@@ -106,6 +106,11 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
                     if (value.uploading == null && (value.legacyRecordingUploads ?: value.recording)) Text("Existing setting hides recording upload indicators only",
                         style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
                 }
+                if (PrivacyCapability.ReadReporting in state.privacyCapabilities) {
+                    PreferenceToggle("Suppress automatic reads · $name",
+                        value.readReporting ?: (state.localFilter(id, PrivacyCapability.ReadReporting) == CapabilityStatus.Enabled),
+                        editable) { policy(id, value.copy(readReporting = it)) }
+                }
                 PreferenceToggle("Request Last Seen & Online exclusion · $name", value.status, editable) { policy(id, value.copy(status = it)) }
                 Text("Telegram exclusion · ${state.serverFilter(id).name}", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
             }
@@ -126,7 +131,7 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
         }
         if (available.isEmpty()) item { Text("No matching unselected contacts", style = MaterialTheme.typography.bodySmall, color = DefaultDesign.colors.secondary) }
         item {
-            SettingsExplanation("What Ghost Mode can hide", "Local filters control the activity indicators Default sends. Messages, recordings and uploads still go through. Read receipts keep their existing behavior. Last Seen & Online exclusions are applied separately to your Telegram account.")
+            SettingsExplanation("What Ghost Mode can hide", "Local filters control activity indicators and automatic read reporting. Messages, recordings, uploads and explicit Mark as read actions still go through. Last Seen & Online exclusions are applied separately to your Telegram account.")
         }
     }
 }

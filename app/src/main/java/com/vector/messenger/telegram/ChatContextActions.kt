@@ -1,8 +1,5 @@
 package com.vector.messenger.telegram
 
-import org.json.JSONArray
-import com.vector.core.Chat
-
 internal data class ChatContextActions(val owner: Long, val muted: Boolean, val marked: Boolean, val unread: Int,
     val user: Long?, val blocked: Boolean, val deletable: Boolean, val canLeave: Boolean, val canReport: Boolean, val last: Long)
 
@@ -29,7 +26,7 @@ internal suspend fun TdlibExpressionClient.chatOperation(chat: Long, owner: Long
     when (operation) {
         "unread" -> scopedMessageRequest(owner,"toggleChatIsMarkedAsUnread","chat_id" to chat,"is_marked_as_unread" to true)
         "read" -> {
-            if (verified.last != 0L) scopedMessageRequest(owner,"viewMessages","chat_id" to chat,"message_ids" to JSONArray(listOf(verified.last)),"source" to request("messageSourceChatHistory"),"force_read" to true)
+            if (verified.last != 0L) markMessagesRead(owner, chat, listOf(verified.last))
             scopedMessageRequest(owner,"toggleChatIsMarkedAsUnread","chat_id" to chat,"is_marked_as_unread" to false)
         }
         "clear", "delete" -> { check(verified.deletable); scopedMessageRequest(owner,"deleteChatHistory","chat_id" to chat,"remove_from_chat_list" to (operation == "delete"),"revoke" to false) }

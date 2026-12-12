@@ -27,6 +27,8 @@ class MessagingRepositoryTest {
         val pages = mutableMapOf<Long, List<Message>>()
         var historyGate: CompletableDeferred<Unit>? = null
         var sendGate: CompletableDeferred<Unit>? = null
+        var viewGate: CompletableDeferred<Unit>? = null
+        var suppressViews = false
         var failure = false
         var sent = message(1000, Delivery.Sending)
         override suspend fun loadChats(archived: Boolean, limit: Int): Boolean { calls += "load:$archived"; return false }
@@ -51,7 +53,11 @@ class MessagingRepositoryTest {
         override suspend fun removePreserved(chatId: Long, messageId: Long) { calls += "local-delete:$messageId" }
         override suspend fun openChat(chatId: Long) { calls += "open:$chatId" }
         override suspend fun closeChat(chatId: Long) { calls += "close:$chatId" }
-        override suspend fun view(chatId: Long, ids: List<Long>) { calls += "view:${ids.size}" }
+        override suspend fun view(chatId: Long, ids: List<Long>) {
+            if (suppressViews) return
+            viewGate?.await()
+            calls += "view:${ids.size}"
+        }
         override suspend fun pin(chatId: Long, archived: Boolean, pinned: Boolean) { calls += "pin:$pinned" }
         override suspend fun archive(chatId: Long, archived: Boolean) { calls += "archive:$archived" }
         override suspend fun downloadAvatar(fileId: Int) = ProfilePhoto(fileId)
@@ -194,6 +200,36 @@ class MessagingRepositoryTest {
         assertEquals(1, client.calls.count { it.startsWith("view:") })
         client.event(ChatUpdate.Unread(-100, 0)); runCurrent(); assertEquals(0, repo.chats.value.single().unread)
     }
+    @Test fun suppressedViewportReportsAreNotReplayedAndClosingCancelsPendingReports() = runTest {
+        val auth = Auth()
+        val client = Client().apply { pages[0] = listOf(message(10), message(20), message(30)) }
+        val repo = SessionChatRepository(auth, client, DemoChatRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        client.event(ChatUpdate.Snapshot(chat())); runCurrent()
+        repo.openConversation(-100); runCurrent()
+
+        client.suppressViews = true
+        repo.viewMessages(-100, listOf(10)); runCurrent()
+        client.suppressViews = false
+        client.connection.value = ProfileConnection.Connecting
+        runCurrent()
+        client.connection.value = ProfileConnection.Ready
+        repo.viewMessages(-100, listOf(10)); runCurrent()
+        assertTrue(client.calls.none { it.startsWith("view:") })
+
+        val gate = CompletableDeferred<Unit>()
+        client.viewGate = gate
+        repo.viewMessages(-100, listOf(20)); runCurrent()
+        repo.closeConversation(-100)
+        gate.complete(Unit); runCurrent()
+        assertTrue(client.calls.none { it.startsWith("view:") })
+        assertEquals(5, repo.chats.value.single().unread)
+
+        repo.openConversation(-100); runCurrent()
+        repo.viewMessages(-100, listOf(30)); runCurrent()
+        assertEquals(1, client.calls.count { it == "view:1" })
+    }
+
     @Test fun antiDeleteCopiesKeepIdentityAndOrderWithoutServerReadsOrReactions() = runTest {
         val auth=Auth(); val client=Client(); val repo=SessionChatRepository(auth,client,DemoChatRepository(),backgroundScope)
         client.pages[0]=listOf(message(30),message(20),message(10))

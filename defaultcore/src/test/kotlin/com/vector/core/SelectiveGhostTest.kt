@@ -32,7 +32,8 @@ class SelectiveGhostTest {
     }
     private class Client(initial: List<PrivacyRule>) : GhostClient {
         override val providerId = ProviderId("fixture")
-        override val privacyCapabilities = setOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity)
+        override val privacyCapabilities = setOf(PrivacyCapability.Typing, PrivacyCapability.Recording,
+            PrivacyCapability.UploadActivity, PrivacyCapability.ReadReporting)
         override val events = MutableSharedFlow<GhostEvent>(extraBufferCapacity = 16)
         var account = 1L
         val ruleSets = mutableMapOf(1L to initial, 2L to initial)
@@ -44,6 +45,8 @@ class SelectiveGhostTest {
         var setCalls = 0; var actions = 0
         var contactsGate: CompletableDeferred<Unit>? = null
         private var installed: (AccountId, Long, GhostActivity) -> Boolean = { _, _, _ -> false }
+        var readPolicy: (AccountId, Long) -> Boolean = { _, _ -> false }
+            private set
         fun actionPolicy(chat: Long, activity: GhostActivity) = installed(AccountId(providerId, account.toString()), chat, activity)
         override suspend fun accountId() = account
         override suspend fun contacts(): List<GhostContact> {
@@ -65,6 +68,68 @@ class SelectiveGhostTest {
             actions++; return true
         }
         override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { installed = policy }
+        override fun installReadPolicy(policy: (AccountId, Long) -> Boolean) { readPolicy = policy }
+    }
+    @Test fun readReportingUsesScopedPrecedenceAndHonorsExplicitReads() = runTest {
+        val policies = GhostPolicies(Store())
+        val account = AccountId(ProviderId("fixture"), "1")
+        val other = account.copy(accountKey = "2")
+        val otherProvider = account.copy(providerId = ProviderId("future"))
+        val contact = CoreUserId(account, "10")
+        val supported = setOf(PrivacyCapability.ReadReporting)
+        fun allows(owner: AccountId, peer: CoreUserId? = null) =
+            policies.allowsReadReporting(owner, peer, ReadReportOrigin.Automatic, supported)
+
+        assertFalse(allows(account, contact))
+        assertTrue(policies.allowsReadReporting(account, contact, ReadReportOrigin.Explicit, supported))
+        policies.prepare(account)
+        policies.prepare(other)
+        policies.prepare(otherProvider)
+        assertTrue(allows(account, contact))
+        policies.set(GhostPolicyScope.Global, GhostPolicy(readReporting = true))
+        assertFalse(allows(account))
+        policies.set(GhostPolicyScope.Provider(account.providerId), GhostPolicy(readReporting = false))
+        assertTrue(allows(other))
+        assertFalse(allows(otherProvider))
+        policies.set(GhostPolicyScope.Account(account), GhostPolicy(readReporting = true))
+        assertFalse(allows(account))
+        policies.setContact(contact, GhostPolicy(readReporting = false))
+        assertTrue(allows(account, contact))
+        assertFalse(allows(account, CoreUserId(account, "11")))
+        assertTrue(allows(other, CoreUserId(other, contact.remoteId)))
+        assertTrue(policies.allowsReadReporting(account, null, ReadReportOrigin.Explicit, supported))
+        assertTrue(policies.allowsReadReporting(otherProvider, null, ReadReportOrigin.Automatic, emptySet()))
+    }
+
+    @Test fun automaticReadsUseTheActiveAccountAndItsPersistedContactSetting() = runTest {
+        val auth = Auth()
+        val client = Client(allow)
+        val first = AccountId(client.providerId, "1")
+        val second = first.copy(accountKey = "2")
+        val store = Store().apply {
+            saved[1L] = GhostSaved(enabled = true, contacts = mapOf(10L to ContactPrivacy(readReporting = true)))
+        }
+        val repository = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        assertFalse(client.readPolicy(first, 10))
+        auth.ready(true); runCurrent()
+        assertFalse(client.readPolicy(first, 10))
+        assertTrue(client.readPolicy(first, 11))
+        assertTrue(client.readPolicy(first, 0))
+        assertFalse(client.readPolicy(first, -1))
+        assertFalse(client.readPolicy(second, 10))
+        repository.enabled(false); runCurrent()
+        assertTrue(client.readPolicy(first, 10))
+        repository.enabled(true); runCurrent()
+        auth.ready(false); runCurrent()
+        assertFalse(client.readPolicy(first, 10))
+        client.account = 2
+        auth.ready(true); runCurrent()
+        assertTrue(client.readPolicy(second, 10))
+        assertFalse(client.readPolicy(first, 11))
+        auth.ready(false); runCurrent()
+        client.account = 1
+        auth.ready(true); runCurrent()
+        assertFalse(client.readPolicy(first, 10))
     }
     @Test fun selectionPersistsPerAccountAndUnknownContactsCannotBeInvented() = runTest {
         val auth = Auth(); val client = Client(allow); val store = Store()

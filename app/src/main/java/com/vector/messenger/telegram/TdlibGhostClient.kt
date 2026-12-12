@@ -87,6 +87,7 @@ class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
         call(request("setUserPrivacySettingRules", "setting" to setting, "rules" to request("userPrivacySettingRules", "rules" to encodePrivacyRules(rules))))
     }
     override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) = manager.installChatActionPolicy(policy)
+    override fun installReadPolicy(policy: (AccountId, Long) -> Boolean) = manager.installReadReportingPolicy(policy)
     override suspend fun chatAction(account: AccountId, chatId: Long, action: GhostActivity): Boolean {
         if (account.providerId != providerId) return false
         val owner = account.accountKey.toLongOrNull() ?: return false
