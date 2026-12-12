@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -42,6 +43,7 @@ import com.vector.messenger.design.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import com.vector.messenger.navigation.gesture.PullSearchState
 import com.vector.messenger.navigation.gesture.pullToSearch
+import kotlin.math.roundToInt
 
 @Composable
 fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: () -> Unit = {},
@@ -67,6 +69,13 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             .collect { last -> if (status.live && !status.loading && status.error == null && last >= 0 && last >= listState.layoutInfo.totalItemsCount - 5) viewModel.moreChats() }
     }
     Column(Modifier.fillMaxSize()) {
+        if (spatialPull != null) {
+            Spacer(Modifier.layout { measurable, constraints ->
+                val gap = (60.dp.toPx() * spatialPull.inputGap()).roundToInt()
+                val placeable = measurable.measure(constraints.copy(minHeight = gap, maxHeight = gap))
+                layout(placeable.width, gap) { placeable.place(0, 0) }
+            })
+        }
 
         // Chats header: the New chat control lives in the app header now, so this row is the count.
         Row(

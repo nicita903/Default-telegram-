@@ -17,6 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
@@ -26,22 +28,35 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.ChatKind
+import com.vector.core.Message
 import com.vector.messenger.design.*
+import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
-private val LinkPattern = Regex("https?://\\S+")
+private val ChatSearchChoices = listOf("All", "People", "Groups", "Messages")
+
+internal fun matchesSearchMessage(message: Message, query: String): Boolean {
+    val term = query.trim()
+    return term.isNotEmpty() && (message.text.contains(term, true) ||
+        message.media?.name?.contains(term, true) == true || message.attachment?.name?.contains(term, true) == true ||
+        message.linkPreview?.url?.contains(term, true) == true)
+}
 
 @Composable
 internal fun SearchWorkspace(viewModel: SearchViewModel, scope: SearchScope, onOpen: (Long) -> Unit,
-    listState: LazyListState, onMusic: () -> Unit, onCreated: (com.vector.core.Chat, String?) -> Unit,
-    feedback: () -> Unit, form: ContactFormOrigin?, formVisible: Boolean, onDismissForm: () -> Unit) {
+    listState: LazyListState, onMusic: () -> Unit) {
     val query by viewModel.query(scope).collectAsStateWithLifecycle()
+    var previousQuery by rememberSaveable { mutableStateOf(query) }
+    if (previousQuery != query) {
+        SideEffect {
+            listState.requestScrollToItem(0)
+            previousQuery = query
+        }
+    }
     Column(Modifier.fillMaxSize()) {
         when (scope) {
             SearchScope.Chats -> ChatSearchResults(viewModel, query, listState, onOpen)
             SearchScope.Music -> MusicSearchResults(viewModel, query, listState, onMusic)
-            SearchScope.Contacts -> ContactSearchResults(viewModel, query, listState, onOpen, onCreated, feedback,
-                form, formVisible, onDismissForm)
         }
     }
 }
@@ -51,24 +66,32 @@ private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listSta
     val chats by viewModel.chats.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val recents by viewModel.recents.collectAsStateWithLifecycle()
-    var category by rememberSaveable { mutableStateOf("All") }
+    var savedCategory by rememberSaveable { mutableStateOf("All") }
+    val category = when (savedCategory) {
+        "Conversations" -> "Groups"
+        in ChatSearchChoices -> savedCategory
+        else -> "All"
+    }
+    val haptic = LocalHapticFeedback.current
+    val haptics = LocalAppearance.current.haptics
     val matchingChats = remember(chats, query, category) { chats.filter { chat ->
         chat.title.contains(query.trim(), true) && when (category) {
             "People" -> chat.kind == ChatKind.Contact
-            else -> true
+            "Groups" -> chat.kind == ChatKind.Group
+            else -> category == "All"
         }
     } }
-    val matchingMessages = remember(messages, query, category) { messages.filter {
-        (query.isNotBlank() || category in listOf("Media", "Files", "Links")) &&
-            (it.text.contains(query.trim(), true) || it.attachment?.name?.contains(query.trim(), true) == true) && when (category) {
-                "Media" -> it.attachment?.mimeType?.let { mime -> mime.startsWith("image/") || mime.startsWith("video/") } == true
-                "Files" -> it.attachment != null
-                "Links" -> LinkPattern.containsMatchIn(it.text)
-                else -> true
-            }
-    } }
-    val categories = listOf("All", "People", "Conversations", "Messages", "Media", "Files", "Links")
-    if (query.isNotBlank()) SearchChoices(categories, category) { category = it }
+    val matchingMessages = remember(messages, query, category) {
+        if (category == "All" || category == "Messages") messages.filter { matchesSearchMessage(it, query) }
+        else emptyList()
+    }
+    SearchChoices(ChatSearchChoices, category, equalWidth = true) {
+        if (category != it) {
+            if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            listState.requestScrollToItem(0)
+            savedCategory = it
+        }
+    }
     LazyColumn(Modifier.fillMaxSize().testTag("search_results"), state = listState, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         if (query.isBlank()) {
             if (recents.isNotEmpty()) {
@@ -82,24 +105,31 @@ private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listSta
                     }
                 }
                 items(recents, key = { "recent:$it" }, contentType = { "recent_search" }) { recent ->
-                    SearchResultRow(recent, "", Icons.Default.Search) { viewModel.query(SearchScope.Chats, recent) }
+                    SearchResultRow(recent, "", Icons.Default.Search) {
+                        listState.requestScrollToItem(0)
+                        viewModel.query(SearchScope.Chats, recent)
+                    }
                 }
             }
-            item(key = "categories") { SearchChoices(categories, category, inset = false) { category = it } }
         }
-        if (category in listOf("All", "People", "Conversations")) {
-            items(matchingChats, key = { "chat:${it.id}" }, contentType = { "search_chat" }) { chat ->
-                SearchResultRow(chat.title, if (chat.kind == ChatKind.Contact) "Person · ${chat.preview}" else "${chat.kind} · ${chat.preview}", avatar = chat.title, avatarPhoto = chat.photo, avatarId = chat.userId ?: chat.id, avatarUser = chat.userId != null) { viewModel.rememberQuery(query); onOpen(chat.id) }
+        items(matchingChats, key = { "chat:${it.id}" }, contentType = { "search_chat" }) { chat ->
+            SearchResultRow(chat.title, if (chat.kind == ChatKind.Contact) "Person · ${chat.preview}" else "${chat.kind} · ${chat.preview}", avatar = chat.title, avatarPhoto = chat.photo, avatarId = chat.userId ?: chat.id, avatarUser = chat.userId != null) { viewModel.rememberQuery(query); onOpen(chat.id) }
+        }
+        items(matchingMessages, key = { "message:${it.chatId}:${it.id}" }, contentType = { "search_message" }) { message ->
+            val title = message.text.ifBlank {
+                message.attachment?.name ?: message.media?.name?.takeIf(String::isNotBlank)
+                    ?: message.linkPreview?.url ?: "Attachment"
             }
+            SearchResultRow(title, chats.find { it.id == message.chatId }?.title.orEmpty(), VectorIcons.Chat) { viewModel.rememberQuery(query); onOpen(message.chatId) }
         }
-        if (category in listOf("All", "Messages", "Media", "Files", "Links")) {
-            items(matchingMessages, key = { "message:${it.chatId}:${it.id}" }, contentType = { "search_message" }) { message ->
-                SearchResultRow(message.text.ifEmpty { message.attachment?.name ?: "Attachment" }, chats.find { it.id == message.chatId }?.title.orEmpty(), VectorIcons.Chat) { viewModel.rememberQuery(query); onOpen(message.chatId) }
-            }
+        if (matchingChats.isEmpty() && matchingMessages.isEmpty()) item {
+            SearchCaption(if (query.isNotBlank()) "No results" else when (category) {
+                "Messages" -> "Enter a search term"
+                "Groups" -> "No groups"
+                "People" -> "No people"
+                else -> "No conversations"
+            })
         }
-        val hasChats = category in listOf("All", "People", "Conversations") && matchingChats.isNotEmpty()
-        val hasMessages = category in listOf("All", "Messages", "Media", "Files", "Links") && matchingMessages.isNotEmpty()
-        if (query.isNotBlank() && !hasChats && !hasMessages) item { SearchCaption("No results") }
     }
 }
 
@@ -116,7 +146,13 @@ private fun MusicSearchResults(viewModel: SearchViewModel, query: String, listSt
     var category by rememberSaveable { mutableStateOf("Songs") }
     var collection by rememberSaveable { mutableStateOf<String?>(null) }
     var openError by remember { mutableStateOf<String?>(null) }
-    SearchChoices(listOf("Songs", "Albums", "Artists", "Playlists", "Recently played", "Recently added", "Telegram music"), category) { category = it; collection = null }
+    SearchChoices(listOf("Songs", "Albums", "Artists", "Playlists", "Recently played", "Recently added", "Telegram music"), category) {
+        if (category != it || collection != null) {
+            listState.requestScrollToItem(0)
+            category = it
+            collection = null
+        }
+    }
     val filter = remember { kotlinx.coroutines.flow.MutableStateFlow(com.vector.messenger.feature.music.MusicFilter(category)) }
     LaunchedEffect(query, category, collection) { filter.value = com.vector.messenger.feature.music.MusicFilter(category, collection, query) }
     val matches by remember(viewModel, filter) { viewModel.musicMatches(filter) }.collectAsStateWithLifecycle(initialValue = emptyList<LocalSong>() to emptyList<Pair<String, String>>())
@@ -154,13 +190,20 @@ private fun MusicSearchResults(viewModel: SearchViewModel, query: String, listSt
 private fun SearchCaption(text: String) { Text(text, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 12.dp)) }
 
 @Composable
-private fun SearchChoices(options: List<String>, selected: String, inset: Boolean = true, onSelect: (String) -> Unit) {
-    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).excludeModuleGestures().padding(horizontal = if (inset) 12.dp else 0.dp)) {
-        options.forEach { choice -> Text(choice, color = if (selected == choice) DefaultDesign.colors.active else DefaultDesign.colors.secondary,
-            style = MaterialTheme.typography.labelLarge, modifier = Modifier.heightIn(min = 48.dp)
+private fun SearchChoices(options: List<String>, selected: String, equalWidth: Boolean = false, onSelect: (String) -> Unit) {
+    val scroll = if (equalWidth) Modifier else Modifier.horizontalScroll(rememberScrollState()).excludeModuleGestures()
+    Row(Modifier.fillMaxWidth().then(scroll)
+        .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        options.forEach { choice ->
+            val width = if (equalWidth) Modifier.weight(1f) else Modifier.width(128.dp)
+            Text(choice, color = if (selected == choice) DefaultDesign.colors.active else DefaultDesign.colors.secondary,
+                style = MaterialTheme.typography.labelLarge, modifier = width.heightIn(min = 48.dp)
                 .background(if (selected == choice) DefaultDesign.colors.raised else androidx.compose.ui.graphics.Color.Transparent,
-                    DefaultDesign.selectionShape)
-                .semantics { this.selected = selected == choice }.clickable(role = Role.Tab) { onSelect(choice) }.padding(12.dp)) }
+                    DefaultDesign.controlShape)
+                .semantics { this.selected = selected == choice }.clickable(role = Role.Tab) { onSelect(choice) }
+                .padding(horizontal = if (equalWidth) 2.dp else 10.dp, vertical = 13.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
     }
 }
 

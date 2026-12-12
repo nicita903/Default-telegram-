@@ -42,7 +42,6 @@ import com.vector.messenger.feature.ComposerControl
 import com.vector.messenger.feature.ContactDirectoryRow
 import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.SettingsIcons
-import com.vector.messenger.feature.composerControlShape
 import com.vector.messenger.feature.composerControlSurface
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -155,7 +154,7 @@ internal fun ContactCreationForm(
                             val label = if (public) "Public channel" else "Private channel"
                             ComposerControl(contactCreationIcon(action), label, {
                                 if (public != isPublic) { feedback(); isPublic = public }
-                            }, editable, label = label, selectedSurface = public == isPublic,
+                            }, editable, label = label, selectedSurface = public == isPublic, shape = DefaultDesign.controlShape,
                                 modifier = Modifier.weight(1f).height(48.dp).semantics { selected = public == isPublic })
                         }
                     }
@@ -183,7 +182,7 @@ internal fun ContactCreationForm(
                 if (members.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("group_member_chips")) {
                         items(members.values.toList(), key = { it.key }) { person ->
-                            Row(Modifier.widthIn(max = 172.dp).clip(composerControlShape()).background(composerControlSurface())
+                            Row(Modifier.widthIn(max = 172.dp).clip(DefaultDesign.controlShape).background(composerControlSurface())
                                 .padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                                 TelegramAvatar(person.name, person.photo, 26.dp, person.userId ?: 0L, true, allowGallery = false)
                                 Text(person.name, Modifier.weight(1f, fill = false).padding(start = 6.dp),
@@ -218,7 +217,7 @@ internal fun ContactCreationForm(
                     }
                 }
             }
-        }, enabled = editable && canSubmit, selectedSurface = true, label = if (busy) "Working…" else submit,
+        }, enabled = editable && canSubmit, selectedSurface = true, label = if (busy) "Working…" else submit, shape = DefaultDesign.controlShape,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(56.dp).testTag("creation_submit"))
     }
 }
@@ -240,7 +239,7 @@ private fun MemberSelectionMark(selected: Boolean) {
 private fun CreationInput(value: String, onChange: (String) -> Unit, label: String,
     keyboard: KeyboardType = KeyboardType.Text, multiline: Boolean = false) {
     DefaultInput(value, onChange, label, singleLine = !multiline, maxLines = if (multiline) 3 else 1,
-        surface = composerControlSurface(), shape = composerControlShape(), keyboardOptions = KeyboardOptions(keyboardType = keyboard))
+        surface = composerControlSurface(), shape = DefaultDesign.controlShape, keyboardOptions = KeyboardOptions(keyboardType = keyboard))
 }
 
 internal fun contactCreationIcon(action: ContactCreation) = when (action) {

@@ -29,21 +29,28 @@ class PullSearchState internal constructor(
     internal val release: (Float) -> Unit = {},
     internal val cancel: () -> Unit = {},
     internal val arm: () -> Unit = {},
+    private val progress: () -> Float = { 0f },
 ) {
     var distance by mutableFloatStateOf(0f)
         internal set
     var tracking by mutableStateOf(false)
         internal set
     internal var sharedIcon by mutableStateOf(false)
-    internal var iconTarget by mutableStateOf<Offset?>(null)
     internal var armCount by mutableIntStateOf(0)
+    internal var headerBottom by mutableFloatStateOf(0f)
+    internal fun inputGap(): Float {
+        if (!sharedIcon) return 0f
+        val value = progress()
+        return if (value <= SearchArmedProgress) value / SearchArmedProgress
+        else (1f - (value - SearchArmedProgress) / .32f).coerceIn(0f, 1f)
+    }
 }
 
 internal fun searchPullFraction(distance: Float, threshold: Float): Float =
     distance.coerceAtLeast(0f).let { it / (it + threshold) }
 
 internal const val SearchHoldMillis = 160L
-internal const val SearchArmedProgress = .16f
+internal const val SearchArmedProgress = .12f
 
 private class PullCoordinates { var current: LayoutCoordinates? = null }
 
@@ -121,9 +128,7 @@ fun Modifier.pullToSearch(
                         machine.beginHold(SystemClock.uptimeMillis(), SearchHoldMillis)
                     }
                     val fraction = searchPullFraction(state.distance, threshold)
-                    val progress = if (machine.state == VectorGestureState.Activated) {
-                        SearchArmedProgress + .48f * (fraction - .5f).coerceAtLeast(0f)
-                    } else SearchArmedProgress * (2f * fraction).coerceAtMost(1f)
+                    val progress = SearchArmedProgress * (2f * fraction).coerceAtMost(1f)
                     state.preview(progress)
                     change.consume()
                 }

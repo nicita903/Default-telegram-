@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 import com.vector.messenger.feature.music.*
 
 enum class SearchScope(val queryKey: String) {
-    Chats("chatQuery"), Music("musicQuery"), Contacts("contactQuery"),
+    Chats("chatQuery"), Music("musicQuery"),
 }
 fun searchLocked(query: String, automatic: Boolean) = automatic && query.isNotEmpty()
 

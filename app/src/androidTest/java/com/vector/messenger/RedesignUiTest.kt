@@ -23,7 +23,7 @@ class RedesignUiTest {
         compose.onNodeWithTag("search_results").performScrollToNode(hasText("Alex Morgan"))
         compose.onNodeWithText("Alex Morgan").assertIsDisplayed()
         compose.onNodeWithTag("search_new_chat").performClick()
-        compose.onNodeWithTag("search_contacts").performScrollToNode(hasText("Mira Chen"))
+        compose.onNodeWithTag("search_results").performScrollToNode(hasText("Mira Chen"))
         compose.onNode(hasText("Mira Chen") and hasClickAction()).performClick()
         compose.onNodeWithTag("message_composer").assertIsDisplayed()
         compose.onNodeWithContentDescription("Back to chats").performClick()

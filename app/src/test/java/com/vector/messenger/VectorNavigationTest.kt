@@ -8,6 +8,15 @@ import org.junit.Test
 class VectorNavigationTest {
     private fun recognizer() = VectorGestureRecognizer(GestureThresholds(28f, 8f, 20f, 14f))
 
+    @Test fun searchMediaMatchesNativeTelegramPhotosWithoutAnAttachment() {
+        val photo = com.vector.core.media.TelegramMedia(com.vector.core.media.MediaKind.Photo,
+            com.vector.core.media.MediaFile(1), "sunrise.jpg", "image/jpeg")
+        val message = com.vector.core.Message(1, 2, "", "", com.vector.core.Delivery.Received, media = photo)
+        assertTrue(com.vector.messenger.feature.search.matchesSearchMessage(message, "sunrise"))
+        assertFalse(com.vector.messenger.feature.search.matchesSearchMessage(message, "sunset"))
+        assertFalse(com.vector.messenger.feature.search.matchesSearchMessage(message, ""))
+    }
+
     @Test fun searchHoldRequiresFullDwellAndArmsOnce() {
         val machine = VectorGestureRecognizer(GestureThresholds(72f, 8f, 22f, 22f), rightOnly = true)
         machine.down()

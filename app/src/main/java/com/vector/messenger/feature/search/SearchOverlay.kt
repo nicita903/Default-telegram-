@@ -1,9 +1,7 @@
 package com.vector.messenger.feature.search
 
 import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
@@ -13,14 +11,13 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -32,11 +29,10 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.messenger.design.*
 import com.vector.messenger.feature.ComposerControl
-import com.vector.messenger.feature.composerControlShape
 import com.vector.messenger.feature.composerControlSurface
 import com.vector.messenger.feature.LocalAppearance
-import com.vector.messenger.feature.SettingsIcons
 import com.vector.messenger.navigation.MenuMotion
+import com.vector.messenger.navigation.menuItemReveal
 import com.vector.messenger.navigation.rememberMenuMotion
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import com.vector.messenger.navigation.gesture.rememberTouchExplorationEnabled
@@ -47,14 +43,14 @@ import com.vector.messenger.navigation.gesture.SearchArmedProgress
 internal fun SearchOverlay(
     open: Boolean, inputEnabled: Boolean, viewModel: SearchViewModel,
     scope: SearchScope, onScope: (SearchScope) -> Unit, onClose: () -> Unit, onOpen: (Long) -> Unit,
-    onSettings: (() -> Unit)? = null, modifier: Modifier = Modifier,
+    modifier: Modifier = Modifier,
     spatial: MenuMotion = rememberMenuMotion(open, verticalSearch = true), onMusic: () -> Unit = {},
     onCreated: (com.vector.core.Chat, String?) -> Unit = { chat, _ -> onOpen(chat.id) },
     pull: PullSearchState? = null,
 ) {
     val chats = rememberLazyListState()
     val music = rememberLazyListState()
-    val contacts = rememberLazyListState()
+    var expanded by rememberSaveable { mutableStateOf(false) }
     val holder = rememberSaveableStateHolder()
     var creationForm by remember { mutableStateOf<ContactFormOrigin?>(null) }
     var formVisible by remember { mutableStateOf(false) }
@@ -63,12 +59,11 @@ internal fun SearchOverlay(
     val appearance = LocalAppearance.current
     val strength = VectorMotionSpec.strength(appearance)
     val modeOffset = with(LocalDensity.current) { (8.dp.toPx() * strength).toInt() }
-    val query by viewModel.query(scope).collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
     val status by viewModel.status.collectAsStateWithLifecycle()
     val canCreate = status.live && viewModel.telegramContacts?.available == true
     LaunchedEffect(open, scope, status.session) {
-        if (!open || scope != SearchScope.Contacts) formVisible = false
+        if (!open) { formVisible = false; expanded = false }
     }
     fun feedback() {
         if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -87,56 +82,35 @@ internal fun SearchOverlay(
     MusicPalette {
         Column(modifier.fillMaxSize().clipToBounds().designCanvas().excludeModuleGestures()
             .then(if (open) Modifier else Modifier.clearAndSetSemantics {})
-            .safeDrawingPadding().imePadding().testTag("search_layer")) {
-            val placeholder = when (scope) {
-                SearchScope.Chats -> "Search anything…"
-                SearchScope.Contacts -> "Find a contact…"
-                SearchScope.Music -> "Search music"
-            }
-            DefaultInput(query, { viewModel.query(scope, it) }, placeholder,
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)
-                    .searchReveal(spatial, strength, 72, 196).testTag("search_input"),
-                leadingContent = {
-                    val handoff by remember(spatial, pull, strength) {
-                        derivedStateOf { strength > 0f && pull?.sharedIcon == true && spatial.progress < SearchIconLanding }
-                    }
-                    Box(Modifier.fillMaxSize().onGloballyPositioned { pull?.iconTarget = it.boundsInRoot().center }) {
-                        if (!handoff) DesignIcon(Icons.Default.Search, null, Modifier.fillMaxSize(), tint = DefaultDesign.colors.secondary)
-                    }
-                }, framed = false,
-                trailing = if (query.isNotEmpty()) ({
-                    DefaultIconControl(Icons.Default.Close, "Clear search", { viewModel.query(scope, "") },
-                        enabled = inputEnabled, quiet = true)
-                }) else null,
-                surface = composerControlSurface(), shape = composerControlShape())
+            .safeDrawingPadding().imePadding().padding(top = 8.dp).testTag("search_layer")) {
+            if (pull == null) {
+                SearchField(viewModel, scope, inputEnabled, spatial, null, Modifier.fillMaxWidth().padding(horizontal = 20.dp))
+            } else Spacer(Modifier.height(52.dp))
 
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ComposerControl(Icons.Default.Add, "New chat", { select(SearchScope.Contacts) }, inputEnabled,
-                    selectedSurface = scope == SearchScope.Contacts, label = "New chat",
-                    modifier = Modifier.weight(1f).height(50.dp).searchReveal(spatial, strength, 94, 240)
-                        .semantics { selected = scope == SearchScope.Contacts }.testTag("search_new_chat"))
+                ComposerControl(Icons.Default.Add, "New chat", { feedback(); expanded = !expanded }, inputEnabled,
+                    selectedSurface = expanded, label = "New chat", shape = DefaultDesign.controlShape,
+                    modifier = Modifier.weight(1f).height(50.dp)
+                        .menuItemReveal(spatial, strength, 50, 184, horizontal = 0, vertical = 7, scaleFrom = .96f)
+                        .semantics { selected = expanded }.testTag("search_new_chat"))
                 ComposerControl(VectorIcons.Music, "Music", { select(SearchScope.Music) }, inputEnabled,
-                    selectedSurface = scope == SearchScope.Music, label = "Music",
-                    modifier = Modifier.weight(1f).height(50.dp).searchReveal(spatial, strength, 116, 262)
+                    selectedSurface = scope == SearchScope.Music, label = "Music", shape = DefaultDesign.controlShape,
+                    modifier = Modifier.weight(1f).height(50.dp)
+                        .menuItemReveal(spatial, strength, 62, 196, horizontal = 0, vertical = 7, scaleFrom = .96f)
                         .semantics { selected = scope == SearchScope.Music }.testTag("search_music"))
-                if (onSettings != null) {
-                    DefaultIconControl(SettingsIcons.Controls, "Search settings", onSettings,
-                        Modifier.searchReveal(spatial, strength, 138, 284), enabled = inputEnabled, quiet = true)
-                }
             }
 
-            ContactCreationActions(scope == SearchScope.Contacts && canCreate, inputEnabled) { origin ->
+            ContactCreationActions(expanded && canCreate, inputEnabled) { origin ->
                 feedback()
                 creationForm = origin
                 formVisible = true
             }
 
             AnimatedContent(scope, Modifier.weight(1f).fillMaxWidth().clipToBounds()
-                .searchReveal(spatial, strength, 160, 386).testTag("search_workspace"),
+                .menuItemReveal(spatial, strength, 100, 260, horizontal = 0, vertical = 12).testTag("search_workspace"),
                 transitionSpec = {
-                    val duration = VectorMotionSpec.duration(175, appearance)
-                    (fadeIn(tween(duration)) + slideInVertically(tween(duration)) {
+                    (fadeIn(VectorMotionSpec.transition(appearance)) + slideInVertically(VectorMotionSpec.transition(appearance)) {
                         modeOffset
                     }) togetherWith ExitTransition.None
                 }, label = "Search mode") { mode ->
@@ -144,76 +118,94 @@ internal fun SearchOverlay(
                     SearchWorkspace(viewModel, mode, onOpen, listState = when (mode) {
                         SearchScope.Chats -> chats
                         SearchScope.Music -> music
-                        SearchScope.Contacts -> contacts
-                    }, onMusic = onMusic, onCreated = onCreated, feedback = ::feedback,
-                        form = creationForm, formVisible = formVisible, onDismissForm = { formVisible = false })
+                    }, onMusic = onMusic)
+                }
+            }
+
+            val form = creationForm
+            val telegram = viewModel.telegramContacts
+            if (form != null && telegram != null && canCreate) {
+                val chatRows by viewModel.chats.collectAsStateWithLifecycle()
+                val suggestions = remember(chatRows) {
+                    chatRows.filter { it.isContact }.mapNotNull { chat ->
+                        contactDisplayName(chat.title)?.let { SearchContact(chat.userId, chat.id, it, chat.photo) }
+                    }
+                }
+                key(status.session, form.action) {
+                    ContactCreationForm(form, formVisible, telegram, suggestions, ::feedback,
+                        onDismiss = { formVisible = false }, onCreated = {
+                            formVisible = false
+                            onCreated(it.chat, it.notice)
+                        })
                 }
             }
 
             Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 28.dp)
                 .searchExitGesture(gestureEnabled, appearance.pullDistance, spatial, onThreshold = ::feedback, onDismiss = onClose),
                 contentAlignment = Alignment.Center) {
-                Box(Modifier.size(64.dp, 52.dp).testTag("search_exit").searchReveal(spatial, strength, 145, 325)) {
-                    ComposerControl(Icons.Default.KeyboardArrowUp, "Close search", ::dismiss, inputEnabled)
+                Box(Modifier.size(52.dp).testTag("search_exit")
+                    .menuItemReveal(spatial, strength, 100, 260, horizontal = 0, vertical = 7, scaleFrom = .96f)) {
+                    ComposerControl(Icons.Default.KeyboardArrowUp, "Close search", ::dismiss, inputEnabled,
+                        shape = DefaultDesign.controlShape)
                 }
             }
         }
     }
 }
 
-private fun Modifier.searchReveal(motion: MenuMotion, strength: Float, start: Int, end: Int): Modifier {
-    if (strength == 0f) return this
-    return graphicsLayer {
-        val phase = VectorMotionSpec.searchCascadePhase(motion.progress, start, end)
-        val remaining = (1f - phase) * strength
-        alpha = 1f - remaining
-        translationY = -12.dp.toPx() * remaining
-        scaleX = 1f - .04f * remaining
-        scaleY = scaleX
-        compositingStrategy = CompositingStrategy.ModulateAlpha
-    }
-}
-
-private const val SearchIconLanding = .78f
-
 @Composable
-internal fun SearchPullIcon(pull: PullSearchState, motion: MenuMotion, modifier: Modifier = Modifier) {
-    val visible by remember(pull, motion) {
-        derivedStateOf { pull.sharedIcon && (pull.tracking || motion.visible) && motion.progress < SearchIconLanding }
-    }
-    if (!visible) return
+internal fun SearchField(
+    viewModel: SearchViewModel, scope: SearchScope, enabled: Boolean, motion: MenuMotion,
+    pull: PullSearchState?, modifier: Modifier = Modifier,
+) {
+    val query by viewModel.query(scope).collectAsStateWithLifecycle()
     val appearance = LocalAppearance.current
-    val strength = VectorMotionSpec.strength(appearance)
-    if (strength == 0f && !pull.tracking) return
     val pulse = remember { Animatable(1f) }
-    val armsAtEntry = remember { pull.armCount }
-    LaunchedEffect(pull.armCount) {
-        if (pull.armCount != armsAtEntry && strength > 0f) {
-            pulse.animateTo(VectorMotionSpec.pressScale(.86f, appearance), VectorMotionSpec.press(true, appearance))
+    val startCount = remember { pull?.armCount }
+    LaunchedEffect(pull?.armCount) {
+        if (pull?.armCount != startCount && VectorMotionSpec.strength(appearance) > 0f) {
+            pulse.animateTo(VectorMotionSpec.pressScale(.92f, appearance), VectorMotionSpec.press(true, appearance))
             pulse.animateTo(1f, VectorMotionSpec.press(false, appearance))
         }
     }
-    var origin by remember { mutableStateOf(Offset.Zero) }
+    fun expansion() = if (pull?.sharedIcon == true) (motion.progress / SearchArmedProgress).coerceIn(0f, 1f) else 1f
     MusicPalette {
-        Box(modifier.fillMaxSize().safeDrawingPadding().padding(top = 8.dp), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.size(38.dp).onGloballyPositioned { origin = it.boundsInRoot().center }
-                .testTag("search_pull_icon").graphicsLayer {
-                    val approach = (motion.progress / SearchArmedProgress).coerceIn(0f, 1f)
-                    val flight = VectorMotionSpec.searchCascadePhase(motion.progress, 83, (410 * SearchIconLanding).toInt())
-                    val destination = pull.iconTarget ?: origin
-                    translationX = (destination.x - origin.x) * flight
-                    translationY = (destination.y - origin.y) * flight
-                    alpha = approach
-                    val size = 1f - .35f * (1f - approach) * strength
-                    scaleX = size * pulse.value
-                    scaleY = scaleX
-                }, contentAlignment = Alignment.Center) {
-                val fill = composerControlSurface()
-                Box(Modifier.fillMaxSize().graphicsLayer {
-                    alpha = 1f - VectorMotionSpec.searchCascadePhase(motion.progress, 84, 260)
-                }.background(fill, composerControlShape()))
-                DesignIcon(Icons.Default.Search, null, Modifier.size(18.dp), tint = DefaultDesign.colors.secondary)
+        BoxWithConstraints(modifier, contentAlignment = Alignment.TopCenter) {
+            val width = maxWidth
+            val topInset = WindowInsets.safeDrawing.getTop(LocalDensity.current)
+            val field = (if (pull?.sharedIcon == true) Modifier else Modifier.menuItemReveal(
+                motion, VectorMotionSpec.strength(appearance), 30, 165, horizontal = 0, vertical = 7, scaleFrom = .96f
+            )).layout { measurable, constraints ->
+                val min = 40.dp.roundToPx()
+                val available = width.roundToPx()
+                val current = (min + (available - min) * expansion()).toInt().coerceIn(0, available)
+                val placeable = measurable.measure(constraints.copy(minWidth = current, maxWidth = current))
+                layout(current, placeable.height) { placeable.place(0, 0) }
+            }.graphicsLayer {
+                val p = motion.progress
+                if (pull?.sharedIcon == true) {
+                    val finalTop = 8.dp.toPx() + topInset.toFloat()
+                    val shift = VectorMotionSpec.menuCascadePhase(p, (SearchArmedProgress * 340).toInt(), 240)
+                    translationY = (pull.headerBottom + 4.dp.toPx() - finalTop) * (1f - shift)
+                    alpha = (expansion() * 4f).coerceIn(0f, 1f)
+                    scaleX = pulse.value
+                    scaleY = pulse.value
+                }
             }
+            DefaultInput(query, { viewModel.query(scope, it) },
+                if (scope == SearchScope.Music) "Search music" else "Search anything…",
+                field.clip(DefaultDesign.controlShape).testTag(if (enabled) "search_input" else "search_pull_icon"),
+                enabled = enabled, framed = false,
+                leadingContent = {
+                    DesignIcon(Icons.Default.Search, null, Modifier.fillMaxSize().graphicsLayer {
+                        translationX = (-3.dp.toPx()) * (1f - expansion())
+                    }, tint = DefaultDesign.colors.secondary)
+                },
+                trailing = if (enabled && query.isNotEmpty()) ({
+                    DefaultIconControl(Icons.Default.Close, "Clear search", { viewModel.query(scope, "") }, quiet = true)
+                }) else null,
+                surface = composerControlSurface(), shape = DefaultDesign.controlShape,
+                textOpacity = { ((expansion() - .28f) / .72f).coerceIn(0f, 1f) })
         }
     }
 }

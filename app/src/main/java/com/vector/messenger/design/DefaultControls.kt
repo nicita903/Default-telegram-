@@ -39,6 +39,7 @@ import com.vector.messenger.feature.LocalAppearance
 fun DefaultIconControl(
     icon: ImageVector, description: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true, emphasized: Boolean = false, quiet: Boolean = false,
+    iconContent: (@Composable (androidx.compose.ui.graphics.Color) -> Unit)? = null,
 ) {
     val colors = DefaultDesign.colors
     val interaction = remember { MutableInteractionSource() }
@@ -55,7 +56,9 @@ fun DefaultIconControl(
         .then(if (quiet) Modifier.background(fill.value) else Modifier.drawBehind { drawRect(fill.value) })
         .border(1.dp, if (focused) ink else Color.Transparent, DefaultDesign.controlShape)
         .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, description, Modifier.size(21.dp), tint = if (!enabled) colors.secondary.copy(alpha = .5f) else if (emphasized) colors.onAccent else colors.text)
+        val tint = if (!enabled) colors.secondary.copy(alpha = .5f) else if (emphasized) colors.onAccent else colors.text
+        if (iconContent == null) Icon(icon, description, Modifier.size(21.dp), tint = tint)
+        else Box(Modifier.size(21.dp).semantics { contentDescription = description }) { iconContent(tint) }
     }
 }
 
@@ -107,13 +110,15 @@ fun DefaultInput(
     shape: androidx.compose.ui.graphics.Shape = DefaultDesign.inputShape,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     leadingContent: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
+    textOpacity: () -> Float = { 1f },
 ) {
     val colors = DefaultDesign.colors
     var focused by remember { mutableStateOf(false) }
     val frame by animateColorAsState(if (focused) colors.accent else colors.line, VectorMotionSpec.feedback(LocalAppearance.current), label = "Input focus")
     BasicTextField(
         value, onValueChange, singleLine = singleLine, maxLines = maxLines,
-        keyboardOptions = keyboardOptions,
+        keyboardOptions = keyboardOptions, enabled = enabled,
         textStyle = MaterialTheme.typography.bodyLarge.merge(TextStyle(color = colors.text)),
         cursorBrush = SolidColor(colors.accent),
         modifier = modifier.onFocusChanged { focused = it.isFocused }.semantics { contentDescription = placeholder },
@@ -123,7 +128,8 @@ fun DefaultInput(
                 if (leadingContent != null) {
                     Box(Modifier.padding(start = 14.dp).size(18.dp), contentAlignment = Alignment.Center) { leadingContent() }
                 } else leadingIcon?.let { Icon(it, null, Modifier.padding(start = 14.dp).size(18.dp), tint = colors.secondary) }
-                Box(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp)
+                    .graphicsLayer { alpha = textOpacity() }, contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) Text(placeholder, color = colors.secondary, style = MaterialTheme.typography.bodyLarge)
                     editor()
                 }

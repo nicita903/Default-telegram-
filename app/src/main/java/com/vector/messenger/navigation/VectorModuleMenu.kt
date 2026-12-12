@@ -277,7 +277,7 @@ private fun ModuleMenuContent(
 
 private class TileGeometry(var bounds: Rect? = null)
 
-private fun Modifier.menuItemReveal(
+internal fun Modifier.menuItemReveal(
     motion: MenuMotion, strength: Float, start: Int, end: Int,
     horizontal: Int = -12, vertical: Int = 6, scaleFrom: Float = 1f,
     press: State<Float>? = null, tile: Boolean = false,

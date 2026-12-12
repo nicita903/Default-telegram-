@@ -161,7 +161,10 @@ fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> U
     val state = remember { MutableTransitionState(false) }
     state.targetState = visible
     val transition = updateTransition(state, label = "Floating workspace")
-    val progress by transition.animateFloat(transitionSpec = { tween(VectorMotionSpec.duration(240, settings), easing = FastOutSlowInEasing) }, label = "Workspace visibility") { if (it) 1f else 0f }
+    val progress by transition.animateFloat(transitionSpec = {
+        if (borderlessForm) VectorMotionSpec.menuTravel(targetState, 1f, settings)
+        else tween(VectorMotionSpec.duration(240, settings), easing = FastOutSlowInEasing)
+    }, label = "Workspace visibility") { if (it) 1f else 0f }
     if (state.currentState || state.targetState) {
         DefaultFloatingOverlay(onDismiss = { if (visible) (onBack ?: onDismiss)() }, transitionProgress = progress) {
             val density = LocalDensity.current

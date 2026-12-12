@@ -77,9 +77,9 @@ class UnifiedSettingsUiTest {
         compose.waitForIdle()
     }
 
-    @Test fun settingsSearchOpensTheRelocatedControl() {
+    @Test fun settingsSearchStaysAvailableFromSettings() {
         compose.onNodeWithContentDescription("Open navigation").performClick()
-        compose.onNodeWithText("Search").performClick()
+        compose.onNodeWithTag("menu_settings_sounds").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Search settings").performClick()
         compose.onNodeWithText("Search settings…").performTextInput("ringback")
         compose.onNodeWithText("Call sound effects").performClick()
@@ -88,6 +88,7 @@ class UnifiedSettingsUiTest {
 
     @Test fun musicAndContactsUseTheSameInputAndPreserveGeneralState() {
         openSearch()
+        compose.onNodeWithContentDescription("Search settings").assertDoesNotExist()
         val input = compose.onNodeWithTag("search_input")
         val before = input.fetchSemanticsNode().boundsInRoot
         input.performTextInput("unified-search-fixture")
@@ -101,9 +102,9 @@ class UnifiedSettingsUiTest {
         systemBack()
         input.assertTextEquals("unified-search-fixture")
         compose.onNodeWithTag("search_new_chat").performClick().assertIsSelected()
-        compose.onNodeWithTag("search_contacts").assertIsDisplayed()
-        if (imeVisible()) systemBack()
-        systemBack()
+        compose.onNodeWithTag("search_results").assertIsDisplayed()
+        compose.onNodeWithTag("search_contacts").assertDoesNotExist()
+        compose.onNodeWithTag("search_new_chat").performClick().assertIsNotSelected()
         input.assertTextEquals("unified-search-fixture")
         compose.onNodeWithContentDescription("Clear search").performClick()
         compose.onNodeWithText("Search anything…").assertIsDisplayed()
@@ -135,7 +136,7 @@ class UnifiedSettingsUiTest {
         compose.onNodeWithContentDescription("New chat").assertDoesNotExist()
         openSearch()
         compose.onNodeWithTag("search_new_chat").performClick()
-        compose.onNodeWithTag("search_contacts").performScrollToNode(hasText(title))
+        compose.onNodeWithTag("search_results").performScrollToNode(hasText(title))
         compose.onNode(hasText(title) and hasClickAction()).performClick()
         compose.onNodeWithTag("search_layer").assertDoesNotExist()
         compose.onNodeWithTag("message_composer").assertIsDisplayed()
@@ -193,6 +194,9 @@ class UnifiedSettingsUiTest {
         val appearance = settings.appearance.value
         org.junit.Assume.assumeTrue(appearance.pullSearch && appearance.dismissSearch)
         val list = compose.onNodeWithTag("chat_list")
+        val header = compose.onNodeWithTag("header_gesture_surface")
+        val headerBefore = header.fetchSemanticsNode().boundsInRoot
+        val listBefore = list.fetchSemanticsNode().boundsInRoot
         val threshold = with(compose.density) { appearance.pullDistance.dp.toPx() }
         list.performTouchInput {
             val start = androidx.compose.ui.geometry.Offset(center.x, height * .20f)
@@ -205,6 +209,8 @@ class UnifiedSettingsUiTest {
             moveBy(androidx.compose.ui.geometry.Offset(0f, threshold * 1.45f))
         }
         compose.onNodeWithTag("search_pull_icon").assertIsDisplayed()
+        org.junit.Assert.assertEquals(headerBefore, header.fetchSemanticsNode().boundsInRoot)
+        org.junit.Assert.assertTrue(list.fetchSemanticsNode().boundsInRoot.top > listBefore.top)
         compose.onNodeWithTag("search_input").assertDoesNotExist()
         Thread.sleep(210)
         list.performTouchInput { up() }
@@ -224,7 +230,11 @@ class UnifiedMenuScrollingTest {
         val repository = object : com.vector.core.ChatRepository by com.vector.core.demo.DemoChatRepository() {
             override val chats = kotlinx.coroutines.flow.MutableStateFlow((1L..60L).map {
                 com.vector.core.Chat(it, "Fixture contact $it", "Fixture preview", "12:00")
-            })
+            } + listOf(
+                com.vector.core.Chat(61, "Fixture group", "", "", kind = com.vector.core.ChatKind.Group),
+                com.vector.core.Chat(62, "Fixture channel", "", "", kind = com.vector.core.ChatKind.Channel),
+            ))
+            override val messages = kotlinx.coroutines.flow.MutableStateFlow(emptyList<com.vector.core.Message>())
         }
         compose.setContent {
             val context = androidx.compose.ui.platform.LocalContext.current.applicationContext
@@ -244,10 +254,27 @@ class UnifiedMenuScrollingTest {
         val row = compose.onNodeWithText("Fixture contact 25")
         val position = row.fetchSemanticsNode().boundsInRoot.top
         compose.onNodeWithTag("search_new_chat").performClick()
-        compose.onNodeWithTag("search_contacts").assertIsDisplayed()
+        compose.onNodeWithTag("search_results").assertIsDisplayed()
         compose.onNodeWithTag("search_new_chat").performClick()
         org.junit.Assert.assertEquals(position, row.fetchSemanticsNode().boundsInRoot.top, 1f)
         compose.onNodeWithTag("search_input").assertTextEquals("Fixture")
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithText("Fixture contact 1").assertIsDisplayed()
+        val filters = listOf("All", "People", "Groups", "Messages").map {
+            compose.onNodeWithText(it).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        }
+        filters.forEach {
+            org.junit.Assert.assertEquals(filters.first().width, it.width, 1f)
+            org.junit.Assert.assertEquals(filters.first().height, it.height, 1f)
+        }
+        filters.zipWithNext().map { (left, right) -> right.left - left.right }.let { gaps ->
+            gaps.forEach { org.junit.Assert.assertEquals(gaps.first(), it, 1f) }
+        }
+        compose.onNodeWithText("Conversations").assertDoesNotExist()
+        compose.onNodeWithText("Groups").performClick().assertIsSelected()
+        compose.onNodeWithText("Fixture group").assertIsDisplayed()
+        compose.onNodeWithText("Fixture contact 1").assertDoesNotExist()
+        compose.onNodeWithText("Fixture channel").assertDoesNotExist()
     }
 
     @Test fun seekingHoldsTheRequestedPositionWhilePlaybackCatchesUp() {

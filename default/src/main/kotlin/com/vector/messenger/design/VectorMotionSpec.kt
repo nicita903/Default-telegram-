@@ -45,8 +45,6 @@ object VectorMotionSpec {
         return (fadeIn(transition(settings)) + slideInHorizontally(transition(settings)) { (sign * it / 12 * strength(settings)).toInt() }) togetherWith
             (fadeOut(exit(settings)) + slideOutHorizontally(exit(settings)) { (-sign * it / 12 * strength(settings)).toInt() })
     }
-    fun searchScopeTravel(distance: Float, settings: AppearanceSettings): FiniteAnimationSpec<Float> =
-        tween(duration((240 * distance).toInt().coerceAtLeast(80), settings), easing = FastOutSlowInEasing)
     fun searchEnter(settings: AppearanceSettings) = fadeIn(transition(settings)) + slideInVertically(transition(settings)) { (it / 10 * strength(settings)).toInt() }
     fun searchExit(settings: AppearanceSettings) = fadeOut(exit(settings)) + slideOutVertically(exit(settings)) { (it * strength(settings)).toInt() }
     fun menuEnter(settings: AppearanceSettings) = fadeIn(transition(settings))
@@ -54,14 +52,6 @@ object VectorMotionSpec {
     fun menuTravel(opening: Boolean, distance: Float, settings: AppearanceSettings): FiniteAnimationSpec<Float> =
         tween(duration(((if (opening) 340 else 240) * distance).toInt().coerceAtLeast(70), settings),
             easing = FastOutSlowInEasing)
-    fun searchTravel(opening: Boolean, distance: Float, velocity: Float, settings: AppearanceSettings): FiniteAnimationSpec<Float> {
-        val towardTarget = (if (opening) velocity else -velocity).coerceIn(0f, 4f)
-        val millis = ((if (opening) 410 else 310) * distance / (1f + .14f * towardTarget)).toInt()
-        return tween(duration(millis.coerceAtLeast(if (distance > .35f) 155 else 95), settings),
-            easing = if (towardTarget > .45f) LinearOutSlowInEasing else FastOutSlowInEasing)
-    }
-    fun searchCascadePhase(progress: Float, startMillis: Int, endMillis: Int): Float =
-        menuCascadePhase(progress * 410f / 340f, startMillis, endMillis)
     fun menuSettings(opening: Boolean, settings: AppearanceSettings): FiniteAnimationSpec<Float> =
         tween(duration(if (opening) 320 else 260, settings), easing = FastOutSlowInEasing)
     fun screenEnter(settings: AppearanceSettings, backwards: Boolean = false) = fadeIn(transition(settings)) +

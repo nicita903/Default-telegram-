@@ -307,6 +307,7 @@ internal fun ComposerControl(
     emphasized: Boolean = false, inset: () -> androidx.compose.ui.unit.Dp = { 6.dp },
     onLongClick: (() -> Unit)? = null, customColor: Long? = null, animateIcon: Boolean = false,
     label: String? = null, modifier: Modifier = Modifier, selectedSurface: Boolean = false, stackedLabel: Boolean = false,
+    shape: androidx.compose.ui.graphics.Shape = composerControlShape(),
 ) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
@@ -324,7 +325,7 @@ internal fun ComposerControl(
         enabled = enabled, role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = 6.dp)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-            .clip(composerControlShape()).background(fill.value), contentAlignment = Alignment.Center) {
+            .clip(shape).background(fill.value), contentAlignment = Alignment.Center) {
             val iconSize = when (settings.composer.buttonSize) { 0 -> 18.dp; 2 -> 22.dp; else -> 20.dp }
             val tint = when {
                 !enabled -> colors.secondary.copy(alpha = .5f)

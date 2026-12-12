@@ -19,6 +19,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.animation.core.animateFloatAsState
+import com.vector.messenger.design.spatialBackdropBlur
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -78,17 +82,14 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val settingsNav = controllers.getValue(AppModule.Settings)
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var settingsDestination by rememberSaveable { mutableStateOf<String?>(null) }
-    var returnToSearch by rememberSaveable { mutableStateOf(false) }
     var menu by rememberSaveable { mutableStateOf(false) }
     val menuMotion = rememberMenuMotion(menu)
     val menuCoversScreen = menu || menuMotion.visible || menuMotion.moving
     val menuScrollPosition = rememberSaveable { mutableIntStateOf(0) }
     var menuViewport by remember { mutableStateOf(IntSize.Zero) }
     var tileOrigin by remember { mutableStateOf<MenuTileOrigin?>(null) }
-    fun openSettings(destination: String, fromSearch: Boolean = false) = leaveProfileEditor {
-        if (fromSearch) tileOrigin = null
+    fun openSettings(destination: String) = leaveProfileEditor {
         settingsDestination = destination
-        returnToSearch = fromSearch
         profileOpen = false
         menu = false
         settingsOpen = true
@@ -98,7 +99,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         if (previous == null || previous == Routes.Settings || !settingsNav.popBackStack()) {
             settingsDestination = null
             settingsOpen = false
-            menu = !returnToSearch
+            menu = true
         }
     }
     val nav = if (settingsOpen) settingsNav else if (profileOpen) profileNav else controllers.getValue(displayedModule)
@@ -109,12 +110,12 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val settingsSearching = settingsOpen && route == SettingsRoutes.Search
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchScopeName by rememberSaveable { mutableStateOf(SearchScope.Chats.name) }
-    val searchScope = SearchScope.valueOf(searchScopeName)
+    val searchScope = SearchScope.entries.firstOrNull { it.name == searchScopeName } ?: SearchScope.Chats
     val searchVisible = !settingsOpen && !profileOpen && searchOpen && !conversation
     val searchMotion = rememberMenuMotion(searchVisible, verticalSearch = true)
     val searchPull = remember(searchMotion) {
         PullSearchState(searchMotion::preview, { velocity -> searchMotion.finishDrag(velocity) },
-            searchMotion::cancelDrag, searchMotion::armSearch)
+            searchMotion::cancelDrag, searchMotion::armSearch, { searchMotion.progress })
     }
     val searchOwnsInput = searchVisible
     val searchCoversScreen = searchVisible || searchMotion.visible || searchMotion.moving
@@ -156,6 +157,11 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     }
     LaunchedEffect(entry?.id, contact?.userId, chatStatus.session) { if (conversation && chatStatus.live) chats.observePresence(contact?.userId) }
     val gesture = remember { VectorGestureController() }
+    val blurStrength = VectorMotionSpec.strength(appearance)
+    val searchBlur = animateFloatAsState(if (searchPull.tracking && searchMotion.searchActivated) .36f else 0f,
+        VectorMotionSpec.transition(appearance), label = "Search blur")
+    val menuBlur = animateFloatAsState(if (gesture.activated) .36f else 0f,
+        VectorMotionSpec.transition(appearance), label = "Menu blur")
     val exclusions = remember { GestureExclusions() }
     val touchExploration = rememberTouchExplorationEnabled()
     val floatingInterface = com.vector.messenger.design.floatingInterfaceOpen()
@@ -231,7 +237,17 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 }, onPreviewEnd = menuMotion::cancelDrag)
         Box(Modifier.fillMaxSize().then(openGesture)) {
             Scaffold(
-                modifier = Modifier.menuBackdrop(menuMotion, searchMotion)
+                modifier = Modifier.menuBackdrop(menuMotion, searchMotion) { searchPull.sharedIcon }
+                    .spatialBackdropBlur {
+                        val searchProgress = if (searchPull.sharedIcon)
+                            ((searchMotion.progress - SearchArmedProgress) / (1f - SearchArmedProgress)).coerceAtLeast(0f)
+                        else searchMotion.progress
+                        val menuProgress = VectorMotionSpec.menuSpatialPhase(menuMotion.progress)
+                        val searchTravel = VectorMotionSpec.menuSpatialPhase(searchProgress)
+                        // The backdrop is outside the viewport once either spatial transition finishes.
+                        if (menuProgress >= 1f || searchTravel >= 1f) 0f
+                        else blurStrength * maxOf(menuBlur.value, searchBlur.value, menuProgress, searchTravel)
+                    }
                     .testTag("module_foreground")
                     .then(if (menuCoversScreen || searchVisible) Modifier.clearAndSetSemantics {} else Modifier)
                     .then(if (menu || (!menuMotion.dragging && menuMotion.visible) ||
@@ -290,7 +306,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     Modifier.excludeModuleGestures(), quiet = true)
                             } else {
                                 DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
-                                    Modifier.excludeModuleGestures(), quiet = true)
+                                    Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
                             }
                         },
                         trailing = {
@@ -318,7 +334,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                 nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }
                             }, Modifier.excludeModuleGestures(), quiet = true)
                             else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
-                                Modifier.excludeModuleGestures(), quiet = true)
+                                Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
                         },
                         titleModifier = Modifier.moduleGestureSurface(gesture, ModuleGestureSurface.Header).testTag("header_gesture_surface"),
                     )
@@ -332,6 +348,11 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 ) else padding
                 CompositionLocalProvider(LocalConversationHeaderInset provides if (overlayHeader) padding.calculateTopPadding() else 0.dp) {
                 Box(Modifier.fillMaxSize().padding(bodyPadding).consumeWindowInsets(padding)
+                    .onGloballyPositioned {
+                        if (!overlayHeader && searchMotion.progress == 0f && menuMotion.progress == 0f) {
+                            searchPull.headerBottom = it.boundsInRoot().top
+                        }
+                    }
                     .moduleGestureSurface(gesture, ModuleGestureSurface.Content).testTag("module_gesture_surface")) {
                     if (settingsOpen) {
                         holder.SaveableStateProvider(AppModule.Settings.name) {
@@ -366,8 +387,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 }
             }
             }
-            // Feedback overlay for the same gesture: it consumes no pointer input and sets no semantics.
-            AuroraGestureCue(gesture.state, gesture.direction, appearance.hold)
             // System Back pops an internal screen first, then visit history. At the first root Android exits.
             BackHandler(enabled = !menu && (settingsOpen || profileOpen || searchVisible || transientChats || nav.previousBackStackEntry != null || navigation.history.canGoBack)) {
                 if (settingsOpen) {
@@ -404,7 +423,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     }
         SearchOverlay(searchVisible, searchVisible && !menu && !floatingInterface,
             search, searchScope, { searchScopeName = it.name }, ::closeSearch,
-            onSettings = { openSettings(SettingsRoutes.Search, fromSearch = true) },
             onOpen = ::startConversation,
             onCreated = { chat, notice ->
                 chats.rememberSearchedChat(chat)
@@ -417,7 +435,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 transientChats = false
                 navigation.select(AppModule.Music)
             })
-        SearchPullIcon(searchPull, searchMotion, Modifier.zIndex(2f))
+        if (searchVisible || (searchMotion.visible && (searchPull.sharedIcon || searchMotion.searchActivated))) {
+            SearchField(search, searchScope, searchVisible && !menu && !floatingInterface, searchMotion, searchPull,
+                Modifier.zIndex(1f).fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp))
+        }
         VectorModuleMenu(
             menu, navigation.module, onDismiss = { menu = false },
             onSelect = { module ->

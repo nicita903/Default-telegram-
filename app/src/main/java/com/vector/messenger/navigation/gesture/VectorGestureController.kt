@@ -41,6 +41,8 @@ class VectorGestureController {
     var direction by mutableStateOf<VectorGestureDirection?>(null)
         internal set
     val activated get() = state == VectorGestureState.Activated
+    internal var iconPull by mutableFloatStateOf(0f)
+    internal var activations by mutableIntStateOf(0)
 }
 
 enum class ModuleGestureSurface { Header, Content }
@@ -163,6 +165,7 @@ fun Modifier.vectorModuleGestures(
                         previousPreviewX = latestX
                         preview(0f)
                         publish()
+                        controller.activations++
                         if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
                 }
@@ -194,6 +197,8 @@ fun Modifier.vectorModuleGestures(
                         }
                         val dy = change.position.y - start.y
                         machine.move(dx, dy)
+                        controller.iconPull = if (machine.direction == VectorGestureDirection.Right)
+                            (dx / thresholds.distance).coerceIn(0f, 1f) else 0f
                         publish()
                         if (machine.state == VectorGestureState.Cancelled) break
                         if (!change.pressed) {
@@ -232,6 +237,7 @@ fun Modifier.vectorModuleGestures(
                     machine.reset()
                     controller.state = VectorGestureState.Idle
                     controller.direction = null
+                    controller.iconPull = 0f
                     publish()
                 }
             }
