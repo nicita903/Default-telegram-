@@ -162,7 +162,8 @@ fun DefaultActionMenu(open: Boolean, onDismiss: () -> Unit, offset: androidx.com
         RegisterFloatingBackdrop()
         AnimatedVisibility(visibleState = visible, enter = VectorMotionSpec.contextEnter(settings), exit = VectorMotionSpec.contextExit(settings)) {
         CompositionLocalProvider(LocalFloatingContent provides true) {
-        Box(Modifier.widthIn(min = 164.dp, max = 240.dp)) {
+        val surface = if (DefaultDesign.colors.isWhite) Modifier.glassSurface(DefaultDesign.menuShape) else Modifier
+        Box(Modifier.widthIn(min = 164.dp, max = 240.dp).then(surface)) {
             Column(Modifier.padding(4.dp)) { content() }
         }
         }

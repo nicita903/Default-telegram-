@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.StateFlow
 
 // Console remains a legacy decoding token only; it is never offered as an interface.
 enum class InterfaceStyle { Console, AuroraGlass, Standard }
+enum class AppTheme { Dark, White }
 enum class AppBackground { Default, Amoled, Graphite, Midnight, Carbon, Obsidian, Aurora, Custom }
 enum class WallpaperKind { Default, Black, Solid, Gradient, Dots, Lines, Grid, Image }
 enum class ComposerStyle { Adaptive, Message }
@@ -61,6 +62,7 @@ data class AppearanceSettings(
     val transparency: Int = 2, val hapticStrength: Int = 2,
     val incomingBubble: Long? = null, val outgoingBubble: Long? = null, val incomingText: Long? = null, val outgoingText: Long? = null,
     val messageSp: Int? = null, val bubbleOpacity: Int? = null, val composer: ComposerAppearance = ComposerAppearance(),
+    val theme: AppTheme = AppTheme.Dark,
 )
 
 /** Shared bounds for loading and live updates: malformed configuration cannot disable navigation. */
@@ -87,13 +89,21 @@ fun AppearanceSettings.resetChatAppearance() = copy(wallpaper = ChatWallpaper(),
 fun AppearanceSettings.wallpaperFor(qualifiedChat: String?) = qualifiedChat?.let(chatWallpapers::get) ?: wallpaper
 /** Reset presentation only: gestures, Pressure Hold configuration and per-chat overrides are retained. */
 fun AppearanceSettings.resetPersonalization() = copy(accent = 0, customAccent = null, appBackground = AppBackground.Default,
-    customBackground = 0xFF121316, amoledBlack = false, interfaceStyle = InterfaceStyle.AuroraGlass, wallpaper = ChatWallpaper(),
+    customBackground = 0xFF121316, amoledBlack = false, interfaceStyle = InterfaceStyle.AuroraGlass, wallpaper = ChatWallpaper(), theme = AppTheme.Dark,
     messageTextSize = 1, bubbleCorners = 1, bubbleTint = 1, chatDensity = 1, transparency = 2, hapticStrength = 2,
     typeScale = 100, compact = true, glassBlur = 2, reducedMotion = false, intensity = 100, haptics = true,
     incomingBubble = null, outgoingBubble = null, incomingText = null, outgoingText = null, messageSp = null, bubbleOpacity = null, composer = ComposerAppearance())
 
 fun AppearanceSettings.respectingSystemMotion(animationsEnabled: Boolean) =
     copy(reducedMotion = reducedMotion || !animationsEnabled)
+
+// White has its own canvas. Retain the saved Dark background while White is selected.
+val AppearanceSettings.canvasBackground: AppBackground
+    get() = when {
+        theme == AppTheme.White -> if (appBackground == AppBackground.Aurora) AppBackground.Aurora else AppBackground.Default
+        amoledBlack -> AppBackground.Amoled
+        else -> appBackground
+    }
 
 val LocalAppearance = staticCompositionLocalOf { AppearanceSettings() }
 

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.vector.messenger.R
 import com.vector.messenger.feature.LocalAppearance
 
@@ -132,24 +133,45 @@ fun DefaultFloatingOverlay(onDismiss: () -> Unit, transitionProgress: Float? = n
 private fun ConfigureFloatingWindow(progress: Float? = null) {
     val settings = LocalAppearance.current
     val available = backdropBlurAvailable()
+    val colors = DefaultDesign.colors
+    val white = colors.isWhite
+    val windowTint = remember { ColorDrawable(android.graphics.Color.WHITE) }
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(window) {
             val frames = window?.let { com.vector.messenger.performance.WindowFrameMetrics.attach(it, "floating") }
             onDispose { frames?.close() }
         }
-        DisposableEffect(window, settings.reducedMotion, settings.intensity, available, progress != null) {
+        DisposableEffect(window, settings.reducedMotion, settings.intensity, available, progress != null, white) {
             window?.apply {
-                setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+                setBackgroundDrawable(if (white) windowTint else ColorDrawable(android.graphics.Color.TRANSPARENT))
                 addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
                 attributes = attributes.apply {
-                    dimAmount = if (available) .48f else .78f
+                    dimAmount = if (white) .06f else if (available) .48f else .78f
                     windowAnimations = if (progress != null || VectorMotionSpec.strength(settings) == 0f) 0 else R.style.DefaultFloatingWindowAnimation
                 }
                 if (progress != null) setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
             onDispose { /* The window is dismissed by Compose; no retained overlay or job. */ }
         }
-        SideEffect { if (progress != null && window != null) window.attributes = window.attributes.apply { dimAmount = (if (available) .40f else .68f) * progress } }
+        DisposableEffect(window, white) {
+            val controller = window?.takeIf { white }?.let { WindowCompat.getInsetsController(it, it.decorView) }
+            val status = controller?.isAppearanceLightStatusBars
+            val navigation = controller?.isAppearanceLightNavigationBars
+            controller?.isAppearanceLightStatusBars = true
+            controller?.isAppearanceLightNavigationBars = true
+            onDispose {
+                if (controller != null && status != null && navigation != null) {
+                    controller.isAppearanceLightStatusBars = status
+                    controller.isAppearanceLightNavigationBars = navigation
+                }
+            }
+        }
+        SideEffect {
+            if (white) windowTint.alpha = (255 * (if (available) .86f else .97f) * (progress ?: 1f)).toInt()
+            if (progress != null && window != null) window.attributes = window.attributes.apply {
+                dimAmount = (if (white) .06f else if (available) .40f else .68f) * progress
+            }
+        }
  }
 
 /** Retains the modal through its exit transition; the shared backdrop follows the same clock. */
@@ -199,7 +221,7 @@ fun DefaultFloatingWorkspace(visible: Boolean, title: String, onDismiss: () -> U
                             translationY = if (origin == null) with(density) { 12.dp.toPx() } * (1f - progress) else 0f
                         }.clip(RoundedCornerShape(24.dp))
                         .background(if (borderlessForm) androidx.compose.ui.graphics.Color.Transparent
-                            else if (settings.amoledBlack) colors.panel else colors.panel.copy(alpha = if (LocalFlatSurfaces.current) 1f else .94f))) {
+                            else if (!colors.isWhite && settings.amoledBlack) colors.panel else colors.panel.copy(alpha = if (LocalFlatSurfaces.current) 1f else .94f))) {
                         Box(Modifier.matchParentSize().clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { })
                         Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
                         if (!borderlessForm) Box(Modifier.fillMaxWidth().height(24.dp).pointerInput(Unit) {

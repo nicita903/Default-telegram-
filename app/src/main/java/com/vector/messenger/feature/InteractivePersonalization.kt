@@ -98,6 +98,10 @@ import kotlinx.coroutines.launch
             }
         }
         item("chat-background") {
+            AppearanceThemeSelector(a.theme) { theme ->
+                vm.appearance { it.copy(theme = theme) }
+                vm.personalization.flush()
+            }
             SettingsHeading("Chat background")
             val presets = listOf("Default" to ChatWallpaper(), "AMOLED" to ChatWallpaper(WallpaperKind.Black, dim = 0),
                 "Graphite" to ChatWallpaper(WallpaperKind.Solid, 0xFF121316), "Midnight" to ChatWallpaper(WallpaperKind.Solid, 0xFF0B1220),
@@ -179,6 +183,7 @@ import kotlinx.coroutines.launch
             CompactSettingsRow("Other appearance settings", if (general) "Hide" else "Show", icon = SettingsIcons.Controls) { general = !general }
             if (general) {
                 Row(Modifier.horizontalScroll(rememberScrollState())) { AppBackground.entries.forEach { preset -> DefaultAction(preset.name, { if (preset == AppBackground.Custom) colorKey = "app" else vm.appearance { it.copy(appBackground = preset, amoledBlack = preset == AppBackground.Amoled) } }, compact = true) } }
+                if (a.theme == AppTheme.White) SettingsNote("White uses a white canvas. Aurora adds a subtle tint. Other application backgrounds apply in Dark.")
                 SettingsSegments("Glass surfaces", listOf("Off", "Subtle", "Standard"), if (a.interfaceStyle != InterfaceStyle.AuroraGlass) 0 else a.transparency) { n -> vm.appearance { it.copy(interfaceStyle = if (n == 0) InterfaceStyle.Standard else InterfaceStyle.AuroraGlass, transparency = n) } }
                 SettingsSegments("Animations", listOf("Reduced", "Default"), if (a.reducedMotion) 0 else 1) { n -> vm.appearance { it.copy(reducedMotion = n == 0, intensity = if (n == 0) 35 else 100) } }
                 SettingsValueSlider("Interface text size", "${a.typeScale}%", a.typeScale - 85, 46) { n -> vm.appearance { it.copy(typeScale = 85 + n) } }
@@ -205,6 +210,10 @@ import kotlinx.coroutines.launch
         if (target == "chat") vm.appearance { it.resetChatAppearance() } else if (target == "composer") c { ComposerAppearance() } else vm.resetAppearance()
         vm.personalization.flush(); vm.cleanupWallpapers(); reset = null
     } }
+}
+
+@Composable internal fun AppearanceThemeSelector(theme: AppTheme, select: (AppTheme) -> Unit) {
+    SettingsSegments("Theme", AppTheme.entries.map { it.name }, theme.ordinal) { select(AppTheme.entries[it]) }
 }
 
 private val advancedMotionSettings = setOf("distance", "hold", "pull_distance", "sensitivity", "auto_lock", "lock_visible", "lock_feedback")
@@ -258,7 +267,10 @@ private val LocalAppearanceBackdrop = staticCompositionLocalOf<AppearanceBackdro
     val a = LocalAppearance.current
     Box(Modifier.fillMaxSize().onGloballyPositioned { backdrop.origin = it.positionInRoot() }) {
         Box(Modifier.matchParentSize().drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }.background(DefaultDesign.colors.base)) {
-            if (!a.amoledBlack && a.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) AuroraField(Modifier.matchParentSize(), static = true)
+            if (a.canvasBackground == AppBackground.Aurora ||
+                a.theme == AppTheme.Dark && a.canvasBackground == AppBackground.Default) {
+                AuroraField(Modifier.matchParentSize(), static = true)
+            }
         }
         CompositionLocalProvider(LocalAppearanceBackdrop provides backdrop, content = content)
     }

@@ -356,4 +356,5 @@ internal fun ComposerControl(
     LocalAppearance.current.composer.radius?.let { RoundedCornerShape(it.dp) } ?: RoundedCornerShape(50)
 
 @Composable internal fun composerControlSurface() =
-    DefaultDesign.colors.text.copy(alpha = if (LocalAppearance.current.amoledBlack) .09f else .065f)
+    if (DefaultDesign.colors.isWhite) DefaultDesign.colors.incoming.copy(alpha = .82f)
+    else DefaultDesign.colors.text.copy(alpha = if (LocalAppearance.current.amoledBlack) .09f else .065f)

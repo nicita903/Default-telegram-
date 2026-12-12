@@ -25,7 +25,7 @@ import androidx.compose.ui.geometry.Size
     val a = LocalAppearance.current
     val c = a.composer
     val surface = c.background?.let { Color(it) } ?: DefaultDesign.colors.panel
-    val fill = surface.copy(alpha = c.opacity?.div(100f) ?: if (a.amoledBlack) 1f else .88f)
+    val fill = surface.copy(alpha = c.opacity?.div(100f) ?: if (a.canvasBackground == AppBackground.Amoled) 1f else .88f)
     val draftReveal = animateFloatAsState(if (messageEditorVisible) 1f else 0f,
         ChatMotion.geometry(a), label = "Draft appearance")
     val textHeight = animateFloatAsState(expandedTextHeight.toFloat(), ChatMotion.geometry(a), label = "Draft line height")

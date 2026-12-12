@@ -10,7 +10,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.collect
 import com.vector.messenger.calling.TelegramCallPlatform
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.messenger.design.DefaultTheme
+import com.vector.messenger.design.personalizationColors
 import com.vector.messenger.feature.ChatsViewModel
 import com.vector.messenger.feature.PreferencesViewModel
 import com.vector.messenger.feature.AuthenticationViewModel
@@ -91,6 +92,8 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val initialColors = personalizationColors(preferences.appearance.value)
+        if (initialColors.isWhite) window.setBackgroundDrawableResource(android.R.color.white)
         frameMetrics = com.vector.messenger.performance.WindowFrameMetrics.attach(window, "main")
         notifications.accept(intent)
         openedForCall = savedInstanceState == null && intent?.action in setOf(TelegramCallPlatform.OPEN, TelegramCallPlatform.ANSWER)
@@ -115,10 +118,12 @@ class MainActivity : ComponentActivity() {
             SideEffect { sounds.recording(recording.phase in setOf(com.vector.core.audio.RecordingPhase.Starting, com.vector.core.audio.RecordingPhase.Recording,
                 com.vector.core.audio.RecordingPhase.Locked, com.vector.core.audio.RecordingPhase.Finishing) || videoRecording.phase in setOf(
                     com.vector.messenger.feature.video.VideoNotePhase.Starting, com.vector.messenger.feature.video.VideoNotePhase.Recording, com.vector.messenger.feature.video.VideoNotePhase.Paused)) }
-            SideEffect {
-                // Aurora owns a single dark canvas; the system bars never switch to light icons.
+            val background = remember(appearance.theme, appearance.appBackground, appearance.customBackground, appearance.amoledBlack) {
+                personalizationColors(appearance).base
+            }
+            androidx.compose.runtime.LaunchedEffect(background) {
+                window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background.toArgb()))
                 WindowCompat.getInsetsController(window, window.decorView).apply {
-                    val background = com.vector.messenger.design.personalizationColors(appearance).base
                     isAppearanceLightStatusBars = com.vector.messenger.design.appearanceContrast(androidx.compose.ui.graphics.Color.Black, background) >=
                         com.vector.messenger.design.appearanceContrast(androidx.compose.ui.graphics.Color.White, background)
                     isAppearanceLightNavigationBars = isAppearanceLightStatusBars

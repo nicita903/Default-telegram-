@@ -38,6 +38,7 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
         json.keys().asSequence().mapNotNull { key -> runCatching { CoreIdentityCodec.chat(key); key to wallpaper(json.getJSONObject(key)) }.getOrNull() }.toMap()
     }.getOrDefault(emptyMap())
     private val mutable = MutableStateFlow(AppearanceSettings(
+        theme = AppTheme.entries.firstOrNull { it.name == prefs.getString("appearance.theme", null) } ?: AppTheme.Dark,
         interfaceStyle = runCatching { InterfaceStyle.valueOf(prefs.getString("interfaceStyle", "AuroraGlass") ?: "AuroraGlass") }.getOrDefault(InterfaceStyle.AuroraGlass),
         modules = prefs.getBoolean("modules", true), distance = prefs.getInt("distance", 28),
         hold = prefs.getInt("hold", 180), haptics = prefs.getBoolean("haptics", true),
@@ -93,6 +94,7 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
             .putBoolean("reducedMotion", next.reducedMotion).putInt("typeScale", next.typeScale)
             .putBoolean("amoledBlack", next.amoledBlack).putInt("glassBlur", next.glassBlur)
             .putString("background.app", next.appBackground.name).putLong("background.custom", next.customBackground)
+            .putString("appearance.theme", next.theme.name)
             .putInt("appearance.transparency", next.transparency).putInt("appearance.hapticStrength", next.hapticStrength)
             .putInt("message.textSize", next.messageTextSize).putInt("message.corners", next.bubbleCorners)
             .putInt("message.tint", next.bubbleTint).putInt("message.density", next.chatDensity)

@@ -110,7 +110,8 @@ private val WallpaperSaver = listSaver<ChatWallpaper, Any>(save = { listOf(it.ki
     val appearance = LocalAppearance.current
     Box(Modifier.fillMaxWidth().heightIn(min = height).padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(DefaultDesign.colors.base)
         .semantics { contentDescription = "Live conversation preview" }) {
-        if (wallpaper.kind == WallpaperKind.Default && !appearance.amoledBlack && appearance.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) {
+        if (wallpaper.kind == WallpaperKind.Default && (appearance.canvasBackground == AppBackground.Aurora ||
+                appearance.theme == AppTheme.Dark && appearance.canvasBackground == AppBackground.Default)) {
             AuroraField(Modifier.matchParentSize(), static = true)
         }
         ChatWallpaperSurface(wallpaper, Modifier.matchParentSize())

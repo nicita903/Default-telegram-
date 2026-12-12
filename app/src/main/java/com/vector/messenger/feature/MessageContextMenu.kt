@@ -285,7 +285,8 @@ private fun MenuSeparator() {Box(Modifier.fillMaxWidth().padding(horizontal=14.d
 @Composable
 internal fun MenuAction(label:String,icon:ImageVector,destructive:Boolean=false,enabled:Boolean=true,action:()->Unit) {
     val interaction=remember {MutableInteractionSource()};val pressed by interaction.collectIsPressedAsState()
-    val tint=if(destructive) Color(0xFFD28489) else DefaultDesign.colors.text
+    val tint = if (!destructive) DefaultDesign.colors.text
+        else if (DefaultDesign.colors.isWhite) MaterialTheme.colorScheme.error else Color(0xFFD28489)
     Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(if(pressed)DefaultDesign.colors.raised.copy(alpha=.65f) else Color.Transparent)
         .clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=action).padding(horizontal=16.dp,vertical=10.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {

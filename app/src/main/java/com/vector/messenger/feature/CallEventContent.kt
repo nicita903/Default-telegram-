@@ -16,7 +16,8 @@ import com.vector.messenger.calling.*
 @Composable internal fun CallEventContent(message: Message, peer: Long?, timestamp: @Composable () -> Unit) {
     val call = message.callEvent ?: return
     val unsuccessful = call.outcome in listOf("Missed","Unanswered","Declined","Disconnected")
-    val tint = if(unsuccessful) Color(0xFFD28489) else DefaultDesign.colors.accent
+    val tint = if (!unsuccessful) DefaultDesign.colors.accent
+        else if (DefaultDesign.colors.isWhite) MaterialTheme.colorScheme.error else Color(0xFFD28489)
     @Composable fun Body(click: (() -> Unit)?, enabled: Boolean, description: String) {
     Column(Modifier.widthIn(min=170.dp,max=260.dp).then(if(click!=null)Modifier.clickable(enabled=enabled,onClick=click).semantics {contentDescription=description} else Modifier),verticalArrangement=Arrangement.spacedBy(5.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {

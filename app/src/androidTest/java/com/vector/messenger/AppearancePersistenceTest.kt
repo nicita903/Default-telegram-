@@ -21,7 +21,7 @@ class AppearancePersistenceTest {
             val expected = AppearanceSettings(modules = false, distance = 48, hold = 320, haptics = false,
                 zoom = 8, speed = 125, pullSearch = false, pullDistance = 96, dismissSearch = false,
                 fastSearch = false, sensitivity = 120, autoLock = false, lockVisible = false, elastic = false,
-                compact = false, accent = 2, intensity = 75, reducedMotion = true, typeScale = 115)
+                compact = false, accent = 2, intensity = 75, reducedMotion = true, typeScale = 115, theme = AppTheme.White)
             store.update { expected }
             assertEquals(expected, store.state.value)
             store.flush()
@@ -37,6 +37,7 @@ class AppearancePersistenceTest {
             assertEquals(50, restored.state.value.speed)
             assertEquals(60, AppearanceStore(context).state.value.distance)
             assertEquals(0, AppearanceStore(context).state.value.accent)
+            assertEquals(AppTheme.White, AppearanceStore(context).state.value.theme)
         } finally { target.deleteSharedPreferences(name) }
     }
     @Test fun legacyDesignAndThemeKeysAreIgnoredRatherThanApplied() {
@@ -49,6 +50,8 @@ class AppearancePersistenceTest {
             target.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().putInt("distance", 28).commit()
             assertTrue(AppearanceStore(context).state.value.dismissSearch)
             assertEquals(AppearanceSettings(), AppearanceStore(context).state.value)
+            target.getSharedPreferences(name, Context.MODE_PRIVATE).edit().putString("appearance.theme", "invalid").commit()
+            assertEquals(AppTheme.Dark, AppearanceStore(context).state.value.theme)
             // Files written by the removed three-design, light/dark builds must not resurrect them.
             context.getSharedPreferences(name, Context.MODE_PRIVATE).edit()
                 .putString("interfaceDesign", "SoftConsole").putString("theme", "Light").commit()

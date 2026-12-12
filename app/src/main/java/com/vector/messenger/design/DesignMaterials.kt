@@ -20,6 +20,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogWindowProvider
 import com.vector.messenger.feature.LocalAppearance
+import com.vector.messenger.feature.AppBackground
+import com.vector.messenger.feature.canvasBackground
 
 /** Aurora's canvas: a single flat fill. The animated colour field is drawn separately. */
 @Composable
@@ -32,7 +34,7 @@ fun Modifier.designCanvas(color: Color? = null): Modifier {
 @Composable
 internal fun workspaceSurfaceAlpha(): Float {
     val appearance = LocalAppearance.current
-    return if (appearance.amoledBlack || appearance.interfaceStyle != com.vector.messenger.feature.InterfaceStyle.AuroraGlass) 1f
+    return if (appearance.canvasBackground == AppBackground.Amoled || appearance.interfaceStyle != com.vector.messenger.feature.InterfaceStyle.AuroraGlass) 1f
     else if (appearance.transparency == 1) .93f else GlassSolid
 }
 
@@ -60,6 +62,8 @@ fun Modifier.glassSurface(shape: Shape = DefaultDesign.panelShape): Modifier {
     val colors = DefaultDesign.colors
     if (LocalFlatSurfaces.current) return clip(shape).background(colors.panel)
     val solid = if (LocalAppearance.current.transparency == 1) .93f else GlassSolid
+    if (colors.isWhite) return clip(shape).background(colors.raised.copy(alpha = solid))
+        .border(.75.dp, colors.line.copy(alpha = .7f), shape)
     return clip(shape).drawWithCache {
         val light = Brush.linearGradient(listOf(Color.White.copy(alpha = .105f), Color.White.copy(alpha = .028f), Color.Transparent),
             start = androidx.compose.ui.geometry.Offset.Zero,

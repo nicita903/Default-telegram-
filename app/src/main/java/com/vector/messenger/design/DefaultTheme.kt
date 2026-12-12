@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
 import com.vector.messenger.feature.LocalAppearance
@@ -18,6 +19,8 @@ import com.vector.messenger.feature.InterfaceStyle
 import com.vector.messenger.feature.*
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 
 object Spacing { val small = 8.dp; val medium = 16.dp; val large = 24.dp }
 
@@ -31,6 +34,8 @@ data class DefaultColors(
     val scrim: Color = Color.Black.copy(alpha = .5f),
     val pressedAccent: Color = accent, val grid: Color = Color(0xFF06202D),
     val online: Color = Color(0xFF00E65C),
+    val incoming: Color = panel,
+    val isWhite: Boolean = false,
 )
 
 // Aurora: a near-black canvas lit by three slow colour fields; surfaces are hairline glass, never cards.
@@ -45,8 +50,23 @@ private val Aurora = DefaultColors(
 private val LocalDefaultColors = staticCompositionLocalOf { Aurora }
 @Composable fun MediaOverlayPalette(content: @Composable () -> Unit) {
     val colors = DefaultDesign.colors
-    CompositionLocalProvider(LocalDefaultColors provides colors.copy(text = Color.White, secondary = Color(0xFFE0E4EC),
-        accent = accentForSurface(colors.accent, Color(0xFF151820)), panel = Color(0xFF151820), raised = Color(0xFF202530)), content = content)
+    val media = colors.copy(text = Color.White, secondary = Color(0xFFE0E4EC),
+        accent = accentForSurface(colors.accent, Color(0xFF151820)), panel = Color(0xFF151820), raised = Color(0xFF202530),
+        isWhite = false)
+    val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+    SideEffect {
+        if (colors.isWhite && window != null) WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
+    val scheme = if (colors.isWhite) darkColorScheme(
+        primary = media.accent, onPrimary = Color.Black, surface = media.panel, onSurface = media.text,
+        onSurfaceVariant = media.secondary, background = media.mediaCanvas, onBackground = media.text,
+    ) else MaterialTheme.colorScheme
+    CompositionLocalProvider(LocalDefaultColors provides media) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }
 internal val LocalFlatSurfaces = staticCompositionLocalOf { false }
 
@@ -76,7 +96,9 @@ fun MusicPalette(enabled: Boolean = true, content: @Composable () -> Unit) {
     if (!enabled) { content(); return }
     val parent = DefaultDesign.colors
     val amoled = LocalAppearance.current.amoledBlack
-    val colors = remember(parent, amoled) { parent.copy(
+    val colors = remember(parent, amoled) { if (parent.isWhite) parent.copy(
+        base = parent.panel, panel = parent.raised, canvas = parent.panel,
+    ) else parent.copy(
         base = if (amoled) Color.Black else Color(0xFF252525),
         panel = if (amoled) Color.Black else Color(0xFF303030),
         raised = if (amoled) Color.Black else Color(0xFF393939),
@@ -114,12 +136,13 @@ object DefaultDesign {
     }
 }
 
-/** The accent index selects the field's primary and secondary light; there is no light palette.
- * AMOLED keeps a pure black base while the transparent canvas keeps the colour field alive. */
+/** The accent index selects the field's primary and secondary light. */
 private val AuroraAccents = listOf(Color(0xFF7C8CFF), Color(0xFFA78BFA), Color(0xFF48E3C0))
 private val AuroraSecondary = listOf(Color(0xFF48E3C0), Color(0xFFF0A6CA), Color(0xFF7C8CFF))
 
 internal fun personalizationColors(appearance: AppearanceSettings): DefaultColors {
+    val requested = appearance.customAccent?.let { Color(it) } ?: Color(AccentPalette[appearance.accent.coerceIn(0, AccentPalette.lastIndex)].argb)
+    if (appearance.theme == AppTheme.White) return whiteColors(appearance, requested)
     val base = when (if (appearance.amoledBlack) AppBackground.Amoled else appearance.appBackground) {
         AppBackground.Amoled -> Color.Black; AppBackground.Graphite -> Color(0xFF121316)
         AppBackground.Midnight -> Color(0xFF0B1220); AppBackground.Carbon -> Color(0xFF15181C)
@@ -132,7 +155,6 @@ internal fun personalizationColors(appearance: AppearanceSettings): DefaultColor
     val surfaceDirection = if (light || base.luminance() < .1f) Color.White else Color.Black
     val panel = if (default) Aurora.panel else lerp(base, surfaceDirection, if (light) .045f else .035f)
     val raised = if (default) Aurora.raised else lerp(base, surfaceDirection, if (light) .09f else .075f)
-    val requested = appearance.customAccent?.let { Color(it) } ?: Color(AccentPalette[appearance.accent.coerceIn(0, AccentPalette.lastIndex)].argb)
     val accent = accentForSurface(requested, panel)
     val secondary = accentForSurface(if (light) Color(0xFF515761) else Aurora.secondary, base)
     val onAccent = if (appearanceContrast(Color.Black, accent) > appearanceContrast(Color.White, accent)) Color.Black else Color.White
@@ -141,8 +163,32 @@ internal fun personalizationColors(appearance: AppearanceSettings): DefaultColor
     return Aurora.copy(base = base, panel = panel, raised = raised, text = text, secondary = secondary,
         line = lerp(base, text, .16f), accent = accent, active = accent, onAccent = onAccent,
         secondaryAccent = accentForSurface(if (default && appearance.customAccent == null && appearance.accent < 3) AuroraSecondary[appearance.accent] else accent, panel),
-        outgoing = bubble,
+        incoming = panel, outgoing = bubble,
         mediaChrome = panel, pressedAccent = lerp(accent, base, .16f))
+}
+
+private fun whiteColors(appearance: AppearanceSettings, requested: Color): DefaultColors {
+    val surface = Color(0xFFF5F6F8)
+    val text = Color(0xFF141519)
+    val incoming = Color(0xFFF0F1F4)
+    val accent = accentForSurface(requested, surface)
+    val defaultAccent = appearance.accent == 0 && appearance.customAccent == null
+    return DefaultColors(
+        base = Color.White, panel = surface, raised = Color.White, canvas = Color.Transparent,
+        text = text, secondary = accentForSurface(Color(0xFF737780), surface),
+        line = Color(0xFFE9EBEF), grid = Color(0xFFE9EBEF),
+        accent = accent, active = requested, secondaryAccent = accent,
+        important = Color(0xFF854B09), online = Color(0xFF147953),
+        onAccent = if (appearanceContrast(Color.White, accent) >= appearanceContrast(text, accent)) Color.White else text,
+        pressedAccent = lerp(accent, Color.Black, .12f),
+        incoming = incoming,
+        outgoing = when {
+            appearance.bubbleTint == 0 -> incoming
+            defaultAccent -> Color(0xFFE8EBFF)
+            else -> lerp(Color.White, requested, .18f)
+        },
+        scrim = Color.Black.copy(alpha = .24f), mediaCanvas = Color.Black, mediaChrome = Aurora.mediaChrome, isWhite = true,
+    )
 }
 
 internal fun auroraColors(accentIndex: Int, amoled: Boolean = false): DefaultColors {
@@ -159,9 +205,10 @@ fun DefaultTheme(content: @Composable () -> Unit) {
     val appearance = LocalAppearance.current
     val density = LocalDensity.current
     val flat = appearance.transparency == 0 || appearance.interfaceStyle != InterfaceStyle.AuroraGlass
-    val colors = remember(appearance.accent, appearance.customAccent, appearance.appBackground, appearance.customBackground, appearance.amoledBlack, appearance.bubbleTint) { personalizationColors(appearance) }
+    val colors = remember(appearance.theme, appearance.accent, appearance.customAccent, appearance.appBackground, appearance.customBackground, appearance.amoledBlack, appearance.bubbleTint) { personalizationColors(appearance) }
     val scheme = remember(colors) {
-        darkColorScheme().copy(
+        (if (colors.isWhite) lightColorScheme(error = Color(0xFF9D2838), errorContainer = Color(0xFFFFE9EC),
+            onErrorContainer = Color(0xFF591723)) else darkColorScheme()).copy(
             // The root canvas stays transparent so the Aurora field is visible through every screen.
             background = Color.Transparent,
             surface = colors.panel, surfaceContainer = colors.raised,
@@ -185,11 +232,13 @@ fun DefaultTheme(content: @Composable () -> Unit) {
             GraphicsBudgetHost(enableSampling = appearance.glassBlur > 0) {
             FloatingBackdropHost {
             val auroraActivity = remember { AuroraActivity() }
-            val interactiveAurora = !appearance.amoledBlack && appearance.appBackground == AppBackground.Default &&
+            val background = appearance.canvasBackground
+            val showAurora = !colors.isWhite || background == AppBackground.Aurora
+            val interactiveAurora = showAurora && background == AppBackground.Default &&
                 !appearance.reducedMotion && appearance.intensity > 0 && !useLightweightEffects()
             Box(Modifier.fillMaxSize().designCanvas().then(if (interactiveAurora) Modifier.trackAuroraInput(auroraActivity) else Modifier)) {
-                if (!appearance.amoledBlack && appearance.appBackground in listOf(AppBackground.Default, AppBackground.Aurora)) {
-                    AuroraField(Modifier.matchParentSize(), static = appearance.appBackground == AppBackground.Aurora, activity = auroraActivity)
+                if (showAurora && background in listOf(AppBackground.Default, AppBackground.Aurora)) {
+                    AuroraField(Modifier.matchParentSize(), static = background == AppBackground.Aurora, activity = auroraActivity)
                 }
                 content()
             }

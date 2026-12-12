@@ -114,10 +114,11 @@ internal fun AuroraField(modifier: Modifier, static: Boolean, activity: AuroraAc
     }
     val phase = if (static) null else drift.asState()
     val colors = DefaultDesign.colors
+    val intensity = if (colors.isWhite) .12f else 1f
     Box(modifier.clipToBounds()) {
-        AuroraBlob(colors.accent, Alignment.TopStart, 560.dp, (-150).dp, (-230).dp, phase, travelX = 1f, travelY = .55f, alpha = .52f)
-        AuroraBlob(colors.secondaryAccent, Alignment.TopEnd, 470.dp, 120.dp, (-70).dp, phase, travelX = -.8f, travelY = .7f, alpha = .34f)
-        AuroraBlob(colors.active, Alignment.CenterEnd, 520.dp, 200.dp, 120.dp, phase, travelX = -1.2f, travelY = -.5f, alpha = .22f)
+        AuroraBlob(colors.accent, Alignment.TopStart, 560.dp, (-150).dp, (-230).dp, phase, travelX = 1f, travelY = .55f, alpha = .52f * intensity)
+        AuroraBlob(colors.secondaryAccent, Alignment.TopEnd, 470.dp, 120.dp, (-70).dp, phase, travelX = -.8f, travelY = .7f, alpha = .34f * intensity)
+        AuroraBlob(colors.active, Alignment.CenterEnd, 520.dp, 200.dp, 120.dp, phase, travelX = -1.2f, travelY = -.5f, alpha = .22f * intensity)
         // Readability scrim: strongest behind the header, fading into the canvas by two thirds.
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(
             0f to colors.base.copy(alpha = .22f),

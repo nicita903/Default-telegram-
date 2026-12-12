@@ -19,8 +19,9 @@ object MessageBubbleMetrics {
 @Composable fun messageBackground(outgoing: Boolean): Color {
     val a = LocalAppearance.current
     val c = DefaultDesign.colors
-    return (if (outgoing) a.outgoingBubble?.let { Color(it) } ?: c.outgoing else a.incomingBubble?.let { Color(it) } ?: c.panel)
-        .copy(alpha = a.bubbleOpacity?.div(100f) ?: if (outgoing) 1f else .78f)
+    val background = if (outgoing) a.outgoingBubble?.let { Color(it) } ?: c.outgoing
+        else a.incomingBubble?.let { Color(it) } ?: if (c.isWhite) c.incoming else c.panel
+    return background.copy(alpha = a.bubbleOpacity?.div(100f) ?: if (outgoing || c.isWhite && a.incomingBubble == null) 1f else .78f)
 }
 @Composable fun messageForeground(outgoing: Boolean): Color {
     val a = LocalAppearance.current
