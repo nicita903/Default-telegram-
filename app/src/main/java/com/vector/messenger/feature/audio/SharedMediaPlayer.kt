@@ -162,9 +162,22 @@ class SharedMediaPlayer(private val context: Context, private val scope: Corouti
                 .setMediaMetadata(MediaMetadata.Builder().setTitle(track.title).setArtist(track.artist.takeIf(String::isNotBlank))
                     .setAlbumTitle(track.album.takeIf(String::isNotBlank)).setArtworkUri(track.artwork?.let(Uri::parse)).build()).build()
         }
-        fun publish() {
+        fun publish(upcomingChanged: Boolean = false) {
             if (musicPlayerMutable.value !== audio) return
-            musicMutable.update { old -> old.copy(queue = old.queue.copy(index = audio.currentMediaItemIndex.coerceAtLeast(0),
+            musicMutable.update { old -> old.copy(
+                upcoming = if (upcomingChanged) {
+                    buildList {
+                        val timeline = audio.currentTimeline
+                        val current = audio.currentMediaItemIndex
+                        var index = current
+                        if (!timeline.isEmpty && current in 0 until timeline.windowCount) repeat(3) {
+                            index = timeline.getNextWindowIndex(index, audio.repeatMode, audio.shuffleModeEnabled)
+                            if (index == current || index == C.INDEX_UNSET) return@buildList
+                            old.tracks.getOrNull(index)?.let { track -> if (track !in this) add(track) }
+                        }
+                    }
+                } else old.upcoming,
+                queue = old.queue.copy(index = audio.currentMediaItemIndex.coerceAtLeast(0),
                 position = audio.currentPosition.coerceAtLeast(0), shuffle = audio.shuffleModeEnabled,
                 repeat = when (audio.repeatMode) { Player.REPEAT_MODE_ONE -> MusicRepeat.One; Player.REPEAT_MODE_ALL -> MusicRepeat.All; else -> MusicRepeat.Off },
                 speed = audio.playbackParameters.speed), duration = audio.duration.takeIf { it > 0 } ?: old.current?.duration ?: 0,
@@ -172,7 +185,10 @@ class SharedMediaPlayer(private val context: Context, private val scope: Corouti
                     audio.isPlaying -> AudioPhase.Playing; audio.playbackState == Player.STATE_BUFFERING -> AudioPhase.Loading; else -> AudioPhase.Paused }) }
         }
         audio.addListener(object : Player.Listener {
-            override fun onEvents(player: Player, events: Player.Events) = publish()
+            override fun onEvents(player: Player, events: Player.Events) = publish(events.containsAny(
+                Player.EVENT_TIMELINE_CHANGED, Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_REPEAT_MODE_CHANGED, Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+            ))
             override fun onPlayerError(error: PlaybackException) { musicMutable.update { it.copy(phase = AudioPhase.Failed, error = "Track unavailable or unsupported. Choose Next or another track.") } }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 publish(); ticker?.cancel()
@@ -188,6 +204,13 @@ class SharedMediaPlayer(private val context: Context, private val scope: Corouti
     fun musicPause() { musicPlayerMutable.value?.pause() }
     fun musicResume() { musicPlayerMutable.value?.let { if (it.playbackState == Player.STATE_ENDED) it.seekTo(0); it.prepare(); it.play() } }
     fun musicNext(previous: Boolean = false) { musicPlayerMutable.value?.let { if (previous) it.seekToPreviousMediaItem() else it.seekToNextMediaItem(); it.prepare(); it.play() } }
+    internal fun musicSelect(index: Int) {
+        val audio = musicPlayerMutable.value ?: return
+        if (index !in 0 until audio.mediaItemCount || index == audio.currentMediaItemIndex) return
+        audio.seekToDefaultPosition(index)
+        audio.prepare()
+        audio.play()
+    }
     fun musicSeek(fraction: Float) { musicPlayerMutable.value?.let { audio ->
         val duration = audio.duration.takeIf { it > 0 } ?: return
         audio.seekTo((duration * fraction.coerceIn(0f, 1f)).toLong())

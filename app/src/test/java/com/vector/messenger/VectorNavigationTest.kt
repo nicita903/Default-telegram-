@@ -7,6 +7,24 @@ import org.junit.Test
 
 class VectorNavigationTest {
     private fun recognizer() = VectorGestureRecognizer(GestureThresholds(28f, 8f, 20f, 14f))
+
+    @Test fun globalGestureRejectsLeftAndCanCancelAfterRightHold() {
+        val global = VectorGestureRecognizer(GestureThresholds(28f, 8f, 20f, 14f), rightOnly = true)
+        global.down()
+        global.move(-40f, 0f)
+        assertEquals(VectorGestureState.Cancelled, global.state)
+        assertNull(global.release())
+
+        global.down()
+        global.move(40f, 0f)
+        global.beginHold(0)
+        assertTrue(global.activate(180))
+        global.move(85f, 0f)
+        global.move(26f, 0f)
+        assertEquals(VectorGestureState.Activated, global.state)
+        global.move(0f, 0f)
+        assertNull(global.release())
+    }
     @Test fun moduleBackPopsVisitHistoryWithoutCreatingLoops() {
         val controller = VectorNavigationController(VectorModuleHistory())
         controller.select(AppModule.Music)

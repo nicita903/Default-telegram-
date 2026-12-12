@@ -78,6 +78,18 @@ class MusicCoordinator @Inject constructor(@ApplicationContext private val conte
     }
     fun stop() { preparation?.cancel(); library.queue(state.value.queue); engine.stopMusic(); context.stopService(Intent(context, MusicPlaybackService::class.java)) }
     fun next(previous: Boolean = false) = engine.musicNext(previous)
+    internal fun select(key: String, fallback: List<MusicTrack>) {
+        val queue = state.value.queue.takeIf { it.keys.isNotEmpty() } ?: library.settings.value.queue
+        val index = queue.keys.indexOf(key)
+        if (engine.musicActive && index >= 0) engine.musicSelect(index)
+        else play(fallback, key, restore = queue.copy(position = 0))
+    }
+    internal fun moveByKey(key: String, neighbor: String) {
+        val keys = if (state.value.tracks.isEmpty()) library.settings.value.queue.keys else state.value.queue.keys
+        val from = keys.indexOf(key)
+        val to = keys.indexOf(neighbor)
+        if (from >= 0 && to >= 0 && from != to) move(from, to)
+    }
     fun seek(value: Float) = engine.musicSeek(value)
     fun shuffle() { if (state.value.tracks.isEmpty()) library.queue(library.settings.value.queue.let { it.copy(shuffle = !it.shuffle) }) else engine.musicShuffle() }
     fun repeat() { if (state.value.tracks.isEmpty()) library.queue(library.settings.value.queue.let { it.copy(repeat = MusicRepeat.entries[(it.repeat.ordinal + 1) % 3]) }) else engine.musicRepeat() }

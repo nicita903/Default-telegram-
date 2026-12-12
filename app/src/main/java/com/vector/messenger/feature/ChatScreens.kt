@@ -44,7 +44,8 @@ import com.vector.messenger.navigation.gesture.PullSearchState
 import com.vector.messenger.navigation.gesture.pullToSearch
 
 @Composable
-fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: () -> Unit = {}, listState: LazyListState = rememberLazyListState()) {
+fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(), spatialPull: PullSearchState? = null) {
     val chats by viewModel.filteredChats.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val filter by viewModel.selectedFilter.collectAsStateWithLifecycle()
@@ -56,10 +57,10 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
     val haptic = LocalHapticFeedback.current
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
-    val pull = remember { PullSearchState() }
+    val pull = spatialPull ?: remember { PullSearchState() }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val strength = VectorMotionSpec.strength(appearance)
-    val offset = rememberInteractiveOffset({ pull.distance * .45f * strength }, { pull.eligible })
+    val offset = rememberInteractiveOffset({ pull.distance * .45f * strength }, { pull.tracking })
     val showingPull by remember { derivedStateOf { pull.distance > 0 } }
     LaunchedEffect(listState, filter, status.session, status.loading) {
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
@@ -89,9 +90,11 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
         }
         Box(Modifier.weight(1f).fillMaxWidth().pullToSearch(listState, pull, appearance.pullSearch, appearance.pullDistance, appearance.haptics, onSearch)
             .semantics { customActions = listOf(CustomAccessibilityAction("Open Chat Search") { onSearch(); true }) }) {
-        if (showingPull) Icon(Icons.Default.Search, "Release to search", Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(22.dp)
+        if (spatialPull == null && showingPull) Icon(Icons.Default.Search, "Release to search", Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(22.dp)
             .graphicsLayer { alpha = (pull.distance / with(density) { appearance.pullDistance.dp.toPx() }).coerceIn(0f, 1f) }, tint = colors.accent)
-        LazyColumn(Modifier.fillMaxSize().graphicsLayer { translationY = if (pull.distance > 0) pull.distance * .45f * strength else offset.value }.testTag("chat_list"), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+        LazyColumn(Modifier.fillMaxSize().then(if (spatialPull == null) Modifier.graphicsLayer {
+            translationY = if (pull.distance > 0) pull.distance * .45f * strength else offset.value
+        } else Modifier).testTag("chat_list"), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
             items(chats, key = { "${status.session}:${it.id}" }, contentType = { "chat" }) { chat ->
                 if (com.vector.messenger.feature.avatar.LocalAvatarViewModel.current == null) LaunchedEffect(chat.id, chat.photo?.fileId) { viewModel.avatar(chat.id) }
                 ChatRow(chat, selectedChat == chat.id,

@@ -28,6 +28,21 @@ fun Modifier.designCanvas(color: Color? = null): Modifier {
     return background(color ?: colors.base)
 }
 
+/** Opacity of controls over an isolated workspace canvas. */
+@Composable
+internal fun workspaceSurfaceAlpha(): Float {
+    val appearance = LocalAppearance.current
+    return if (appearance.amoledBlack || appearance.interfaceStyle != com.vector.messenger.feature.InterfaceStyle.AuroraGlass) 1f
+    else if (appearance.transparency == 1) .93f else GlassSolid
+}
+
+@Composable
+internal fun Modifier.workspaceCanvas(): Modifier {
+    val base = designCanvas()
+    return if (workspaceSurfaceAlpha() == 1f || LocalFlatSurfaces.current) base
+    else base.glassSurface(RectangleShape)
+}
+
 /** Translucent foreground material; never blurs its children or mislabels tint as backdrop blur.
  * Supported modal windows obtain real compositor backdrop blur from GlassDialogMaterial. */
 @Composable

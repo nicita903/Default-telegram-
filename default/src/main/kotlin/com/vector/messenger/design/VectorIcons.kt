@@ -10,6 +10,20 @@ import androidx.compose.ui.unit.dp
 /** Small code-native line icons; no additional icon dependency. */
 object VectorIcons {
     val Play by lazy { icon("Play") { moveTo(8f,5f);lineTo(19f,12f);lineTo(8f,19f);close() } }
+    val Pause by lazy { icon("Pause") { moveTo(9f,5f); lineTo(9f,19f); moveTo(15f,5f); lineTo(15f,19f) } }
+    val Previous by lazy { icon("Previous") {
+        moveTo(5f,5f); lineTo(5f,19f); moveTo(18f,5f); lineTo(8f,12f); lineTo(18f,19f); close()
+    } }
+    val Next by lazy { icon("Next") {
+        moveTo(19f,5f); lineTo(19f,19f); moveTo(6f,5f); lineTo(16f,12f); lineTo(6f,19f); close()
+    } }
+    val Shuffle by lazy { icon("Shuffle") {
+        moveTo(3f,6f); lineTo(7f,6f); lineTo(16f,18f); lineTo(21f,18f)
+        moveTo(3f,18f); lineTo(7f,18f); lineTo(10f,14f)
+        moveTo(13f,10f); lineTo(16f,6f); lineTo(21f,6f)
+        moveTo(18f,3f); lineTo(21f,6f); lineTo(18f,9f)
+        moveTo(18f,15f); lineTo(21f,18f); lineTo(18f,21f)
+    } }
     val Share by lazy { icon("Share") { moveTo(6f,12f);lineTo(18f,5f);moveTo(6f,12f);lineTo(18f,19f);moveTo(4f,10f);lineTo(8f,10f);lineTo(8f,14f);lineTo(4f,14f);close();moveTo(16f,3f);lineTo(20f,3f);lineTo(20f,7f);lineTo(16f,7f);close();moveTo(16f,17f);lineTo(20f,17f);lineTo(20f,21f);lineTo(16f,21f);close() } }
     val Reply by lazy { icon("Reply") { moveTo(10f,5f);lineTo(3f,12f);lineTo(10f,19f);moveTo(3f,12f);lineTo(14f,12f);quadTo(21f,12f,21f,20f) } }
     val Copy by lazy { icon("Copy") { moveTo(8f,8f);lineTo(21f,8f);lineTo(21f,21f);lineTo(8f,21f);close();moveTo(16f,8f);lineTo(16f,3f);lineTo(3f,3f);lineTo(3f,16f);lineTo(8f,16f) } }

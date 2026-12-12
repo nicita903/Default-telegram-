@@ -1,6 +1,6 @@
 package com.vector.messenger.navigation.gesture
 
-enum class GestureNavigationAction { None, OpenModules, PreviousModule, SwitchSearch }
+enum class GestureNavigationAction { None, OpenModules, SwitchSearch }
 
 /** Deliberately contains no coordinates, IDs, screen titles, queries, or account information. */
 data class GestureDiagnosticEvent(

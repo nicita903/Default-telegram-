@@ -26,37 +26,32 @@ class NavigationGestureUiTest {
         compose.waitForIdle()
         compose.waitUntil(3000) { compose.activity.hasWindowFocus() }
     }
-    private fun beginHold(left: Boolean = false, surface: SemanticsNodeInteraction = header) {
-        surface.performTouchInput { down(center); moveBy(Offset(if (left) -distance else distance, 0f)) }
+    private fun beginHold(surface: SemanticsNodeInteraction = header) {
+        surface.performTouchInput { down(center); moveBy(Offset(distance, 0f)) }
         compose.waitUntil(3000) { header.fetchSemanticsNode().config.getOrElse(SemanticsProperties.StateDescription) { "" } == "Activated" }
     }
     private fun systemBack() { androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK); compose.waitForIdle(); compose.waitUntil(3000) { compose.activity.hasWindowFocus() } }
 
-    @Test fun rightHoldScalesBeforeReleaseAndOpensOnFirstAttemptRepeatedly() {
+    @Test fun rightHoldOpensOnFirstAttemptRepeatedly() {
         repeat(3) {
             val surface = if (it == 1) compose.onNodeWithTag("module_gesture_surface") else header
             beginHold(surface = surface)
             compose.onNodeWithContentDescription("Close navigation").assertDoesNotExist()
             surface.performTouchInput { up() }
             compose.onNodeWithContentDescription("Close navigation").assertIsDisplayed()
-            if (it == 0) saveDesignScreenshot(compose.onNode(isDialog()), "module-menu")
+            if (it == 0) saveDesignScreenshot(compose.onNodeWithTag("module_menu"), "module-menu")
             compose.onNodeWithContentDescription("Close navigation").performClick()
             compose.waitForIdle()
         }
     }
-    @Test fun leftHoldPopsActualModuleHistory() {
+    @Test fun leftHoldKeepsTheModuleAndAndroidBackStillUsesHistory() {
         openModule("Music")
-        openModule("Ghost Mode")
-        beginHold(left = true)
-        compose.onNodeWithText("Suppress typing · Alex Morgan").assertIsDisplayed()
+        header.performTouchInput { down(center); moveBy(Offset(-distance, 0f)) }
+        Thread.sleep(450)
         header.performTouchInput { up() }
         compose.onNodeWithText("Your offline library").assertIsDisplayed()
-        beginHold(left = true)
-        header.performTouchInput { up() }
-        compose.onNodeWithTag("chat_list").assertIsDisplayed()
-        // No previous module: stay put, with feedback rather than inventing history.
-        beginHold(left = true); header.performTouchInput { up() }
-        compose.onNodeWithText("No previous module").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close navigation").assertDoesNotExist()
+        systemBack()
         compose.onNodeWithTag("chat_list").assertIsDisplayed()
     }
     @Test fun earlyReleaseVerticalReversalMultitouchAndSystemCancelNeverNavigate() {

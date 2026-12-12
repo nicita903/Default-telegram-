@@ -306,6 +306,7 @@ internal fun ComposerControl(
     icon: ImageVector, description: String, onClick: () -> Unit, enabled: Boolean,
     emphasized: Boolean = false, inset: () -> androidx.compose.ui.unit.Dp = { 6.dp },
     onLongClick: (() -> Unit)? = null, customColor: Long? = null, animateIcon: Boolean = false,
+    label: String? = null, modifier: Modifier = Modifier,
 ) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
@@ -318,7 +319,7 @@ internal fun ComposerControl(
         pressed -> colors.text.copy(alpha = .14f)
         else -> customColor?.let { androidx.compose.ui.graphics.Color(it) } ?: colors.text.copy(alpha = if (settings.amoledBlack) .09f else .065f)
     }, VectorMotionSpec.feedback(settings), label = "Composer surface")
-    Box(Modifier.fillMaxSize().combinedClickable(interactionSource = interaction, indication = null,
+    Box(modifier.fillMaxSize().combinedClickable(interactionSource = interaction, indication = null,
         enabled = enabled, role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = 6.dp)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
@@ -329,7 +330,13 @@ internal fun ComposerControl(
                 emphasized -> if (customColor == null) colors.onAccent else accentForSurface(colors.onAccent, fill.value)
                 else -> if (customColor == null) colors.text else accentForSurface(colors.text, fill.value)
             }
-            if (animateIcon) Crossfade(icon, Modifier.size(iconSize).semantics { contentDescription = description },
+            if (label != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DesignIcon(icon, null, Modifier.size(iconSize), tint = tint)
+                    Text(label, color = tint, style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else if (animateIcon) Crossfade(icon, Modifier.size(iconSize).semantics { contentDescription = description },
                 animationSpec = ChatMotion.fade(settings), label = "Composer icon") { current ->
                 DesignIcon(current, null, Modifier.fillMaxSize(), tint = tint)
             } else DesignIcon(icon, description, Modifier.size(iconSize), tint = tint)

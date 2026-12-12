@@ -1,5 +1,7 @@
 package com.vector.messenger.performance
 
+import androidx.compose.foundation.background
+
 import android.os.Bundle
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -14,6 +16,11 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -31,15 +38,27 @@ import com.vector.messenger.design.DefaultTheme
 import com.vector.messenger.design.LocalComposerBackdropEnabled
 import com.vector.messenger.design.DefaultDesign
 import com.vector.messenger.design.DefaultAction
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.compositeOver
 import com.vector.messenger.feature.*
 import com.vector.messenger.feature.media.LocalMediaViewModel
 import com.vector.messenger.feature.media.MediaViewModel
+import com.vector.messenger.feature.music.LocalMusicViewModel
+import com.vector.messenger.feature.music.MusicViewModel
+import com.vector.messenger.feature.music.NowPlayingHost
+import com.vector.messenger.feature.music.PlayerSeekControl
+import com.vector.messenger.feature.search.SearchOverlay
+import com.vector.messenger.feature.search.SearchScope
+import com.vector.messenger.feature.search.SearchViewModel
 import com.vector.messenger.feature.profile.ContactCategoryState
 import com.vector.messenger.feature.profile.ContactProfileContent
 import com.vector.messenger.feature.profile.ContactProfileState
 import com.vector.messenger.navigation.AppModule
 import com.vector.messenger.navigation.VectorModuleMenu
+import com.vector.messenger.navigation.MenuTileOrigin
+import com.vector.messenger.navigation.MenuTileTransition
+import com.vector.messenger.navigation.rememberMenuMotion
+import com.vector.messenger.navigation.menuBackdrop
 import com.vector.messenger.telegram.ContactDetails
 import com.vector.messenger.telegram.SharedCategory
 import com.vector.messenger.telegram.SharedEntry
@@ -58,6 +77,10 @@ class PerformanceFixtureActivity : ComponentActivity() {
     private val fixtures = Fixtures()
     private val chats by viewModels<ChatsViewModel> { viewModelFactory { initializer { ChatsViewModel(fixtures) } } }
     private val preferences by viewModels<PreferencesViewModel>()
+    private val music by viewModels<MusicViewModel>()
+    private val search by viewModels<SearchViewModel> {
+        viewModelFactory { initializer { SearchViewModel(androidx.lifecycle.SavedStateHandle(), fixtures, music.repository) } }
+    }
     private val mediaClient = FixtureMediaClient()
     private val media by viewModels<MediaViewModel> {
         viewModelFactory { initializer { MediaViewModel(MediaRepository(FixtureAuth(), mediaClient, lifecycleScope)) } }
@@ -172,6 +195,7 @@ class PerformanceFixtureActivity : ComponentActivity() {
                             usesProfile && ready -> ProfileFixture(profilePhotos)
                             usesProfile -> Unit
                             scenario == "unified-menu" -> UnifiedMenuFixture()
+                            scenario == "spatial-search" -> SpatialSearchFixture()
                             scenario == "appearance" -> InteractivePersonalizationPage(preferences, {}, "")
                             selected != null && ready -> key(selected) { ConversationScreen(selected, chats, if (runToken != null) messageList else null) }
                             selected != null -> Unit
@@ -184,26 +208,139 @@ class PerformanceFixtureActivity : ComponentActivity() {
     }
 
     @Composable
+    private fun SpatialSearchFixture() {
+        var open by remember { mutableStateOf(false) }
+        var scope by remember { mutableStateOf(SearchScope.Chats) }
+        val motion = rememberMenuMotion(open)
+        val stationaryMenu = rememberMenuMotion(false)
+        val list = rememberLazyListState()
+        var running by remember { mutableStateOf(false) }
+        var finished by remember { mutableStateOf(false) }
+        var position by remember { mutableLongStateOf(0L) }
+        LaunchedEffect(running) {
+            if (!running) return@LaunchedEffect
+            repeat(3) { round ->
+                motion.preview(.2f)
+                delay(120)
+                open = true
+                motion.cancelDrag()
+                delay(350)
+                scope = SearchScope.Music
+                delay(280)
+                music.openPlayer()
+                delay(370)
+                music.closePlayer()
+                delay(270)
+                scope = SearchScope.Chats
+                delay(280)
+                open = false
+                delay(270)
+                position = (round + 1) * 35_000L
+                list.animateScrollBy(90f, tween(220))
+            }
+            finished = true
+        }
+        CompositionLocalProvider(LocalMusicViewModel provides music) {
+            Box(Modifier.fillMaxSize()) {
+                Column(Modifier.fillMaxSize().menuBackdrop(stationaryMenu, vertical = motion).background(DefaultDesign.colors.base)) {
+                    if (!running) DefaultAction("Run workspace motions", { running = true }, Modifier.testTag("spatial_search_start"))
+                    if (running) PlayerSeekControl(position, 180_000, true) { position = (it * 180_000).toLong() }
+                    Box(Modifier.weight(1f)) { ChatsScreen(chats, {}, listState = list) }
+                }
+                SearchOverlay(open, open, search, scope, { scope = it }, { open = false }, {},
+                    modifier = Modifier.zIndex(-1f), spatial = motion)
+                NowPlayingHost()
+                if (finished) Box(Modifier.size(1.dp).testTag("spatial_search_complete"))
+            }
+        }
+    }
+
+    @Composable
     private fun UnifiedMenuFixture() {
         var menu by remember { mutableStateOf(false) }
         var page by remember { mutableStateOf<String?>(null) }
         var scope by remember { mutableIntStateOf(0) }
+        var active by remember { mutableStateOf(AppModule.Chats) }
+        val motion = rememberMenuMotion(menu)
+        var viewport by remember { mutableStateOf(IntSize.Zero) }
+        var anchor by remember { mutableStateOf(Offset.Zero) }
+        var tile by remember { mutableStateOf<MenuTileOrigin?>(null) }
+        val tilePositions = remember { mutableMapOf<String, Rect>() }
+        var running by remember { mutableStateOf(false) }
+        var finished by remember { mutableStateOf(false) }
+        LaunchedEffect(running) {
+            if (!running) return@LaunchedEffect
+            repeat(3) { round ->
+                menu = true
+                delay(110)
+                menu = false
+                delay(90)
+                menu = true
+                delay(390)
+                motion.startDrag()
+                repeat(9) {
+                    withFrameNanos { motion.drag(-.07f) }
+                }
+                if (motion.finishDrag(-2f)) menu = false
+                delay(270)
+                menu = true
+                delay(370)
+                active = if (round % 2 == 0) AppModule.Music else AppModule.Contacts
+                menu = false
+                delay(270)
+                menu = true
+                delay(370)
+                tile = tilePositions["notifications"]?.let { MenuTileOrigin("notifications", it.translate(-anchor), viewport) }
+                page = "notifications"
+                menu = false
+                delay(330)
+                for (selection in 1..2) {
+                    scope = selection
+                    delay(240)
+                }
+                page = null
+                menu = true
+                delay(370)
+                menu = false
+                delay(270)
+            }
+            finished = true
+        }
         BackHandler(menu || page != null) {
             if (menu) menu = false else {
                 page = null
                 menu = true
             }
         }
-        when (page) {
-            "appearance" -> InteractivePersonalizationPage(preferences, {}, "")
-            "notifications" -> Column(Modifier.fillMaxSize().padding(20.dp).testTag("fixture_alerts")) {
-                SettingsHeading("Chat notifications")
-                TelegramNotificationSelector(scope) { scope = it }
+        Box(Modifier.fillMaxSize().onGloballyPositioned {
+            viewport = it.size
+            anchor = it.positionInRoot()
+        }) {
+            Box(Modifier.fillMaxSize().menuBackdrop(motion).background(DefaultDesign.colors.base)) {
+                when (page) {
+                    "appearance" -> InteractivePersonalizationPage(preferences, {}, "")
+                    "notifications" -> Column(Modifier.fillMaxSize().padding(20.dp).testTag("fixture_alerts")) {
+                        SettingsHeading("Chat notifications")
+                        TelegramNotificationSelector(scope) { scope = it }
+                    }
+                    else -> Column {
+                        SettingsHeading(active.label)
+                        DefaultAction("Open navigation", { menu = true }, Modifier.testTag("fixture_open_menu"),
+                            enabled = !menu && !motion.visible && !motion.moving)
+                        if (!running) DefaultAction("Run menu motions", { running = true }, Modifier.testTag("fixture_motion_start"))
+                    }
+                }
             }
-            else -> DefaultAction("Open navigation", { menu = true }, Modifier.testTag("fixture_open_menu"))
+            VectorModuleMenu(menu, active, onDismiss = { menu = false },
+                onSelect = { active = it; menu = false; tile = null }, motion = motion, modifier = Modifier.zIndex(-1f),
+                onTileBounds = { section, bounds ->
+                    tile = bounds?.let { MenuTileOrigin(section, it.translate(-anchor), viewport) }
+                }, onTilePositioned = { section, bounds ->
+                    if (bounds == null) tilePositions.remove(section) else tilePositions[section] = bounds
+                }, onSettings = { page = it; menu = false })
+            tile?.let { MenuTileTransition(it, page != null, viewport) }
+            if (finished) Box(Modifier.size(1.dp).testTag("fixture_motion_complete"))
         }
-        VectorModuleMenu(menu, AppModule.Chats, onDismiss = { menu = false }, onSelect = { menu = false },
-            onSettings = { page = it; menu = false })
     }
 
     @Composable

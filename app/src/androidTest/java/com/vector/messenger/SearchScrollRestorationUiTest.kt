@@ -1,7 +1,6 @@
 package com.vector.messenger
 
 import androidx.activity.compose.setContent
-import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,13 +46,11 @@ class SearchScrollRestorationUiTest {
             compose.activity.setContent {
                 DefaultTheme {
                     list = rememberLazyListState()
-                    val visible = remember { MutableTransitionState(false) }
-                    LaunchedEffect(open.value) { visible.targetState = open.value }
                     Box(Modifier.fillMaxSize()) {
-                        Box(Modifier.fillMaxSize().then(if (open.value || visible.currentState) Modifier.clearAndSetSemantics {} else Modifier)) {
+                        Box(Modifier.fillMaxSize().then(if (open.value) Modifier.clearAndSetSemantics {} else Modifier)) {
                             ChatsScreen(chats, {}, { open.value = true }, list)
                         }
-                        SearchOverlay(visible, open.value, search, SearchScope.Chats, 0, {}, { open.value = false }, {})
+                        SearchOverlay(open.value, open.value, search, SearchScope.Chats, {}, { open.value = false }, {})
                     }
                 }
             }
@@ -62,9 +59,9 @@ class SearchScrollRestorationUiTest {
         val original = list
         var position = 0 to 0
         compose.runOnIdle { position = list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset; Assert.assertTrue(position.first > 0); open.value = true }
-        compose.onNodeWithText("Chat Search").assertIsDisplayed()
-        val distance = with(compose.density) { 130.dp.toPx() }
-        compose.onNodeWithTag("search_scope").performTouchInput { swipe(center, center + Offset(0f, distance), 350) }
+        compose.onNodeWithTag("search_input").assertIsDisplayed()
+        val distance = with(compose.density) { 180.dp.toPx() }
+        compose.onNodeWithTag("search_exit").performTouchInput { swipe(center, center + Offset(0f, -distance), 350) }
         compose.onNodeWithTag("chat_list").assertIsDisplayed()
         compose.runOnIdle {
             Assert.assertSame(original, list)

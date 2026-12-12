@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -56,7 +55,7 @@ fun AuroraGestureCue(
     holdMillis: Int,
     modifier: Modifier = Modifier,
 ) {
-    if (direction == null) return
+    if (direction != VectorGestureDirection.Right) return
     val appearance = LocalAppearance.current
     val strength = VectorMotionSpec.strength(appearance)
     val live = state == VectorGestureState.ThresholdReached ||
@@ -70,11 +69,10 @@ fun AuroraGestureCue(
         label = "Aurora hold charge",
     )
     if (!live && charge <= .01f) return
-    val right = direction == VectorGestureDirection.Right
     val colors = DefaultDesign.colors
     Box(modifier.fillMaxSize().clearAndSetSemantics {}) {
         Box(
-            Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart)
+            Modifier.align(Alignment.CenterEnd)
                 .fillMaxHeight().width(2.dp)
                 .background(Brush.verticalGradient(listOf(
                     Color.Transparent,
@@ -84,13 +82,13 @@ fun AuroraGestureCue(
         )
         Column(
             modifier = Modifier
-                .align(if (right) Alignment.CenterEnd else Alignment.CenterStart)
+                .align(Alignment.CenterEnd)
                 .padding(horizontal = 12.dp)
                 .graphicsLayer {
                     alpha = charge * strength
                     val scale = .82f + .18f * charge
                     scaleX = scale; scaleY = scale
-                    translationX = (if (right) 1f else -1f) * (1f - charge) * 14.dp.toPx()
+                    translationX = (1f - charge) * 14.dp.toPx()
                 },
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(7.dp),
@@ -102,14 +100,14 @@ fun AuroraGestureCue(
                 contentAlignment = Alignment.Center,
             ) {
                 DesignIcon(
-                    imageVector = if (right) Icons.Default.Menu else Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = Icons.Default.Menu,
                     contentDescription = null,
                     modifier = Modifier.size(19.dp),
                     tint = colors.text,
                 )
             }
             Text(
-                text = if (right) "Menu" else "Back",
+                text = "Menu",
                 style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.4.sp, fontWeight = FontWeight.Medium),
                 color = colors.secondary,
             )

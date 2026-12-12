@@ -207,7 +207,7 @@ import kotlinx.coroutines.launch
     } }
 }
 
-private val advancedMotionSettings = setOf("distance", "hold", "zoom", "pull_distance", "sensitivity", "auto_lock", "lock_visible", "lock_feedback")
+private val advancedMotionSettings = setOf("distance", "hold", "pull_distance", "sensitivity", "auto_lock", "lock_visible", "lock_feedback")
 private val motionSettings = advancedMotionSettings + setOf("speed", "blur", "haptic", "modules", "pull", "dismiss", "fast")
 
 @Composable
@@ -236,9 +236,6 @@ private fun AppearanceMotion(vm: PreferencesViewModel, focus: String) {
             }
             SettingsStepSlider("Hold duration", a.hold, listOf(120, 180, 240, 320, 400), " ms") { value ->
                 vm.appearance { it.copy(hold = value) }
-            }
-            SettingsStepSlider("Navigation zoom", a.zoom, listOf(0, 3, 5, 8, 10), "%") { value ->
-                vm.appearance { it.copy(zoom = value) }
             }
             SettingsStepSlider("Pull-down threshold", a.pullDistance, listOf(48, 60, 72, 96, 120), " dp") { value ->
                 vm.appearance { it.copy(pullDistance = value) }

@@ -82,7 +82,7 @@ internal object SettingsIcons {
     val appearance = LocalAppearance.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.98f, appearance) else 1f, VectorMotionSpec.transition(appearance), label = "Settings tile press")
+    val scale by animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.98f, appearance) else 1f, VectorMotionSpec.press(pressed, appearance), label = "Settings tile press")
     val material = colors.panel.copy(alpha = if (appearance.interfaceStyle == InterfaceStyle.AuroraGlass && !appearance.amoledBlack) .72f else 1f)
     val fill by animateColorAsState(if (pressed) colors.raised else material, VectorMotionSpec.transition(appearance), label = "Settings tile tone")
     val haptic = LocalHapticFeedback.current

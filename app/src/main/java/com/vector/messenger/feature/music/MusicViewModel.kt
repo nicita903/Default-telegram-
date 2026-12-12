@@ -1,5 +1,6 @@
 package com.vector.messenger.feature.music
 
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.lifecycle.*
 import com.vector.core.music.*
@@ -19,10 +20,24 @@ class MusicViewModel @Inject constructor(val repository: MusicLibraryRepository,
     val error = player.error
     private val modal = MutableStateFlow(false)
     val nowPlaying = modal.asStateFlow()
+    internal var artworkOrigin: Rect? = null
+        private set
+    internal var opensQueue: Boolean = false
+        private set
     val restoredQueueTracks = combine(library, repository.settings.map { it.queue.keys }.distinctUntilChanged()) { catalogue, keys -> catalogue.songs to keys }
         .mapLatest { (songs, keys) -> withContext(Dispatchers.Default) { val byKey = songs.associateBy { it.key }; keys.mapNotNull(byKey::get) } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-    fun openPlayer() { modal.value = true }
+    fun openPlayer() { openPlayerFrom(null) }
+    internal fun openPlayerFrom(bounds: Rect?) {
+        artworkOrigin = bounds
+        opensQueue = false
+        modal.value = true
+    }
+    internal fun openQueueFrom(bounds: Rect?) {
+        artworkOrigin = bounds
+        opensQueue = true
+        modal.value = true
+    }
     fun closePlayer() { modal.value = false }
     fun refresh() = repository.refresh()
     fun play(tracks: List<MusicTrack>, key: String, shuffle: Boolean = false) { player.play(tracks, key, shuffle); openPlayer() }

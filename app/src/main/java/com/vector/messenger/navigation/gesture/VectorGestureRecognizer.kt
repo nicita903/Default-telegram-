@@ -23,7 +23,7 @@ data class GestureThresholds(
 }
 
 /** No Android, clocks, jobs, or navigation: deterministic input state machine. */
-class VectorGestureRecognizer(private val thresholds: GestureThresholds) {
+class VectorGestureRecognizer(private val thresholds: GestureThresholds, private val rightOnly: Boolean = false) {
     var state = VectorGestureState.Idle
         private set
     var direction: VectorGestureDirection? = null
@@ -48,6 +48,10 @@ class VectorGestureRecognizer(private val thresholds: GestureThresholds) {
             cancel(GestureCancelReason.VerticalIntent); return
         }
         if (direction == null && abs(dx) >= thresholds.touchSlop && abs(dx) > abs(dy) * thresholds.directionRatio) {
+            if (rightOnly && dx < 0f) {
+                cancel(GestureCancelReason.DirectionReversal)
+                return
+            }
             direction = if (dx > 0) VectorGestureDirection.Right else VectorGestureDirection.Left
         }
         val signedDistance = when (direction) {
@@ -56,7 +60,12 @@ class VectorGestureRecognizer(private val thresholds: GestureThresholds) {
             null -> return
         }
         peak = max(peak, signedDistance)
-        if (peak - signedDistance > thresholds.reverseTolerance) { cancel(GestureCancelReason.DirectionReversal); return }
+        if (rightOnly && state == VectorGestureState.Activated && signedDistance < thresholds.touchSlop) {
+            cancel(GestureCancelReason.DirectionReversal); return
+        }
+        if (!(rightOnly && state == VectorGestureState.Activated) && peak - signedDistance > thresholds.reverseTolerance) {
+            cancel(GestureCancelReason.DirectionReversal); return
+        }
         if (state == VectorGestureState.Tracking && signedDistance >= thresholds.distance) {
             state = VectorGestureState.ThresholdReached
         }

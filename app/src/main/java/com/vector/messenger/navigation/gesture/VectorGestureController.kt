@@ -101,6 +101,8 @@ fun Modifier.vectorModuleGestures(
     haptics: Boolean = true,
     enabled: Boolean = true,
     contentEnabled: Boolean = true,
+    onPreview: (Float) -> Unit = {},
+    onPreviewEnd: () -> Unit = {},
 ): Modifier = composed {
     val density = LocalDensity.current
     val viewConfiguration = LocalViewConfiguration.current
@@ -108,6 +110,8 @@ fun Modifier.vectorModuleGestures(
     val haptic = LocalHapticFeedback.current
     val policy by rememberUpdatedState(eligibility)
     val action by rememberUpdatedState(onRelease)
+    val preview by rememberUpdatedState(onPreview)
+    val endPreview by rememberUpdatedState(onPreviewEnd)
     val thresholds = remember(config, density.density, viewConfiguration.touchSlop) {
         with(density) { GestureThresholds(config.distance.toPx(), viewConfiguration.touchSlop.coerceAtMost(config.distance.toPx()), config.verticalTolerance.toPx(), config.reverseTolerance.toPx()) }
     }
@@ -121,7 +125,7 @@ fun Modifier.vectorModuleGestures(
                 GestureDiagnostics.record(VectorGestureState.Idle, null, config.distance.value, config.holdMillis, policy())
                 return@pointerInput
             }
-            val machine = VectorGestureRecognizer(thresholds)
+            val machine = VectorGestureRecognizer(thresholds, rightOnly = true)
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
                 val startInRoot = coordinates.value?.localToRoot(down.position) ?: down.position
@@ -145,6 +149,8 @@ fun Modifier.vectorModuleGestures(
                 machine.down()
                 var publishedState: VectorGestureState? = null
                 var publishedDirection: VectorGestureDirection? = null
+                var previousPreviewX: Float? = null
+                var latestX = start.x
                 fun publish(action: GestureNavigationAction = GestureNavigationAction.None) {
                     if (moduleAllowed) { controller.state = machine.state; controller.direction = machine.direction }
                     if (publishedState != machine.state || publishedDirection != machine.direction || action != GestureNavigationAction.None) {
@@ -154,6 +160,8 @@ fun Modifier.vectorModuleGestures(
                 }
                 fun activateIfDue() {
                     if (moduleAllowed && policy() == GestureCancelReason.None && machine.activate(SystemClock.uptimeMillis())) {
+                        previousPreviewX = latestX
+                        preview(0f)
                         publish()
                         if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     }
@@ -179,6 +187,11 @@ fun Modifier.vectorModuleGestures(
                             publish(); break
                         }
                         val dx = change.position.x - start.x
+                        latestX = change.position.x
+                        previousPreviewX?.let { previous ->
+                            preview((latestX - previous) / size.width.coerceAtLeast(1))
+                            previousPreviewX = latestX
+                        }
                         val dy = change.position.y - start.y
                         machine.move(dx, dy)
                         publish()
@@ -190,7 +203,7 @@ fun Modifier.vectorModuleGestures(
                             val direction = machine.release()
                             if (moduleAllowed && direction != null && policy() == GestureCancelReason.None) {
                                 change.consume()
-                                publish(if (direction == VectorGestureDirection.Right) GestureNavigationAction.OpenModules else GestureNavigationAction.PreviousModule)
+                                publish(GestureNavigationAction.OpenModules)
                                 action(direction)
                             } else publish()
                             break
@@ -211,6 +224,7 @@ fun Modifier.vectorModuleGestures(
                         }
                     }
                 } finally {
+                    if (previousPreviewX != null) endPreview()
                     if (machine.state != VectorGestureState.Idle && machine.state != VectorGestureState.Cancelled) {
                         val reason = policy().takeIf { it != GestureCancelReason.None } ?: GestureCancelReason.ScopeChanged
                         machine.cancel(reason); publish()

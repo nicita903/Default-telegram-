@@ -7,7 +7,8 @@ enum class SearchAxis { Tracking, Horizontal, Vertical, Cancelled }
 enum class SearchGestureAction { None, Dismiss, PreviousScope, NextScope }
 
 /** Pure, release-only search decisions. Distances are pixels, converted by the Compose adapter. */
-class SearchGestureRecognizer(private val slop: Float, private val reverseTolerance: Float) {
+class SearchGestureRecognizer(private val slop: Float, private val reverseTolerance: Float,
+    private val interactive: Boolean = false) {
     var axis = SearchAxis.Tracking
         private set
     var canPull = false
@@ -23,7 +24,7 @@ class SearchGestureRecognizer(private val slop: Float, private val reverseTolera
         }
         if (axis == SearchAxis.Horizontal) {
             peak = max(peak, dx * sign)
-            if (peak - dx * sign > reverseTolerance || abs(dy) > max(slop * 2, abs(dx) / 1.5f)) cancel()
+            if ((!interactive && peak - dx * sign > reverseTolerance) || abs(dy) > max(slop * 2, abs(dx) / 1.5f)) cancel()
         }
     }
     fun cancel() { axis = SearchAxis.Cancelled; canPull = false }

@@ -95,7 +95,6 @@ private val settingsCatalog = buildList {
         Triple("fast", "Fast Chat/Music switching", "horizontal search swipe"),
         Triple("distance", "Swipe activation distance", "navigation threshold"),
         Triple("hold", "Hold duration", "navigation gesture"),
-        Triple("zoom", "Navigation zoom", "gesture scale"),
         Triple("pull_distance", "Pull-down threshold", "search distance"),
         Triple("sensitivity", "Horizontal swipe sensitivity", "search switching"),
         Triple("auto_lock", "Automatic search locking", "query text"),

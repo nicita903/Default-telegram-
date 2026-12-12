@@ -6,13 +6,13 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.nestedscroll.*
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 
@@ -24,67 +24,60 @@ fun isFastSearchSwipe(dx: Float, dy: Float, elapsed: Long, velocityX: Float, dis
 class PullSearchState {
     var distance by mutableFloatStateOf(0f)
         internal set
-    var eligible = false
-    var confirmed = false
-    var released = false
+    var tracking by mutableStateOf(false)
+        internal set
 }
 
-/** Only consumes the unconsumed downward portion of a touch scroll that STARTED at the top. */
+private class PullCoordinates { var current: LayoutCoordinates? = null }
+
+/** Claims only a downward touch drag that starts at the top of Chats. */
 fun Modifier.pullToSearch(
     list: LazyListState, state: PullSearchState, enabled: Boolean, thresholdDp: Int,
     haptics: Boolean, onOpen: () -> Unit,
 ): Modifier = composed {
     val threshold = with(LocalDensity.current) { thresholdDp.dp.toPx() }
+    val slop = LocalViewConfiguration.current.touchSlop
     val haptic = LocalHapticFeedback.current
     val open by rememberUpdatedState(onOpen)
-    val connection = remember(list, state, threshold, enabled, haptics) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || state.distance <= 0 || available.y >= 0) return Offset.Zero
-                val consumed = available.y.coerceAtLeast(-state.distance)
-                state.distance += consumed
-                return Offset(0f, consumed)
-            }
-            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (!enabled || !state.eligible || source != NestedScrollSource.UserInput || available.y <= 0 || list.canScrollBackward) return Offset.Zero
-                state.distance = (state.distance + available.y).coerceAtMost(threshold * 2)
-                if (!state.confirmed && state.distance >= threshold) {
-                    state.confirmed = true
-                    if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                }
-                return Offset(0f, available.y)
-            }
-            override suspend fun onPreFling(available: Velocity): Velocity {
-                val pulled = state.distance > 0
-                val activate = enabled && state.eligible && state.released && state.distance >= threshold
-                state.distance = 0f; state.eligible = false; state.confirmed = false; state.released = false
-                if (activate) open()
-                return if (pulled) available else Velocity.Zero
-            }
-        }
-    }
-    nestedScroll(connection).pointerInput(enabled, threshold) {
+    val coordinates = remember { PullCoordinates() }
+    onGloballyPositioned { coordinates.current = it }.pointerInput(list, state, enabled, threshold, slop, haptics) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            state.eligible = down.type == PointerType.Touch && !list.canScrollBackward
-            state.distance = 0f; state.confirmed = false; state.released = false
-            var released = false
+            if (down.type != PointerType.Touch || list.canScrollBackward) return@awaitEachGesture
+            fun position(change: PointerInputChange) = coordinates.current?.takeIf { it.isAttached }
+                ?.localToRoot(change.position) ?: change.position
+            val start = position(down)
+            var claimed = false
+            var ticked = false
             try {
                 while (true) {
                     val event = awaitPointerEvent(PointerEventPass.Initial)
-                    if (event.changes.size != 1) { state.eligible = false; state.distance = 0f }
-                    if (event.changes.none { it.pressed }) {
-                        // Compose cancellation synthesizes consumed up changes. A fling alone
-                        // is never authorization to navigate; require a genuine release first.
-                        state.released = event.changes.size == 1 && event.changes.single().changedToUp()
-                        if (!state.released) { state.eligible = false; state.distance = 0f; state.confirmed = false }
-                        released = true
+                    val change = event.changes.singleOrNull()?.takeIf { it.id == down.id } ?: break
+                    val delta = position(change) - start
+                    if (!change.pressed) {
+                        if (change.changedToUp() && claimed && state.distance >= threshold) {
+                            change.consume()
+                            open()
+                        }
                         break
                     }
+                    if (!claimed) {
+                        if (delta.y < -slop || (abs(delta.x) > slop && abs(delta.x) >= abs(delta.y))) break
+                        if (delta.y <= slop || delta.y < abs(delta.x) * 1.5f || list.canScrollBackward) continue
+                        claimed = true
+                        state.tracking = true
+                    }
+                    state.distance = (delta.y - slop).coerceIn(0f, threshold * 2f)
+                    if (!ticked && state.distance >= threshold) {
+                        ticked = true
+                        if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    }
+                    change.consume()
                 }
             } finally {
-                if (!released) { state.eligible = false; state.distance = 0f; state.confirmed = false; state.released = false }
+                state.distance = 0f
+                state.tracking = false
             }
         }
     }

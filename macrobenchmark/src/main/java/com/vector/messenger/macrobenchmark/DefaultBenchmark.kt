@@ -40,24 +40,18 @@ class DefaultBenchmark {
     @Test fun composerBackdropDisabled() = frames("conversation", effect = "composer-blur-off") { swipeList("message_list") }
     @Test fun appearanceScrolling() = frames("appearance") { swipeList("performance_fixture") }
     @Test fun unifiedMenuSettingsNavigation() = frames("unified-menu", iterations = 3) {
-        repeat(3) {
-            requireNode("fixture_open_menu").click()
-            requireNode("menu_settings_appearance").click()
-            check(device.wait(Until.hasObject(By.text("01. CHAT APPEARANCE")), 5000))
-            swipeList("performance_fixture", 2)
-            device.pressBack()
-            requireNode("menu_settings_notifications").click()
-            requireNode("fixture_alerts")
-            for (scope in listOf("Groups", "Channels", "Private")) {
-                requireNotNull(device.wait(Until.findObject(By.text(scope)), 5000)).click()
-            }
-            device.pressBack()
-            requireNode("module_menu")
-            swipeList("module_menu", 1)
-            device.pressBack()
+        requireNode("fixture_motion_start").click()
+        check(device.wait(Until.hasObject(By.res("fixture_motion_complete")), 30000)) {
+            "The menu motion sequence did not complete"
         }
     }
     @Test fun rapidAdaptiveInput() = typing(false)
+    @Test fun spatialSearchAndMusic() = frames("spatial-search", iterations = 3) {
+        requireNode("spatial_search_start").click()
+        check(device.wait(Until.hasObject(By.res("spatial_search_complete")), 30000)) {
+            "The Search and Music motion sequence did not complete"
+        }
+    }
     @Test fun rapidMessageInput() = typing(true)
     @Test fun photoHeavyScrolling() = frames("photos") { swipeList("message_list") }
     @Test fun linksAndActiveDocuments() = frames("links-documents") {

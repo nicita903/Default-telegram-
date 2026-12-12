@@ -14,6 +14,9 @@ object VectorMotionSpec {
     const val ControlPress = .96f
     const val ActionPress = .97f
     const val RowPress = .994f
+    fun menuSpatialPhase(progress: Float) = (progress * 340f / 320f).coerceIn(0f, 1f)
+    fun menuCascadePhase(progress: Float, startMillis: Int, endMillis: Int): Float =
+        LinearOutSlowInEasing.transform(((progress * 340f - startMillis) / (endMillis - startMillis)).coerceIn(0f, 1f))
     fun strength(settings: AppearanceSettings) = if (settings.reducedMotion) 0f else settings.intensity / 100f
     fun duration(base: Int, settings: AppearanceSettings) = if (strength(settings) == 0f) 0 else base * 100 / settings.speed
     fun pressScale(target: Float, settings: AppearanceSettings) = 1f - (1f - target) * strength(settings)
@@ -42,17 +45,17 @@ object VectorMotionSpec {
         return (fadeIn(transition(settings)) + slideInHorizontally(transition(settings)) { (sign * it / 12 * strength(settings)).toInt() }) togetherWith
             (fadeOut(exit(settings)) + slideOutHorizontally(exit(settings)) { (-sign * it / 12 * strength(settings)).toInt() })
     }
-    fun searchTransition(toMusic: Boolean, settings: AppearanceSettings): ContentTransform {
-        val sign = if (toMusic) 1 else -1
-        return (fadeIn(transition(settings)) + slideInHorizontally(transition(settings)) { (sign * it / 10 * strength(settings)).toInt() }) togetherWith
-            (fadeOut(exit(settings)) + slideOutHorizontally(exit(settings)) { (-sign * it / 10 * strength(settings)).toInt() })
-    }
+    fun searchScopeTravel(distance: Float, settings: AppearanceSettings): FiniteAnimationSpec<Float> =
+        tween(duration((240 * distance).toInt().coerceAtLeast(80), settings), easing = FastOutSlowInEasing)
     fun searchEnter(settings: AppearanceSettings) = fadeIn(transition(settings)) + slideInVertically(transition(settings)) { (it / 10 * strength(settings)).toInt() }
     fun searchExit(settings: AppearanceSettings) = fadeOut(exit(settings)) + slideOutVertically(exit(settings)) { (it * strength(settings)).toInt() }
     fun menuEnter(settings: AppearanceSettings) = fadeIn(transition(settings))
     fun menuExit(settings: AppearanceSettings) = fadeOut(exit(settings))
-    fun menuSlide(opening: Boolean, settings: AppearanceSettings): FiniteAnimationSpec<Float> =
-        tween(duration(if (opening) 260 else 220, settings), easing = FastOutSlowInEasing)
+    fun menuTravel(opening: Boolean, distance: Float, settings: AppearanceSettings): FiniteAnimationSpec<Float> =
+        tween(duration(((if (opening) 340 else 240) * distance).toInt().coerceAtLeast(70), settings),
+            easing = FastOutSlowInEasing)
+    fun menuSettings(opening: Boolean, settings: AppearanceSettings): FiniteAnimationSpec<Float> =
+        tween(duration(if (opening) 320 else 260, settings), easing = FastOutSlowInEasing)
     fun screenEnter(settings: AppearanceSettings, backwards: Boolean = false) = fadeIn(transition(settings)) +
         slideInHorizontally(transition(settings)) { ((if (backwards) -1 else 1) * it / 24 * strength(settings)).toInt() }
     fun screenExit(settings: AppearanceSettings, backwards: Boolean = false) = fadeOut(exit(settings)) +

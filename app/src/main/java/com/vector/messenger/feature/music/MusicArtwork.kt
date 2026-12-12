@@ -43,10 +43,11 @@ internal object MusicArtwork {
 }
 
 @Composable
-fun AlbumArtwork(track: MusicTrack?, size: Dp) {
+fun AlbumArtwork(track: MusicTrack?, size: Dp, modifier: Modifier = Modifier,
+    shape: androidx.compose.ui.graphics.Shape = DefaultDesign.avatarShape) {
     val context = LocalContext.current
     val image by produceState<Bitmap?>(null, track?.key, track?.uri) { value = track?.let { MusicArtwork.load(context.applicationContext, it) } }
-    Box(Modifier.size(size).clip(DefaultDesign.avatarShape).background(DefaultDesign.colors.raised), contentAlignment = Alignment.Center) {
+    Box(modifier.size(size).clip(shape).background(DefaultDesign.colors.raised), contentAlignment = Alignment.Center) {
         val bitmap = image
         if (bitmap != null) Image(bitmap.asImageBitmap(), "Album artwork", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(VectorIcons.Music, "Album artwork unavailable", Modifier.size(size * .38f), tint = DefaultDesign.colors.accent)

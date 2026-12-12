@@ -62,25 +62,29 @@ fun DefaultIconControl(
 fun DefaultAction(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     icon: ImageVector? = null, emphasized: Boolean = false, enabled: Boolean = true, compact: Boolean = false,
-    destructive: Boolean = false,
+    destructive: Boolean = false, animateTone: Boolean = false,
 ) {
     val colors = DefaultDesign.colors
     val floating = LocalFloatingContent.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
-    val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(VectorMotionSpec.ActionPress) else 1f, VectorMotionSpec.press(pressed, LocalAppearance.current), label = "Action compression")
+    val appearance = LocalAppearance.current
+    val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(VectorMotionSpec.ActionPress) else 1f, VectorMotionSpec.press(pressed, appearance), label = "Action compression")
+    val background = when {
+        floating -> if (pressed) colors.raised.copy(alpha = .6f) else Color.Transparent
+        emphasized && pressed -> colors.pressedAccent
+        emphasized -> colors.accent
+        pressed -> colors.raised
+        else -> colors.panel
+    }
+    val surface = if (animateTone) {
+        val tone = animateColorAsState(background, VectorMotionSpec.feedback(appearance), label = "Action tone")
+        Modifier.drawBehind { drawRect(tone.value) }
+    } else Modifier.background(background)
     Row(modifier.heightIn(min = if (compact) 35.dp else DefaultDesign.minimumTarget).graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .clip(DefaultDesign.controlShape)
-        .background(
-            when {
-                floating -> if (pressed) colors.raised.copy(alpha = .6f) else Color.Transparent
-                emphasized && pressed -> colors.pressedAccent
-                emphasized -> colors.accent
-                pressed -> colors.raised
-                else -> colors.panel
-            }
-        )
+        .then(surface)
         .then(if (emphasized && !floating) Modifier.glassHighlight() else Modifier)
         .border(1.dp, if (focused) colors.accent else Color.Transparent, DefaultDesign.controlShape)
         .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
