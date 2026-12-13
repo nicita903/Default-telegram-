@@ -21,7 +21,7 @@ class AppearancePersistenceTest {
             val expected = AppearanceSettings(modules = false, distance = 48, hold = 320, haptics = false,
                 zoom = 8, speed = 125, pullSearch = false, pullDistance = 96, dismissSearch = false,
                 fastSearch = false, sensitivity = 120, autoLock = false, lockVisible = false, elastic = false,
-                compact = false, accent = 2, intensity = 75, reducedMotion = true, typeScale = 115, theme = AppTheme.White)
+                compact = false, accent = 2, intensity = 75, reducedMotion = true, typeScale = 115, theme = AppTheme.System)
             store.update { expected }
             assertEquals(expected, store.state.value)
             store.flush()
@@ -37,7 +37,7 @@ class AppearancePersistenceTest {
             assertEquals(50, restored.state.value.speed)
             assertEquals(60, AppearanceStore(context).state.value.distance)
             assertEquals(0, AppearanceStore(context).state.value.accent)
-            assertEquals(AppTheme.White, AppearanceStore(context).state.value.theme)
+            assertEquals(AppTheme.System, AppearanceStore(context).state.value.theme)
         } finally { target.deleteSharedPreferences(name) }
     }
     @Test fun legacyDesignAndThemeKeysAreIgnoredRatherThanApplied() {
@@ -83,11 +83,13 @@ class AppearancePersistenceTest {
         try {
             val store = AppearanceStore(context)
             val expected = AppearanceSettings(messageSp = 19, bubbleOpacity = 85, incomingBubble = 0xFFEEDDCC,
+                incomingStyle = MessageStyleOverrides(1, 80, 18), outgoingStyle = MessageStyleOverrides(4, 95, 20),
                 outgoingText = 0xFF112233, composer = ComposerAppearance(style = ComposerStyle.Message,
                     adaptiveOrder = DefaultComposerOrder.reversed(),
                     messageOrder = listOf(ComposerPart.Keyboard, ComposerPart.Emoji, ComposerPart.Action, ComposerPart.Attachment),
                     draftBelow = true, background = 0xFF123456, text = 0xFFFEDCBA, placeholder = 0xFF778899,
-                    buttons = 0xFF998877, primary = 0xFF445566, send = 0xFFABCDEF, buttonSize = 2, radius = 16, opacity = 80))
+                    buttons = 0xFF998877, primary = 0xFF445566, send = 0xFFABCDEF, buttonSize = 2, radius = 16, opacity = 80,
+                    attachmentColor = 0xFF123123, emojiColor = 0xFF789789, keyboardColor = 0xFFFED123))
             store.update { expected }
             assertEquals(expected, store.state.value)
             store.flush()

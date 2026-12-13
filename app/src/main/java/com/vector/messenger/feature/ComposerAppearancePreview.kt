@@ -1,166 +1,191 @@
 package com.vector.messenger.feature
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.*
-import androidx.compose.ui.geometry.*
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.*
-import androidx.compose.ui.platform.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.vector.messenger.design.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
-import kotlin.math.roundToInt
 
-/** One stationary gesture owner, measured semantic slots, isolated text and transient ordering. */
-@Composable internal fun ComposerAppearancePreview(viewModel: PreferencesViewModel) {
-    val appearance = LocalAppearance.current
+private fun ComposerPart.target() = when (this) {
+    ComposerPart.Attachment -> AppearanceTarget.Attachment
+    ComposerPart.Emoji -> AppearanceTarget.Emoji
+    ComposerPart.Action -> AppearanceTarget.Action
+    ComposerPart.Keyboard -> AppearanceTarget.Keyboard
+    ComposerPart.Text -> AppearanceTarget.Composer
+}
+
+/** Production composer geometry with a stationary pointer owner across slot movements. */
+@Composable internal fun ComposerAppearancePreview(
+    appearance: AppearanceSettings,
+    selected: AppearanceTarget?,
+    draft: String,
+    showSend: Boolean,
+    onOrderChange: (List<ComposerPart>) -> Unit,
+    onSelect: (AppearanceTarget) -> Unit,
+) {
     val stored = appearance.composer
-    var order by remember(stored.style, stored.order) { mutableStateOf(stored.order) }
-    var dragged by remember { mutableStateOf<ComposerPart?>(null) }
-    var dragCenter by remember { mutableFloatStateOf(0f) }
-    var geometry by remember { mutableStateOf<Map<ComposerPart, Rect>>(emptyMap()) }
-    var draft by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    var editing by remember { mutableStateOf(false) }
-    var focusRequest by remember { mutableIntStateOf(0) }
-    val focus = remember { FocusRequester() }
-    val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    val density = LocalDensity.current
-    val ime = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
-    var previousIme by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
-    val currentOrder by rememberUpdatedState(order)
-    val currentGeometry by rememberUpdatedState(geometry)
-    val currentStored by rememberUpdatedState(stored)
     val currentHaptics by rememberUpdatedState(appearance.haptics)
-    val currentDragged by rememberUpdatedState(dragged)
-    fun type() { editing = true; focusRequest++ }
-    fun suspendTyping() { focusRequest = 0; editing = false; focusManager.clearFocus(force = true); keyboard?.hide() }
-    LaunchedEffect(focusRequest) {
-        if (focusRequest > 0) { withFrameNanos { }; if (currentDragged == null) { focus.requestFocus(); keyboard?.show() } }
+    val currentStored by rememberUpdatedState(stored)
+    val currentSave by rememberUpdatedState(onOrderChange)
+    var rearranged by remember(stored.style) { mutableStateOf<List<ComposerPart>?>(null) }
+    val order = rearranged ?: stored.order
+    val currentOrder by rememberUpdatedState(order)
+    var dragged by remember(stored.style) { mutableStateOf<ComposerPart?>(null) }
+    var center by remember { mutableFloatStateOf(0f) }
+    val geometry = remember { mutableStateOf<Map<ComposerPart, Rect>>(emptyMap()) }
+    fun saveOrder(next: List<ComposerPart>) {
+        if (next == currentStored.order) return
+        currentSave(next)
     }
-    LaunchedEffect(ime) {
-        if (previousIme && !ime) { editing = false; focusManager.clearFocus(force = true) }
-        previousIme = ime
-    }
-    @Composable fun Modifier.part(part: ComposerPart): Modifier {
-        val rect = geometry[part]; val active = dragged == part; val nominal = rect?.left ?: 0f
-        val x by animateFloatAsState(if (active) dragCenter - (rect?.width ?: 0f) / 2 else nominal,
-            if (active || appearance.reducedMotion) snap() else tween(180), label = "Preview slot ${part.name}")
+
+    val radius by animateDpAsState((stored.radius ?: 24).dp, VectorMotionSpec.transition(appearance), label = "Composer preview corners")
+    val opacity = stored.opacity?.div(100f) ?: if (stored.style == ComposerStyle.Message) 1f else .88f
+    val surface = stored.background?.let { Color(it) } ?: DefaultDesign.colors.base
+    val fill by animateColorAsState(if (stored.background == null) Color.Transparent else surface.copy(alpha = opacity),
+        VectorMotionSpec.transition(appearance), label = "Composer preview fill")
+    val ink by animateColorAsState(accentForSurface(stored.text?.let { Color(it) } ?: DefaultDesign.colors.text, surface),
+        VectorMotionSpec.transition(appearance), label = "Composer preview text")
+    val shape = if (stored.radius != null) RoundedCornerShape(radius) else DefaultDesign.controlShape
+    val highlight by animateColorAsState(if (selected == AppearanceTarget.Composer) DefaultDesign.colors.accent else Color.Transparent,
+        VectorMotionSpec.feedback(appearance), label = "Composer input selection")
+    @Composable fun Modifier.slot(part: ComposerPart): Modifier {
+        val nominal = geometry.value[part]?.left ?: 0f
+        val width = geometry.value[part]?.width ?: 0f
+        val active = dragged == part
+        val slotPosition = animateFloatAsState(nominal, VectorMotionSpec.transition(appearance), label = "Composer preview slot")
         return this.zIndex(if (active) 1f else 0f).graphicsLayer {
-            translationX = x - nominal; scaleX = if (active) 1.02f else 1f; scaleY = scaleX
+            translationX = (if (active) center - width / 2 else slotPosition.value) - nominal
+            scaleX = if (active) VectorMotionSpec.pressScale(.97f, appearance) else 1f
+            scaleY = scaleX
         }.semantics {
-            if (part != ComposerPart.Text || stored.style == ComposerStyle.Adaptive) {
-                contentDescription = "${part.name} · hold and drag to rearrange"
-                customActions = listOf(-1 to "Move left", 1 to "Move right").map { (delta, label) -> CustomAccessibilityAction(label) {
-                    val next = currentStored.order.toMutableList(); val i = next.indexOf(part); val j = i + delta
-                    if (i >= 0 && j in next.indices) {
-                        next.removeAt(i); next.add(j, part)
-                        viewModel.appearance { it.copy(composer = it.composer.withOrder(next)) }; viewModel.personalization.flush()
-                    }; true
-                } }
-            }
-        }
-    }
-    Column(Modifier.fillMaxWidth().excludeModuleGestures().padding(vertical = 8.dp)) {
-        CompositionLocalProvider(LocalAppearance provides appearance.copy(composer = stored.withOrder(order))) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val message = stored.style == ComposerStyle.Message
-                val editorVisible = !message || draft.text.isNotEmpty()
-                val style = composerTextStyle(); val measurer = rememberTextMeasurer(cacheSize = 4)
-                val compact = measurer.measure(AnnotatedString(draft.text), style, constraints = Constraints(maxWidth = with(density) { (maxWidth - 148.dp).roundToPx().coerceAtLeast(1) }), maxLines = 3)
-                val expanded = measurer.measure(AnnotatedString(draft.text), style, constraints = Constraints(maxWidth = with(density) {
-                    (if (message) minOf(maxWidth, MessageBubbleMetrics.maxWidth) - MessageBubbleMetrics.horizontalPadding * 2 else maxWidth - 24.dp).roundToPx().coerceAtLeast(1)
-                }), maxLines = 6)
-                val p = if (message || compact.lineCount >= 3 || maxWidth < 260.dp) 1f else 0f
-                val hidden by animateFloatAsState(if (ime) 1f else 0f, ChatMotion.geometry(appearance), label = "Sample keyboard")
-                val shape = stored.radius?.let { androidx.compose.foundation.shape.RoundedCornerShape(it.dp) } ?: DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)
-                ComposerFrame(maxOf(with(density) { 52.dp.roundToPx() }, compact.getLineBottom(minOf(compact.lineCount, 2) - 1).roundToInt() + with(density) { 24.dp.roundToPx() }),
-                    expanded.size.height, { p }, Modifier.fillMaxWidth().pointerInput(Unit) {
-                        // This handler survives reorders, text edits, IME changes and child movement.
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                            val part = currentGeometry.entries.firstOrNull { (part, rect) -> part in currentOrder && rect.width > 0 && rect.contains(down.position) }?.key
-                            val text = currentGeometry[ComposerPart.Text]?.contains(down.position) == true
-                            // Own preview-text down; a short tap explicitly focuses after release.
-                            // Android selection cannot win the same stationary hold used to reorder.
-                            if (text) down.consume()
-                            var last = down.position; var released = false
-                            val held = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                                var waiting = true
-                                while (waiting) {
-                                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id }
-                                    if (change == null) waiting = false else {
-                                        last = change.position; released = !change.pressed
-                                        waiting = change.pressed && (last - down.position).getDistance() <= viewConfiguration.touchSlop
-                                    }
-                                }; false
-                            }
-                            if (held != null) { if (text && released && (last - down.position).getDistance() <= viewConfiguration.touchSlop) type() }
-                            else if (part != null) {
-                                suspendTyping(); dragged = part
-                                val rect = currentGeometry[part] ?: Rect.Zero
-                                val fingerOffset = down.position.x - rect.center.x
-                                dragCenter = down.position.x - fingerOffset
-                                var done = false
-                                try {
-                                    while (true) {
-                                        val changes = awaitPointerEvent(PointerEventPass.Initial).changes
-                                        val change = changes.firstOrNull { it.id == down.id } ?: break
-                                        changes.forEach { it.consume() }
-                                        val delta = change.position.x - last.x; last = change.position
-                                        val activeRect = currentGeometry[part] ?: rect
-                                        dragCenter = (last.x - fingerOffset).coerceIn(activeRect.width / 2, (size.width - activeRect.width / 2).coerceAtLeast(activeRect.width / 2))
-                                        val next = reorderComposerPart(currentOrder, part, dragCenter, delta,
-                                            currentGeometry.filterValues { it.width >= 44.dp.toPx() }.mapValues { it.value.center.x }, currentGeometry.mapValues { it.value.width })
-                                        if (next != currentOrder) {
-                                            order = next
-                                            if (currentHaptics) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.TextHandleMove)
-                                        }
-                                        if (!change.pressed) {
-                                            viewModel.appearance { it.copy(composer = it.composer.withOrder(next)) }
-                                            viewModel.personalization.flush(); done = true; break
-                                        }
-                                    }
-                                } finally { if (!done) order = currentStored.order; dragged = null }
-                            }
-                        }
-                    }, draftWidth = if (draft.text.isEmpty()) with(density) { 48.dp.roundToPx() } else expanded.size.width + with(density) { (MessageBubbleMetrics.horizontalPadding * 2).roundToPx() },
-                    messageEditorVisible = editorVisible, keyboardHidden = hidden, onGeometry = { geometry = it }) {
-                    BasicTextField(draft, { draft = reconcileEmojiEdit(draft, it) }, Modifier.part(ComposerPart.Text)
-                        .focusProperties { canFocus = (editorVisible || ime || editing) && dragged == null }.focusRequester(focus)
-                        .then(if (message) Modifier.clip(shape).background(if (draft.text.isEmpty()) Color.Transparent else composerInputBackground().copy(alpha = stored.opacity?.div(100f) ?: (appearance.bubbleOpacity?.div(100f) ?: 1f)))
-                            .padding(horizontal = if (draft.text.isEmpty()) 0.dp else MessageBubbleMetrics.horizontalPadding) else Modifier),
-                        readOnly = dragged != null, textStyle = style, cursorBrush = SolidColor(DefaultDesign.colors.accent), maxLines = 6,
-                        decorationBox = { editor -> Box(Modifier.padding(vertical = if (message) MessageBubbleMetrics.verticalPadding else 12.dp)) {
-                            if (draft.text.isEmpty() && !message) Text("Write a message…", color = DefaultDesign.colors.secondary, style = style, maxLines = 1)
-                            editor()
-                        } })
-                    Box(Modifier.part(ComposerPart.Attachment)) { ComposerControl(VectorIcons.Plus, "Preview attachment", {}, true, customColor = stored.buttons, inset = { 3.dp * (1 - p) }) }
-                    Box(Modifier.part(ComposerPart.Emoji)) { ComposerControl(VectorIcons.Emoji, "Preview emoji", { draft = insertEmoji(draft, "🙂") }, true, customColor = stored.buttons, inset = { 3.dp * (1 - p) }) }
-                    Box(Modifier.part(ComposerPart.Action)) { ComposerControl(if (draft.text.isBlank()) VectorIcons.Microphone else VectorIcons.Send,
-                        "Preview action · never sends or records", { draft = TextFieldValue() }, true, emphasized = draft.text.isNotBlank(), customColor = if (draft.text.isBlank()) stored.primary else stored.send) }
-                    Box(Modifier.part(ComposerPart.Keyboard).graphicsLayer { alpha = 1f - hidden; scaleX = 1f - .08f * hidden; scaleY = scaleX }
-                        .then(if (!message || ime) Modifier.clearAndSetSemantics {} else Modifier)) {
-                        ComposerControl(VectorIcons.Keyboard, "Preview keyboard", ::type, message && !ime && dragged == null, customColor = stored.buttons, inset = { 0.dp })
+            if (active) stateDescription = "Rearranging"
+            if (part in order) {
+                customActions = listOf(-1 to "Move left", 1 to "Move right").mapNotNull { (delta, label) ->
+                    val index = order.indexOf(part)
+                    val destination = index + delta
+                    if (destination !in order.indices) null else CustomAccessibilityAction(label) {
+                        saveOrder(order.toMutableList().apply { removeAt(index); add(destination, part) })
+                        true
                     }
                 }
             }
         }
-        Text("Hold and drag to rearrange · tap text or Keyboard to type", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
+    }
+
+    val lineHeight = with(LocalDensity.current) { composerTextStyle().lineHeight.toPx().toInt().coerceAtLeast(24) }
+    val message = stored.style == ComposerStyle.Message
+    Column(Modifier.fillMaxWidth().excludeModuleGestures().testTag("appearance_composer_preview")) {
+        CompositionLocalProvider(LocalAppearance provides appearance.copy(composer = stored.withOrder(order))) {
+            ComposerFrame(with(LocalDensity.current) { 52.dp.roundToPx() }, lineHeight, { if (message) 1f else 0f },
+                modifier = Modifier.fillMaxWidth().pointerInput(stored.style) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        val part = geometry.value.entries.firstOrNull { (part, rect) ->
+                            part in currentOrder && rect.width > 0 && rect.contains(down.position)
+                        }?.key ?: return@awaitEachGesture
+                        val cancelled = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Final)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed || event.changes.count { it.pressed } > 1 ||
+                                    (change.position - down.position).getDistance() > viewConfiguration.touchSlop ||
+                                    (change.isConsumed && change.position != change.previousPosition)) break
+                            }
+                            true
+                        }
+                        if (cancelled != null) return@awaitEachGesture
+                        val slot = geometry.value[part] ?: return@awaitEachGesture
+                        val fingerOffset = down.position.x - slot.center.x
+                        var last = down.position.x
+                        var next = currentOrder
+                        dragged = part
+                        center = slot.center.x
+                        if (currentHaptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        try {
+                            while (true) {
+                                val event = awaitPointerEvent(PointerEventPass.Initial)
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (event.changes.any { it.id != down.id && it.pressed }) break
+                                change.consume()
+                                val delta = change.position.x - last
+                                last = change.position.x
+                                val rects = geometry.value
+                                val width = rects[part]?.width ?: slot.width
+                                center = (last - fingerOffset).coerceIn(width / 2, (size.width - width / 2).coerceAtLeast(width / 2))
+                                val candidate = reorderComposerPart(next, part, center, delta,
+                                    rects.mapValues { it.value.center.x }, rects.mapValues { it.value.width })
+                                if (candidate != next) {
+                                    next = candidate
+                                    rearranged = next
+                                    if (currentHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                }
+                                if (!change.pressed) { saveOrder(next); break }
+                            }
+                        } finally {
+                            rearranged = null
+                            dragged = null
+                        }
+                    }
+                },
+                draftWidth = if (message) with(LocalDensity.current) { 194.dp.roundToPx() } else null,
+                messageEditorVisible = true, onGeometry = { geometry.value = it },
+                frameFill = fill, frameRadius = radius) {
+                val inputShape = if (message && stored.radius == null) DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)
+                    else RoundedCornerShape(radius)
+                Box(Modifier.slot(ComposerPart.Text).clip(inputShape)
+                    .then(if (message) Modifier.background(fill) else Modifier)
+                    .border(1.dp, highlight, inputShape)
+                    .clickable(onClickLabel = "Customize composer background") { onSelect(AppearanceTarget.Composer) }
+                    .semantics { contentDescription = "Customize composer background" }
+                    .padding(horizontal = 10.dp), contentAlignment = Alignment.CenterStart) {
+                    val text = draft.ifBlank { "Write a message…" }
+                    val placeholder = stored.placeholder?.let { Color(it) } ?: DefaultDesign.colors.secondary
+                    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        style = composerTextStyle(), color = accentForSurface(if (draft.isBlank()) placeholder else ink, surface))
+                }
+                val buttonSpecs = listOf(
+                    Triple(ComposerPart.Attachment, VectorIcons.Plus, stored.attachmentColor ?: stored.buttons),
+                    Triple(ComposerPart.Emoji, VectorIcons.Emoji, stored.emojiColor ?: stored.buttons),
+                    Triple(ComposerPart.Action, if (showSend) VectorIcons.Send else VectorIcons.Microphone,
+                        if (showSend) stored.send else stored.primary),
+                    Triple(ComposerPart.Keyboard, VectorIcons.Keyboard, stored.keyboardColor ?: stored.buttons),
+                )
+                buttonSpecs.forEach { (part, icon, color) ->
+                    val visible = part != ComposerPart.Keyboard || message
+                    val target = part.target()
+                    val chosen = target == selected
+                    Box(Modifier.slot(part).then(if (visible) Modifier.testTag("appearance_composer_${part.name}") else Modifier.clearAndSetSemantics {})) {
+                        ComposerControl(icon, "Customize ${target.label.lowercase()}", { onSelect(target) },
+                            enabled = visible, emphasized = part == ComposerPart.Action && showSend,
+                            customColor = color, shape = shape,
+                            inset = { if (part == ComposerPart.Keyboard) 0.dp else 3.dp })
+                        if (chosen) Box(Modifier.matchParentSize().padding(horizontal = 2.dp, vertical = 5.dp)
+                            .border(1.dp, DefaultDesign.colors.accent, shape))
+                    }
+                }
+            }
+        }
+        Text("Hold and drag to rearrange", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(vertical = 4.dp))
     }
 }

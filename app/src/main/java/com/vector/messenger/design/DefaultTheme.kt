@@ -1,6 +1,7 @@
 package com.vector.messenger.design
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -125,7 +126,7 @@ object DefaultDesign {
     val horizontalPadding = 20.dp
     val minimumTarget = 48.dp
     @Composable fun messageShape(position: MessageGroupPosition, outgoing: Boolean): Shape {
-        val mode = LocalAppearance.current.bubbleCorners
+        val mode = LocalAppearance.current.messageCorners(outgoing)
         if (mode == 1) return MessageGrouping.shape(position, outgoing)
         val normal = when (mode) { 0 -> 7.dp; 3 -> 12.dp; 4 -> 26.dp; else -> 22.dp }
         val connected = if (mode == 0) 3.dp else 7.dp
@@ -203,9 +204,10 @@ internal fun auroraColors(accentIndex: Int, amoled: Boolean = false): DefaultCol
 @Composable
 fun DefaultTheme(content: @Composable () -> Unit) {
     val appearance = LocalAppearance.current
+    val effectiveTheme = appearance.theme.resolve(isSystemInDarkTheme())
     val density = LocalDensity.current
     val flat = appearance.transparency == 0 || appearance.interfaceStyle != InterfaceStyle.AuroraGlass
-    val colors = remember(appearance.theme, appearance.accent, appearance.customAccent, appearance.appBackground, appearance.customBackground, appearance.amoledBlack, appearance.bubbleTint) { personalizationColors(appearance) }
+    val colors = remember(effectiveTheme, appearance.accent, appearance.customAccent, appearance.appBackground, appearance.customBackground, appearance.amoledBlack, appearance.bubbleTint) { personalizationColors(appearance.copy(theme = effectiveTheme)) }
     val scheme = remember(colors) {
         (if (colors.isWhite) lightColorScheme(error = Color(0xFF9D2838), errorContainer = Color(0xFFFFE9EC),
             onErrorContainer = Color(0xFF591723)) else darkColorScheme()).copy(
@@ -232,7 +234,7 @@ fun DefaultTheme(content: @Composable () -> Unit) {
             GraphicsBudgetHost(enableSampling = appearance.glassBlur > 0) {
             FloatingBackdropHost {
             val auroraActivity = remember { AuroraActivity() }
-            val background = appearance.canvasBackground
+            val background = appearance.canvasBackground(effectiveTheme)
             val showAurora = !colors.isWhite || background == AppBackground.Aurora
             val interactiveAurora = showAurora && background == AppBackground.Default &&
                 !appearance.reducedMotion && appearance.intensity > 0 && !useLightweightEffects()

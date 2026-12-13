@@ -11,6 +11,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.res.Configuration
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.Lifecycle
@@ -92,7 +94,9 @@ class MainActivity : ComponentActivity() {
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val initialColors = personalizationColors(preferences.appearance.value)
+        val savedAppearance = preferences.appearance.value
+        val systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val initialColors = personalizationColors(savedAppearance.copy(theme = savedAppearance.theme.resolve(systemDark)))
         if (initialColors.isWhite) window.setBackgroundDrawableResource(android.R.color.white)
         frameMetrics = com.vector.messenger.performance.WindowFrameMetrics.attach(window, "main")
         notifications.accept(intent)
@@ -118,8 +122,9 @@ class MainActivity : ComponentActivity() {
             SideEffect { sounds.recording(recording.phase in setOf(com.vector.core.audio.RecordingPhase.Starting, com.vector.core.audio.RecordingPhase.Recording,
                 com.vector.core.audio.RecordingPhase.Locked, com.vector.core.audio.RecordingPhase.Finishing) || videoRecording.phase in setOf(
                     com.vector.messenger.feature.video.VideoNotePhase.Starting, com.vector.messenger.feature.video.VideoNotePhase.Recording, com.vector.messenger.feature.video.VideoNotePhase.Paused)) }
-            val background = remember(appearance.theme, appearance.appBackground, appearance.customBackground, appearance.amoledBlack) {
-                personalizationColors(appearance).base
+            val effectiveTheme = appearance.theme.resolve(isSystemInDarkTheme())
+            val background = remember(effectiveTheme, appearance.appBackground, appearance.customBackground, appearance.amoledBlack) {
+                personalizationColors(appearance.copy(theme = effectiveTheme)).base
             }
             androidx.compose.runtime.LaunchedEffect(background) {
                 window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(background.toArgb()))

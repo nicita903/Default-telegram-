@@ -243,11 +243,11 @@ fun AdaptiveMessageInput(
                         }
                     })
                 ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
-                    enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.buttons, inset = { 3.dp * (1f - morph.value) })
+                    enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.attachmentColor ?: settings.composer.buttons, inset = { 3.dp * (1f - morph.value) })
                 ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
                     if (emojiOpen) "Show keyboard" else "Choose emoji, stickers or GIFs", {
                         if (emojiOpen) openKeyboard() else openEmoji()
-                    }, enabled = enabled && !busy && !recording, customColor = settings.composer.buttons, animateIcon = true, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
+                    }, enabled = enabled && !busy && !recording, customColor = settings.composer.emojiColor ?: settings.composer.buttons, animateIcon = true, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
                         if (settings.haptics) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         openLibrary(1)
                     })
@@ -273,7 +273,7 @@ fun AdaptiveMessageInput(
                     // Keep the layout slot for its smooth collapse, but remove the duplicate
                     // control as soon as the emoji toggle becomes the keyboard action.
                     if (!emojiOpen && !keyboardHandoff) ComposerControl(VectorIcons.Keyboard, "Show keyboard", ::openKeyboard,
-                        enabled = messageStyle && !imeVisible && enabled && !recording, customColor = settings.composer.buttons, inset = { 0.dp })
+                        enabled = messageStyle && !imeVisible && enabled && !recording, customColor = settings.composer.keyboardColor ?: settings.composer.buttons, inset = { 0.dp })
                 }
             })
         }

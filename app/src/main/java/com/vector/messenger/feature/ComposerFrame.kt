@@ -21,11 +21,12 @@ import androidx.compose.ui.geometry.Size
 /** Shared measure/placement path for real input and the isolated appearance editor. */
 @Composable internal fun ComposerFrame(compactHeight: Int, expandedTextHeight: Int, progress: () -> Float,
     modifier: Modifier = Modifier, draftWidth: Int? = null, messageEditorVisible: Boolean = true,
-    keyboardHidden: Float = 0f, onGeometry: ((Map<ComposerPart, Rect>) -> Unit)? = null, content: @Composable () -> Unit) {
+    keyboardHidden: Float = 0f, onGeometry: ((Map<ComposerPart, Rect>) -> Unit)? = null,
+    frameFill: Color? = null, frameRadius: Dp? = null, content: @Composable () -> Unit) {
     val a = LocalAppearance.current
     val c = a.composer
     val surface = c.background?.let { Color(it) } ?: DefaultDesign.colors.panel
-    val fill = surface.copy(alpha = c.opacity?.div(100f) ?: if (a.canvasBackground == AppBackground.Amoled) 1f else .88f)
+    val fill = frameFill ?: surface.copy(alpha = c.opacity?.div(100f) ?: if (!DefaultDesign.colors.isWhite && a.canvasBackground == AppBackground.Amoled) 1f else .88f)
     val draftReveal = animateFloatAsState(if (messageEditorVisible) 1f else 0f,
         ChatMotion.geometry(a), label = "Draft appearance")
     val textHeight = animateFloatAsState(expandedTextHeight.toFloat(), ChatMotion.geometry(a), label = "Draft line height")
@@ -34,7 +35,7 @@ import androidx.compose.ui.geometry.Size
         Modifier.drawWithCache { onDrawBehind {
             val expanded=if(size.width<260.dp.toPx())1f else progress()
             val inputHeight=(size.height-48.dp.toPx()*expanded).coerceAtLeast(0f)
-            drawRoundRect(fill,cornerRadius=CornerRadius((c.radius ?: 24).dp.toPx()),size=Size(size.width,inputHeight))
+            drawRoundRect(fill,cornerRadius=CornerRadius((frameRadius ?: (c.radius ?: 24).dp).toPx()),size=Size(size.width,inputHeight))
         } })) { children, constraints ->
         val p = if (c.style == ComposerStyle.Message || constraints.maxWidth < 260.dp.roundToPx()) 1f else progress()
         fun blend(from: Int, to: Int) = (from + (to - from) * p).roundToInt()

@@ -34,7 +34,7 @@ fun Modifier.designCanvas(color: Color? = null): Modifier {
 @Composable
 internal fun workspaceSurfaceAlpha(): Float {
     val appearance = LocalAppearance.current
-    return if (appearance.canvasBackground == AppBackground.Amoled || appearance.interfaceStyle != com.vector.messenger.feature.InterfaceStyle.AuroraGlass) 1f
+    return if ((!DefaultDesign.colors.isWhite && appearance.canvasBackground == AppBackground.Amoled) || appearance.interfaceStyle != com.vector.messenger.feature.InterfaceStyle.AuroraGlass) 1f
     else if (appearance.transparency == 1) .93f else GlassSolid
 }
 

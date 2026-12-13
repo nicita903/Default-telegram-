@@ -19,6 +19,10 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
     private var dirty = false
     private val persistPending = Runnable { flush() }
     private fun nullableColor(key: String) = if (prefs.contains(key)) prefs.getLong(key, 0) else null
+    private fun readMessageStyle(direction: String): MessageStyleOverrides {
+        fun value(key: String) = "message.$direction.$key".let { if (prefs.contains(it)) prefs.getInt(it, 0) else null }
+        return MessageStyleOverrides(value("corners"), value("opacity"), value("textSize"))
+    }
     private fun readComposer(): ComposerAppearance = runCatching {
         val json = JSONObject(prefs.getString("composer.appearance", "{}")!!)
         fun order(key: String): List<ComposerPart> = json.optJSONArray(key)?.let { array -> (0 until array.length()).mapNotNull { i -> runCatching { ComposerPart.valueOf(array.getString(i)) }.getOrNull() } } ?: if (key == "message") DefaultMessageComposerOrder else DefaultComposerOrder
@@ -26,7 +30,8 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
         ComposerAppearance(style = runCatching { ComposerStyle.valueOf(json.optString("style")) }.getOrDefault(ComposerStyle.Adaptive),
             adaptiveOrder = order("adaptive"), messageOrder = order("message"), draftBelow = json.optBoolean("below"),
             background = color("background"), text = color("text"), placeholder = color("placeholder"), buttons = color("buttons"), primary = color("primary"), send = color("send"),
-            buttonSize = json.optInt("buttonSize", 1), radius = if (json.has("radius")) json.getInt("radius") else null, opacity = if (json.has("opacity")) json.getInt("opacity") else null).normalized()
+            buttonSize = json.optInt("buttonSize", 1), radius = if (json.has("radius")) json.getInt("radius") else null, opacity = if (json.has("opacity")) json.getInt("opacity") else null,
+            attachmentColor = color("attachment"), emojiColor = color("emoji"), keyboardColor = color("keyboard")).normalized()
     }.getOrDefault(ComposerAppearance())
     private fun wallpaper(json: JSONObject) = ChatWallpaper(
         kind = runCatching { WallpaperKind.valueOf(json.optString("kind")) }.getOrDefault(WallpaperKind.Default),
@@ -63,6 +68,7 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
         messageSp = if (prefs.contains("message.sp")) prefs.getInt("message.sp", 16) else null,
         bubbleOpacity = if (prefs.contains("message.opacity")) prefs.getInt("message.opacity", 100) else null,
         composer = readComposer(),
+        incomingStyle = readMessageStyle("incoming"), outgoingStyle = readMessageStyle("outgoing"),
     ).normalized())
     init {
         if (prefs.getString("interfaceStyle", "AuroraGlass") == "Console") prefs.edit {
@@ -108,11 +114,18 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
                 "message.incomingText" to next.incomingText, "message.outgoingText" to next.outgoingText).forEach { (key, value) -> if (value == null) remove(key) else putLong(key, value) }
             next.messageSp?.let { putInt("message.sp", it) } ?: remove("message.sp")
             next.bubbleOpacity?.let { putInt("message.opacity", it) } ?: remove("message.opacity")
+            for ((direction, style) in listOf("incoming" to next.incomingStyle, "outgoing" to next.outgoingStyle)) {
+                for ((name, value) in listOf("corners" to style.corners, "opacity" to style.opacity, "textSize" to style.textSize)) {
+                    val key = "message.$direction.$name"
+                    if (value == null) remove(key) else putInt(key, value)
+                }
+            }
             val c = next.composer
             putString("composer.appearance", JSONObject().put("style", c.style.name).put("adaptive", org.json.JSONArray(c.adaptiveOrder.map { it.name }))
                 .put("message", org.json.JSONArray(c.messageOrder.map { it.name })).put("below", c.draftBelow)
                 .put("background", c.background).put("text", c.text).put("placeholder", c.placeholder).put("buttons", c.buttons)
-                .put("primary", c.primary).put("send", c.send).put("buttonSize", c.buttonSize).put("radius", c.radius).put("opacity", c.opacity).toString())
+                .put("primary", c.primary).put("send", c.send).put("buttonSize", c.buttonSize).put("radius", c.radius).put("opacity", c.opacity)
+                .put("attachment", c.attachmentColor).put("emoji", c.emojiColor).put("keyboard", c.keyboardColor).toString())
         }
     }
 

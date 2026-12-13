@@ -813,7 +813,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     val translation = animateFloatAsState(drag, VectorMotionSpec.replyFollow(LocalAppearance.current), label = "Swipe to reply")
     val replyDistance = with(LocalDensity.current) { 48.dp.toPx() }
     val currentReply by rememberUpdatedState(onReply)
-    val shape = if (visualMedia) RoundedCornerShape(when (LocalAppearance.current.bubbleCorners) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }) else DefaultDesign.messageShape(position, outgoing)
+    val shape = if (visualMedia) RoundedCornerShape(when (LocalAppearance.current.messageCorners(outgoing)) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }) else DefaultDesign.messageShape(position, outgoing)
     val appearance = LocalAppearance.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -907,7 +907,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
             if (!videoCircle && !overlayStatus) Row(Modifier.align(Alignment.End).then(if (visualMedia) Modifier.padding(horizontal = 12.dp, vertical = 8.dp) else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
                 if (message.text.isNotEmpty()) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = false),
                     active = statusVisible, color = if (message.localCopy && message.localHighlight) colors.text else messageForeground(outgoing),
-                    style = messageTypography(), formatted = message.formattedText,
+                    style = messageTypography(outgoing), formatted = message.formattedText,
                     onLink = onLink.takeUnless { preview || selectionMode }, onLinkHitTest = onLinkHitTest)
                 MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession)
             }

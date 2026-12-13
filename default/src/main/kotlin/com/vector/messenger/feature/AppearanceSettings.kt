@@ -5,7 +5,12 @@ import kotlinx.coroutines.flow.StateFlow
 
 // Console remains a legacy decoding token only; it is never offered as an interface.
 enum class InterfaceStyle { Console, AuroraGlass, Standard }
-enum class AppTheme { Dark, White }
+enum class AppTheme {
+    Dark, White, System;
+
+    fun resolve(systemDark: Boolean): AppTheme =
+        if (this != System) this else if (systemDark) Dark else White
+}
 enum class AppBackground { Default, Amoled, Graphite, Midnight, Carbon, Obsidian, Aurora, Custom }
 enum class WallpaperKind { Default, Black, Solid, Gradient, Dots, Lines, Grid, Image }
 enum class ComposerStyle { Adaptive, Message }
@@ -22,13 +27,16 @@ data class ComposerAppearance(val style: ComposerStyle = ComposerStyle.Adaptive,
     val adaptiveOrder: List<ComposerPart> = DefaultComposerOrder, val messageOrder: List<ComposerPart> = DefaultMessageComposerOrder,
     val draftBelow: Boolean = false, val background: Long? = null, val text: Long? = null, val placeholder: Long? = null,
     val buttons: Long? = null, val primary: Long? = null, val send: Long? = null,
-    val buttonSize: Int = 1, val radius: Int? = null, val opacity: Int? = null) {
+    val buttonSize: Int = 1, val radius: Int? = null, val opacity: Int? = null,
+    val attachmentColor: Long? = null, val emojiColor: Long? = null, val keyboardColor: Long? = null) {
     val order get() = if (style == ComposerStyle.Adaptive) adaptiveOrder else messageOrder
     fun withOrder(order: List<ComposerPart>) = if (style == ComposerStyle.Adaptive) copy(adaptiveOrder = validComposerOrder(order)) else copy(messageOrder = validComposerOrder(order, style))
     fun normalized() = copy(adaptiveOrder = validComposerOrder(adaptiveOrder), messageOrder = validComposerOrder(messageOrder, ComposerStyle.Message),
         buttonSize = buttonSize.coerceIn(0, 2), radius = radius?.coerceIn(6, 28), opacity = opacity?.coerceIn(70, 100),
         background = background?.or(0xFF000000), text = text?.or(0xFF000000), placeholder = placeholder?.or(0xFF000000),
-        buttons = buttons?.or(0xFF000000), primary = primary?.or(0xFF000000), send = send?.or(0xFF000000))
+        buttons = buttons?.or(0xFF000000), primary = primary?.or(0xFF000000), send = send?.or(0xFF000000),
+        attachmentColor = attachmentColor?.or(0xFF000000), emojiColor = emojiColor?.or(0xFF000000),
+        keyboardColor = keyboardColor?.or(0xFF000000))
 }
 data class ChatWallpaper(val kind: WallpaperKind = WallpaperKind.Default, val color: Long = 0xFF101722,
     val secondColor: Long = 0xFF202238, val image: String? = null, val dim: Int = 30, val blur: Int = 0) {
@@ -43,6 +51,11 @@ val AccentPalette = listOf(
     AccentPreset("Lavender", 0xFFB39DDB), AccentPreset("Crimson", 0xFFE05263), AccentPreset("Rose", 0xFFE88BA7),
     AccentPreset("Emerald", 0xFF34C98B), AccentPreset("Mint", 0xFF6DDCCF), AccentPreset("Amber", 0xFFE8AD55),
     AccentPreset("Copper", 0xFFC68A65), AccentPreset("Monochrome", 0xFFBFC3CA))
+
+data class MessageStyleOverrides(val corners: Int? = null, val opacity: Int? = null, val textSize: Int? = null) {
+    fun normalized() = copy(corners = corners?.coerceIn(0, 4), opacity = opacity?.coerceIn(75, 100),
+        textSize = textSize?.coerceIn(14, 20))
+}
 
 /** Non-sensitive UI preferences only. Never stores account information or search queries. */
 data class AppearanceSettings(
@@ -63,6 +76,8 @@ data class AppearanceSettings(
     val incomingBubble: Long? = null, val outgoingBubble: Long? = null, val incomingText: Long? = null, val outgoingText: Long? = null,
     val messageSp: Int? = null, val bubbleOpacity: Int? = null, val composer: ComposerAppearance = ComposerAppearance(),
     val theme: AppTheme = AppTheme.Dark,
+    val incomingStyle: MessageStyleOverrides = MessageStyleOverrides(),
+    val outgoingStyle: MessageStyleOverrides = MessageStyleOverrides(),
 )
 
 /** Shared bounds for loading and live updates: malformed configuration cannot disable navigation. */
@@ -81,10 +96,19 @@ fun AppearanceSettings.normalized() = copy(
     messageSp = messageSp?.coerceIn(14, 20), bubbleOpacity = bubbleOpacity?.coerceIn(75, 100), composer = composer.normalized(),
     incomingBubble = incomingBubble?.or(0xFF000000), outgoingBubble = outgoingBubble?.or(0xFF000000),
     incomingText = incomingText?.or(0xFF000000), outgoingText = outgoingText?.or(0xFF000000),
+    incomingStyle = incomingStyle.normalized(), outgoingStyle = outgoingStyle.normalized(),
 )
 
+fun AppearanceSettings.styleFor(outgoing: Boolean) = if (outgoing) outgoingStyle else incomingStyle
+fun AppearanceSettings.withMessageStyle(outgoing: Boolean, change: (MessageStyleOverrides) -> MessageStyleOverrides) =
+    if (outgoing) copy(outgoingStyle = change(outgoingStyle)) else copy(incomingStyle = change(incomingStyle))
+fun AppearanceSettings.messageCorners(outgoing: Boolean) = styleFor(outgoing).corners ?: bubbleCorners
+fun AppearanceSettings.messageOpacity(outgoing: Boolean) = styleFor(outgoing).opacity ?: bubbleOpacity
+fun AppearanceSettings.messageSize(outgoing: Boolean) = styleFor(outgoing).textSize ?: messageSp
+
 fun AppearanceSettings.resetChatAppearance() = copy(wallpaper = ChatWallpaper(), bubbleCorners = 1, incomingBubble = null, outgoingBubble = null,
-    incomingText = null, outgoingText = null, messageTextSize = 1, messageSp = null, bubbleOpacity = null, bubbleTint = 1, chatDensity = 1)
+    incomingText = null, outgoingText = null, messageTextSize = 1, messageSp = null, bubbleOpacity = null, bubbleTint = 1, chatDensity = 1,
+    incomingStyle = MessageStyleOverrides(), outgoingStyle = MessageStyleOverrides())
 
 fun AppearanceSettings.wallpaperFor(qualifiedChat: String?) = qualifiedChat?.let(chatWallpapers::get) ?: wallpaper
 /** Reset presentation only: gestures, Pressure Hold configuration and per-chat overrides are retained. */
@@ -92,18 +116,21 @@ fun AppearanceSettings.resetPersonalization() = copy(accent = 0, customAccent = 
     customBackground = 0xFF121316, amoledBlack = false, interfaceStyle = InterfaceStyle.AuroraGlass, wallpaper = ChatWallpaper(), theme = AppTheme.Dark,
     messageTextSize = 1, bubbleCorners = 1, bubbleTint = 1, chatDensity = 1, transparency = 2, hapticStrength = 2,
     typeScale = 100, compact = true, glassBlur = 2, reducedMotion = false, intensity = 100, haptics = true,
-    incomingBubble = null, outgoingBubble = null, incomingText = null, outgoingText = null, messageSp = null, bubbleOpacity = null, composer = ComposerAppearance())
+    incomingBubble = null, outgoingBubble = null, incomingText = null, outgoingText = null, messageSp = null, bubbleOpacity = null,
+    composer = ComposerAppearance(), incomingStyle = MessageStyleOverrides(), outgoingStyle = MessageStyleOverrides())
 
 fun AppearanceSettings.respectingSystemMotion(animationsEnabled: Boolean) =
     copy(reducedMotion = reducedMotion || !animationsEnabled)
 
 // White has its own canvas. Retain the saved Dark background while White is selected.
 val AppearanceSettings.canvasBackground: AppBackground
-    get() = when {
-        theme == AppTheme.White -> if (appBackground == AppBackground.Aurora) AppBackground.Aurora else AppBackground.Default
-        amoledBlack -> AppBackground.Amoled
-        else -> appBackground
-    }
+    get() = canvasBackground(theme)
+
+fun AppearanceSettings.canvasBackground(effectiveTheme: AppTheme): AppBackground = when {
+    effectiveTheme == AppTheme.White -> if (appBackground == AppBackground.Aurora) AppBackground.Aurora else AppBackground.Default
+    amoledBlack -> AppBackground.Amoled
+    else -> appBackground
+}
 
 val LocalAppearance = staticCompositionLocalOf { AppearanceSettings() }
 

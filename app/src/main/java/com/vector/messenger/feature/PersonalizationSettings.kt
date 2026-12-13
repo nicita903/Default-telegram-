@@ -3,7 +3,11 @@ package com.vector.messenger.feature
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.selection.selectable
@@ -20,6 +24,9 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextOverflow
@@ -106,24 +113,77 @@ private val WallpaperSaver = listSaver<ChatWallpaper, Any>(save = { listOf(it.ki
     if (telegramBackground) TelegramBackgroundPicker(viewModel, key, { telegramBackground = false }) { draft = it; telegramBackground = false }
 }
 
-@Composable internal fun AppearancePreview(wallpaper: ChatWallpaper, height: Dp = 172.dp) {
+@Composable internal fun AppearancePreview(
+    wallpaper: ChatWallpaper, height: Dp = 172.dp, selected: AppearanceTarget? = null,
+    onSelect: ((AppearanceTarget) -> Unit)? = null,
+) {
     val appearance = LocalAppearance.current
-    Box(Modifier.fillMaxWidth().heightIn(min = height).padding(top = 8.dp).clip(RoundedCornerShape(18.dp)).background(DefaultDesign.colors.base)
-        .semantics { contentDescription = "Live conversation preview" }) {
-        if (wallpaper.kind == WallpaperKind.Default && (appearance.canvasBackground == AppBackground.Aurora ||
-                appearance.theme == AppTheme.Dark && appearance.canvasBackground == AppBackground.Default)) {
-            AuroraField(Modifier.matchParentSize(), static = true)
+    val colors = DefaultDesign.colors
+    val shape = RoundedCornerShape(18.dp)
+    val motion = VectorMotionSpec.strength(appearance)
+    val backdrop = animateFloatAsState(if (selected != null && selected != AppearanceTarget.Background) motion else 0f,
+        VectorMotionSpec.menuTravel(selected != null, 1f, appearance), label = "Appearance backdrop blur")
+    val foreground = animateFloatAsState(if (selected == AppearanceTarget.Background) motion else 0f,
+        VectorMotionSpec.menuTravel(selected != null, 1f, appearance), label = "Appearance message blur")
+    Box(Modifier.fillMaxWidth().heightIn(min = height).clip(shape).background(colors.base)
+        .appearanceTarget(AppearanceTarget.Background, selected, onSelect, shape)) {
+        Box(Modifier.matchParentSize().spatialBackdropBlur { backdrop.value }) {
+            if (wallpaper.kind == WallpaperKind.Default && (appearance.appBackground == AppBackground.Aurora && !appearance.amoledBlack ||
+                    !colors.isWhite && appearance.canvasBackground == AppBackground.Default)) {
+                AuroraField(Modifier.matchParentSize(), static = true)
+            }
+            ChatWallpaperSurface(wallpaper, Modifier.matchParentSize())
         }
-        ChatWallpaperSurface(wallpaper, Modifier.matchParentSize())
-        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(when (appearance.chatDensity) { 0 -> 4.dp; 2 -> 12.dp; else -> 8.dp })) {
-            listOf(false to "A little more you.\nMake yourself at home.", true to "Same Default, your style.").forEach { (outgoing, text) ->
+        Column(Modifier.fillMaxWidth().spatialBackdropBlur { foreground.value }.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(when (appearance.chatDensity) { 0 -> 4.dp; 2 -> 12.dp; else -> 8.dp })) {
+            listOf(false to "Make yourself at home.", true to "Same Default, your style.").forEach { (outgoing, text) ->
+                val bubble = if (outgoing) AppearanceTarget.Outgoing else AppearanceTarget.Incoming
+                val body = if (outgoing) AppearanceTarget.OutgoingText else AppearanceTarget.IncomingText
+                val bubbleShape = DefaultDesign.messageShape(MessageGroupPosition.SINGLE, outgoing) as RoundedCornerShape
+                // The normal single-message corners are equal. Keep the same production geometry.
+                val radius = with(LocalDensity.current) { bubbleShape.topStart.toPx(Size.Zero, this).toDp() }
+                val animatedRadius by animateDpAsState(radius, VectorMotionSpec.transition(appearance), label = "Preview bubble corners")
+                val animatedShape = RoundedCornerShape(animatedRadius)
+                val fill by animateColorAsState(messageBackground(outgoing), VectorMotionSpec.transition(appearance), label = "Preview bubble color")
+                val ink by animateColorAsState(messageForeground(outgoing), VectorMotionSpec.transition(appearance), label = "Preview message color")
                 Column(Modifier.align(if (outgoing) Alignment.End else Alignment.Start).widthIn(max = 260.dp)
-                    .clip(DefaultDesign.messageShape(MessageGroupPosition.SINGLE, outgoing)).background(messageBackground(outgoing)).padding(horizontal = 10.dp, vertical = 7.dp)) {
-                    Text(text, style = messageTypography(), color = messageForeground(outgoing))
-                    Text(if (outgoing) "10:42  ✓✓" else "10:41", Modifier.align(Alignment.End), style = MaterialTheme.typography.labelSmall,
-                        color = messageForeground(outgoing).copy(alpha = .7f))
+                    .clip(animatedShape).background(fill)
+                    .appearanceSelection(bubble == selected || selected == AppearanceTarget.Both, animatedShape)
+                    .then(if (onSelect == null) Modifier else Modifier.pointerInput(bubble, onSelect) {
+                        detectTapGestures { onSelect(bubble) }
+                    })
+                    .padding(horizontal = 10.dp, vertical = 7.dp)) {
+                    Text(text, style = messageTypography(outgoing),
+                        color = accentForSurface(ink, fill.copy(alpha = 1f)),
+                        modifier = Modifier.appearanceTarget(body, selected, onSelect, RoundedCornerShape(4.dp)))
+                    Row(Modifier.align(Alignment.End).appearanceTarget(bubble, selected, onSelect, RoundedCornerShape(4.dp)),
+                        horizontalArrangement = Arrangement.End) {
+                        Text(if (outgoing) "10:42  ✓✓" else "10:41", style = MaterialTheme.typography.labelSmall,
+                            color = accentForSurface(ink.copy(alpha = 1f), fill.copy(alpha = 1f)).copy(alpha = .8f))
+                    }
                 }
             }
         }
+        if (selected == AppearanceTarget.Background) {
+            Box(Modifier.matchParentSize().border(1.dp, colors.accent, shape))
+        }
     }
+}
+
+@Composable
+internal fun Modifier.appearanceTarget(
+    target: AppearanceTarget, selected: AppearanceTarget?, action: ((AppearanceTarget) -> Unit)?, shape: Shape,
+): Modifier {
+    if (action == null) return this
+    return appearanceSelection(target == selected, shape).selectable(target == selected, role = Role.Button) { action(target) }
+        .semantics { contentDescription = "Customize ${target.label.lowercase()}" }
+}
+
+@Composable
+private fun Modifier.appearanceSelection(selected: Boolean, shape: Shape): Modifier {
+    val appearance = LocalAppearance.current
+    val colors = DefaultDesign.colors
+    val outline by animateColorAsState(if (selected) colors.accent else Color.Transparent,
+        VectorMotionSpec.feedback(appearance), label = "Appearance selection")
+    return border(1.dp, outline, shape)
 }

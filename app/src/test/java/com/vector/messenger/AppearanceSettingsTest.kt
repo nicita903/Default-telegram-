@@ -10,6 +10,28 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AppearanceSettingsTest {
+    @Test fun directionalMessageStylingUsesSharedDefaultsAndCanResetIndependently() {
+        val initial = AppearanceSettings(bubbleCorners = 3, bubbleOpacity = 90, messageSp = 16)
+        val customized = initial.withMessageStyle(outgoing = true) { MessageStyleOverrides(4, 80, 20) }
+        assertEquals(3, customized.messageCorners(false))
+        assertEquals(90, customized.messageOpacity(false))
+        assertEquals(16, customized.messageSize(false))
+        assertEquals(4, customized.messageCorners(true))
+        assertEquals(80, customized.messageOpacity(true))
+        assertEquals(20, customized.messageSize(true))
+        assertEquals(initial, customized.withMessageStyle(outgoing = true) { MessageStyleOverrides() })
+        assertEquals(MessageStyleOverrides(), customized.resetChatAppearance().outgoingStyle)
+    }
+
+    @Test fun systemThemeFollowsThePlatformWithoutReplacingTheStoredChoice() {
+        val settings = AppearanceSettings(theme = AppTheme.System)
+        assertEquals(AppTheme.Dark, settings.theme.resolve(systemDark = true))
+        assertEquals(AppTheme.White, settings.theme.resolve(systemDark = false))
+        assertEquals(AppTheme.System, settings.normalized().theme)
+        assertEquals(AppTheme.White, AppTheme.White.resolve(systemDark = true))
+        assertEquals(AppTheme.Dark, AppTheme.Dark.resolve(systemDark = false))
+    }
+
     @Test fun whiteUsesTheSpecifiedSurfacesAndReadableForegrounds() {
         val white = personalizationColors(AppearanceSettings(theme = AppTheme.White))
         assertEquals(Color.White, white.base)
