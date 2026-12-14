@@ -63,6 +63,15 @@ class SecureGhostStore(private val context: Context, private val alias: String =
     override suspend fun saveSelection(accountId: AccountId, value: GhostSaved) = migration.withLock {
         write(selectionKey(accountId), 2, encodeGhostSaved(value))
     }
+    override suspend fun loadSuppressedReports(account:AccountId):Set<String> {
+        val json=read("ghost-reports:${CoreIdentityCodec.encode(account)}",2) ?: return emptySet()
+        val targets=json.getJSONArray("targets");require(targets.length()<=10000)
+        return (0 until targets.length()).map {targets.getString(it).also {value->require(value.length in 1..256)}}.toSet()
+    }
+    override suspend fun saveSuppressedReports(account:AccountId,targets:Set<String>) {
+        require(targets.size<=10000 && targets.all {it.length in 1..256})
+        write("ghost-reports:${CoreIdentityCodec.encode(account)}",2,JSONObject().put("targets",JSONArray(targets.sorted())))
+    }
     override suspend fun load(scope: GhostPolicyScope): GhostPolicyRecord =
         read(scope.storageKey(), 2)?.let { decodePolicyRecord(it, scope is GhostPolicyScope.Account) } ?: GhostPolicyRecord()
 
@@ -102,6 +111,7 @@ internal fun encodeGhostSaved(saved: GhostSaved): JSONObject = JSONObject().put(
         .put("typing", value.typing).put("recording", value.recording).put("status", value.status)
         .put("uploading", value.uploading ?: JSONObject.NULL)
         .put("readReporting", value.readReporting ?: JSONObject.NULL)
+        .put("storyViews",value.storyViews ?: JSONObject.NULL).put("mediaConsumption",value.mediaConsumption ?: JSONObject.NULL).put("mediaViewing",value.mediaViewing ?: JSONObject.NULL)
         .put("legacyRecordingUploads", value.legacyRecordingUploads ?: JSONObject.NULL)) } })
     .put("baseline", saved.journal.baseline?.let(::encodePrivacyRules) ?: JSONObject.NULL)
     .put("applied", saved.journal.applied?.let(::encodePrivacyRules) ?: JSONObject.NULL)
@@ -123,7 +133,7 @@ internal fun decodeGhostSaved(json: JSONObject): GhostSaved {
     val contacts = (0 until array.length()).associate { index -> array.getJSONObject(index).let {
         val id = it.getLong("id"); require(id > 0)
         id to ContactPrivacy(it.optBoolean("typing", true), it.optBoolean("recording", true), it.optBoolean("status"),
-            it.optionalBoolean("uploading"), it.optionalBoolean("legacyRecordingUploads"), it.optionalBoolean("readReporting"))
+            it.optionalBoolean("uploading"), it.optionalBoolean("legacyRecordingUploads"), it.optionalBoolean("readReporting"),it.optionalBoolean("storyViews"),it.optionalBoolean("mediaConsumption"),it.optionalBoolean("mediaViewing"))
     } }
     val pending = json.optJSONObject("pending")?.let { PrivacyAttempt(decodePrivacyRules(it.getJSONArray("before")), decodePrivacyRules(it.getJSONArray("after")), ids(it.optJSONArray("target")),it.optJSONObject("online")?.decodeOnline(),it.optBoolean("restoring")) }
     return GhostSaved(json.optBoolean("enabled"), contacts, PrivacyJournal(json.optJSONArray("baseline")?.let(::decodePrivacyRules),
@@ -137,9 +147,10 @@ private fun GhostPolicy.encode() = JSONObject()
     .put("typing", typing ?: JSONObject.NULL).put("recording", recording ?: JSONObject.NULL)
     .put("uploading", uploading ?: JSONObject.NULL).put("readReporting", readReporting ?: JSONObject.NULL)
     .put("online",online ?: JSONObject.NULL)
+    .put("storyViews",storyViews ?: JSONObject.NULL).put("mediaConsumption",mediaConsumption ?: JSONObject.NULL).put("mediaViewing",mediaViewing ?: JSONObject.NULL)
 
 private fun JSONObject.decodePolicy() = GhostPolicy(optionalBoolean("typing"), optionalBoolean("recording"),
-    optionalBoolean("uploading"), optionalBoolean("readReporting"),optionalBoolean("online"))
+    optionalBoolean("uploading"), optionalBoolean("readReporting"),optionalBoolean("online"),optionalBoolean("storyViews"),optionalBoolean("mediaConsumption"),optionalBoolean("mediaViewing"))
 
 private fun encodePolicyRecord(record: GhostPolicyRecord) = JSONObject().put("policy", record.policy.encode())
     .put("contacts", JSONObject().apply { record.contacts.forEach { (id, policy) -> put(id, policy.encode()) } })

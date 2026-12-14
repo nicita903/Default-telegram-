@@ -13,7 +13,7 @@ import org.json.JSONObject
 internal data class StoryState(val account: Long = 0, val chat: Long = 0, val posts: List<TelegramPost> = emptyList(),
     val files: Map<Int, ProfilePhoto> = emptyMap(), val loading: Boolean = false, val error: String? = null,
     val more: Boolean = true, val posting: Boolean = false, val publishError: String? = null, val uncertain: Boolean = false,
-    val posted: Int = 0, val progress: Float? = null)
+    val posted: Int = 0, val progress: Float? = null, val approvedView: Int = 0, val viewError: String? = null)
 
 @Singleton
 internal class TelegramStories @Inject constructor(private val account: ProfileRepository, private val client: TdlibStoryClient,
@@ -33,6 +33,7 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
     private val visiblePreviews = mutableMapOf<Int, Int>()
     private val retry = mutableMapOf<Int, Long>()
     private var viewingId = 0
+    private var viewingJob: Job? = null
     private var pendingId = 0
     private var sourcePath: String? = null
     private val confirmedIds = linkedSetOf<Int>()
@@ -202,20 +203,33 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
     fun open(id: Int) {
         val chat = state.value.chat
         if (chat == 0L) return
+        viewingJob?.cancel()
         viewingId = id
+        val openingEpoch = epoch
+        mutable.update { it.copy(approvedView = 0, viewError = null) }
         val started = versions[id] ?: 0
-        sessionScope?.launch {
+        viewingJob = sessionScope?.launch {
             try {
                 val post = withContext(Dispatchers.IO) { client.map(client.get(chat, id)) }
-                if (viewingId != id) return@launch
+                if (viewingId != id || openingEpoch != epoch || state.value.chat != chat) return@launch
                 client.call(request("openStory", "story_poster_chat_id" to chat, "story_id" to id))
+                if (viewingId != id || openingEpoch != epoch || state.value.chat != chat) {
+                    if (openingEpoch == epoch) client.call(request("closeStory", "story_poster_chat_id" to chat, "story_id" to id))
+                    return@launch
+                }
                 if ((versions[id] ?: 0) == started) apply(post)
+                mutable.update { it.copy(approvedView = id) }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { mutable.update { it.copy(error = "This Telegram Story is unavailable. Refresh the profile.") } }
+            catch (_: Exception) { if (viewingId == id && openingEpoch == epoch) mutable.update {
+                it.copy(viewError = "This Story cannot be opened safely with the current privacy policy, or is unavailable.")
+            } }
         }
     }
     fun close(id: Int) {
-        if (viewingId == id) viewingId = 0
+        if (viewingId == id) {
+            viewingId = 0; viewingJob?.cancel(); viewingJob = null
+            mutable.update { it.copy(approvedView = 0) }
+        }
         val chat = state.value.chat
         sessionScope?.launch {
             try { client.call(request("closeStory", "story_poster_chat_id" to chat, "story_id" to id)) }

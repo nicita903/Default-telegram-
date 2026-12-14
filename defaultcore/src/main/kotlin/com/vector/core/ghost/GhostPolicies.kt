@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-enum class PrivacyCapability { Typing, Recording, UploadActivity, ReadReporting, LastSeenAndOnline }
+enum class PrivacyCapability { Typing, Recording, UploadActivity, ReadReporting, LastSeenAndOnline, StoryViewReporting, MediaConsumptionReporting, MediaViewingActivity }
+enum class PrivacySupport { Supported, Unsupported, Unverified }
+enum class PrivacyReportDecision { Allow, Suppress, Block }
 enum class ReadReportOrigin { Automatic, Explicit }
 
 /** Null means inherit. A false override explicitly allows the activity. */
@@ -18,6 +20,7 @@ data class GhostPolicy(
     val uploading: Boolean? = null,
     val readReporting: Boolean? = null,
     val online: Boolean? = null,
+    val storyViews:Boolean?=null, val mediaConsumption:Boolean?=null, val mediaViewing:Boolean?=null,
 ) {
     internal fun value(feature: PrivacyCapability): Boolean? = when (feature) {
         PrivacyCapability.Typing -> typing
@@ -25,6 +28,9 @@ data class GhostPolicy(
         PrivacyCapability.UploadActivity -> uploading
         PrivacyCapability.ReadReporting -> readReporting
         PrivacyCapability.LastSeenAndOnline -> online
+        PrivacyCapability.StoryViewReporting -> storyViews
+        PrivacyCapability.MediaConsumptionReporting -> mediaConsumption
+        PrivacyCapability.MediaViewingActivity -> mediaViewing
     }
 }
 

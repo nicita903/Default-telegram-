@@ -130,6 +130,29 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
                     if(state.requestedOnline.restrictAll && onlineContact!=null)
                         PreferenceToggle("Allow online exception · $name",id in state.requestedOnline.allowedUsers,editable){onlineContact(id,if(it)false else null)}
                 }
+                listOf(PrivacyCapability.StoryViewReporting, PrivacyCapability.MediaConsumptionReporting, PrivacyCapability.MediaViewingActivity).forEach { feature ->
+                    if (feature in state.privacyCapabilities && state.capabilitySupport[feature] != PrivacySupport.Unsupported) {
+                        val label = when (feature) {
+                            PrivacyCapability.StoryViewReporting -> "Suppress Story open reports"
+                            PrivacyCapability.MediaConsumptionReporting -> "Suppress voice/video consumption reports"
+                            else -> "Suppress media content-open reports"
+                        }
+                        val requested = when (feature) {
+                            PrivacyCapability.StoryViewReporting -> value.storyViews
+                            PrivacyCapability.MediaConsumptionReporting -> value.mediaConsumption
+                            else -> value.mediaViewing
+                        }
+                        PreferenceToggle(label, requested ?: (state.localFilter(id, feature) == CapabilityStatus.Enabled), editable) { on ->
+                            policy(id, when (feature) {
+                                PrivacyCapability.StoryViewReporting -> value.copy(storyViews = on)
+                                PrivacyCapability.MediaConsumptionReporting -> value.copy(mediaConsumption = on)
+                                else -> value.copy(mediaViewing = on)
+                            })
+                        }
+                        Text("Local filter · ${state.localFilter(id, feature).name} · ${state.capabilitySupport[feature]?.name ?: "Unverified"}",
+                            style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
+                    }
+                }
                 Text("Telegram exclusion · ${state.serverFilter(id).name}", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
             }
         }
@@ -149,7 +172,7 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
         }
         if (available.isEmpty()) item { Text("No matching unselected contacts", style = MaterialTheme.typography.bodySmall, color = DefaultDesign.colors.secondary) }
         item {
-            SettingsExplanation("What Ghost Mode can hide", "Local filters control activity indicators and automatic read reporting. Messages, recordings, uploads and explicit Mark as read actions still go through. Last Seen & Online exclusions are applied separately to your Telegram account.")
+            SettingsExplanation("What Ghost Mode can hide", "Local filters control activity indicators and automatic read reporting. Messages, recordings, uploads and explicit Mark as read actions still go through. Last Seen & Online exclusions are applied separately to your Telegram account. Story and media filters block supported open reports only; remote visibility is unverified. Previously suppressed reports stay suppressed after disabling a filter. Protected or disappearing content is blocked if suppression conflicts with required reporting. Normal reads and channel view counters are not hidden by media filters.")
         }
     }
 }

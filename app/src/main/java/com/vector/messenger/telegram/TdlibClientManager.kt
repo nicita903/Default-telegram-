@@ -6,6 +6,8 @@ import android.util.Base64
 import com.vector.core.auth.*
 import com.vector.core.ghost.GhostActivity
 import com.vector.core.ghost.ReadReportOrigin
+import com.vector.core.ghost.PrivacyCapability
+import com.vector.core.ghost.PrivacyReportDecision
 import com.vector.core.identity.AccountId
 import com.vector.core.messaging.SessionEvent
 import com.vector.core.profile.*
@@ -120,6 +122,9 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     @Volatile private var onlinePolicy:(AccountId)->Boolean={false}
     internal fun installOnlinePolicy(policy:(AccountId)->Boolean){onlinePolicy=policy}
     internal fun installReadReportingPolicy(policy: (AccountId, Long) -> Boolean) { readPolicy = policy }
+    @Volatile private var privacyReportPolicy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision={_,_,_,_,_->PrivacyReportDecision.Block}
+    internal fun installPrivacyReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision){privacyReportPolicy=policy}
+    private val storyReportLeases=com.vector.messenger.telegram.provider.TelegramStoryReportLeases()
     internal fun hasActionTarget(chatId: Long) = actionTargets[chatId]?.let { it.account == messagingAccount && it.epoch == sessionEpoch } == true
     private fun cacheActionTarget(chat: JSONObject) {
         val type = chat.optJSONObject("type") ?: return
@@ -233,6 +238,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                         authorized = auth.optString("@type") == "authorizationStateReady"
                         if (!authorized) {
                             sessionEpoch++; selfId = 0; selfPhotoId = 0
+                            storyReportLeases.clear()
                             coreAccountState.value = null
                             actionTargets.clear()
                             while (messagingEvents.tryReceive().isSuccess) { /* Discard prior-session account data. */ }
@@ -434,10 +440,57 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         catch (_: Exception) { throw ProfileRequestException(ProfileFailure.Unavailable) }
     }
 
+    /** Returns an explicit local suppression/block result before TDLib can queue the report. */
+    private suspend fun guardPrivacyReport(payload:JSONObject,owner:Long,epoch:Long):JSONObject? {
+        val type=payload.optString("@type")
+        if(type!="openStory" && type!="closeStory" && type!="openMessageContent")return null
+        if(owner<=0L)return request("error","code" to 403,"message" to "Privacy policy is not ready")
+        val story=type!="openMessageContent"
+        val chat=payload.optLong(if(story)"story_poster_chat_id" else "chat_id")
+        val id=payload.optLong(if(story)"story_id" else "message_id")
+        if(chat==0L || id<=0L)return request("error","code" to 400,"message" to "Invalid report target")
+        val target=com.vector.messenger.telegram.provider.telegramReportTarget(story,chat,id)
+        if(type=="closeStory")return if(storyReportLeases.close(owner,epoch,target))null else request("ok","@default_report_suppressed" to true)
+        val conversation=send(request("getChat","chat_id" to chat),expectedOwner=owner,expectedEpoch=epoch)
+        if(conversation.optString("@type")!="chat")return request("error","code" to 503,"message" to "Unable to verify media privacy")
+        val chatType=conversation.optJSONObject("type")
+        val peer=if(chatType?.optString("@type")=="chatTypeSecret")chatType.optLong("user_id").takeIf {it>0L} ?: -1L
+            else com.vector.messenger.telegram.provider.telegramPrivacyPeer(chatType?.optString("@type").orEmpty(),chatType?.optLong("user_id") ?: 0L)
+        var protected=conversation.optBoolean("has_protected_content") || restricted(conversation) || conversation.optJSONObject("type")?.optString("@type")=="chatTypeSecret"
+        val feature=if(story) {
+            val value=send(request("getStory","story_poster_chat_id" to chat,"story_id" to id.toInt(),"only_local" to false),expectedOwner=owner,expectedEpoch=epoch)
+            if(value.optString("@type")!="story")return request("error","code" to 503,"message" to "Unable to verify Story privacy")
+            protected=protected || !value.optBoolean("can_be_forwarded") || value.optBoolean("is_live")
+            PrivacyCapability.StoryViewReporting
+        } else {
+            val value=send(request("getMessage","chat_id" to chat,"message_id" to id),expectedOwner=owner,expectedEpoch=epoch)
+            if(value.optString("@type")!="message")return request("error","code" to 503,"message" to "Unable to verify media privacy")
+            val content=value.optJSONObject("content")
+            protected=protected || restricted(value) || value.optJSONObject("self_destruct_type")!=null || value.optJSONObject("ephemeral_content")!=null ||
+                value.optDouble("self_destruct_in",0.0)>0 || value.optDouble("auto_delete_in",0.0)>0 || content?.optBoolean("is_secret")==true
+            val properties=send(request("getMessageProperties","chat_id" to chat,"message_id" to id),expectedOwner=owner,expectedEpoch=epoch)
+            if(properties.optString("@type")!="messageProperties")return request("error","code" to 503,"message" to "Unable to verify media privacy")
+            protected=protected || properties.optBoolean("has_protected_content_by_current_user") || properties.optBoolean("has_protected_content_by_other_user")
+            com.vector.messenger.telegram.provider.telegramContentReportCapability(content?.optString("@type").orEmpty()) ?: return null
+        }
+        val decision=privacyReportPolicy(TelegramIds.account(owner),peer,feature,target,protected)
+        return when(decision) {
+            PrivacyReportDecision.Allow->null
+            PrivacyReportDecision.Suppress->request("ok","@default_report_suppressed" to true)
+            PrivacyReportDecision.Block->request("error","code" to 403,"message" to "Privacy reporting is blocked; protected content or local policy could not be verified")
+        }
+    }
+
     private suspend fun send(payload: JSONObject, expectedClient: Int = clientId,
         readOrigin: ReadReportOrigin = ReadReportOrigin.Automatic, expectedOwner: Long? = null, expectedEpoch: Long? = null): JSONObject {
         check(expectedClient != 0 && clientId == expectedClient)
+        if((expectedOwner!=null && expectedOwner!=messagingAccount) || (expectedEpoch!=null && expectedEpoch!=sessionEpoch))
+            throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable,com.vector.core.provider.ProviderError.AccountUnavailable,false)
         val type = payload.optString("@type")
+        val reportOwner=messagingAccount;val reportEpoch=sessionEpoch
+        guardPrivacyReport(payload,reportOwner,reportEpoch)?.let {return it}
+        if((type=="openStory" || type=="closeStory" || type=="openMessageContent") && (reportOwner!=messagingAccount || reportEpoch!=sessionEpoch))
+            throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable,com.vector.core.provider.ProviderError.AccountUnavailable,false)
         if(type=="setOption" && payload.optString("name")=="online" && payload.optJSONObject("value")?.optBoolean("value")==true) {
             val owner=messagingAccount
             if(owner==0L || !onlinePolicy(TelegramIds.account(owner)))return request("ok","@default_online_suppressed" to true)
@@ -463,11 +516,20 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                 com.vector.core.provider.ProviderError.AccountUnavailable, false)
         }
         val id = ids.incrementAndGet()
+        val openedStory=if(type=="openStory")com.vector.messenger.telegram.provider.telegramReportTarget(true,payload.optLong("story_poster_chat_id"),payload.optLong("story_id")) else null
+        if(openedStory!=null && !storyReportLeases.begin(reportOwner,reportEpoch,openedStory))return request("error","code" to 429,"message" to "Too many active Story viewers")
         val deferred = CompletableDeferred<JSONObject>()
         pending[id] = Pending(deferred, payload.optString("@type"), sessionEpoch, profileRevision)
+        var accepted=false
         return try {
             JsonClient.send(expectedClient, payload.put("@extra", id).toString())
-            withTimeout(45_000) { deferred.await() }
-        } finally { pending.remove(id) }
+            withTimeout(45_000) { deferred.await() }.also {accepted=it.optString("@type")!="error"}
+        } finally {
+            pending.remove(id)
+            if(openedStory!=null && !accepted)scope.launch(Dispatchers.IO) {
+                try {send(request("closeStory","story_poster_chat_id" to payload.optLong("story_poster_chat_id"),"story_id" to payload.optInt("story_id")),expectedClient=expectedClient,expectedOwner=reportOwner,expectedEpoch=reportEpoch)}
+                catch(_:Exception){ /* Never replay an uncertain open/view report. */ }
+            }
+        }
     }
 }

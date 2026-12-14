@@ -7,6 +7,7 @@ import com.vector.core.identity.CoreUserId
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Privacy operations are serialized separately from authentication and message requests. */
 class SelectiveGhostRepository(authentication: AuthenticationRepository, private val client: GhostClient,
@@ -19,18 +20,53 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     @Volatile private var account: AccountId? = null
     private var currentRules: List<PrivacyRule>? = null
     private var rulesRevision = 0L
-    private var generation = 0L
+    @Volatile private var generation = 0L
     private var contactRevision = 0L
     private val contactVersions = mutableMapOf<Long, Long>()
     private val contactCache = mutableMapOf<Long, GhostContact>()
     private var contactPublication: Job? = null
     private val requests = Mutex()
+    private val reportLock=Mutex()
+    private var suppressedReports:Set<String> = emptySet()
     private var quietRequest:OnlinePrivacyRequest?=null
     private var quietJob:Job?=null
     private fun requested():OnlinePrivacyRequest = account?.let {policies.onlineRequest(it,mutable.value.saved.desiredStatus(),client.privacyCapabilities)} ?: OnlinePrivacyRequest()
     private fun journalRequest(journal:PrivacyJournal)=journal.online ?: OnlinePrivacyRequest(restrictedUsers=journal.target)
 
     init {
+        client.installReportPolicy {identity,peer,feature,target,protected ->
+            reportLock.withLock {
+                val current=mutable.value
+                val started=generation
+                if(identity!=account || !current.authenticated || !current.initialized || peer<0L ||
+                    feature !in setOf(PrivacyCapability.StoryViewReporting,PrivacyCapability.MediaConsumptionReporting,PrivacyCapability.MediaViewingActivity) ||
+                    target.isEmpty() || target.length>256) return@withLock PrivacyReportDecision.Block
+                if(feature !in client.privacyCapabilities || client.capabilitySupport[feature]==PrivacySupport.Unsupported)return@withLock PrivacyReportDecision.Allow
+                // Shared ledger covers overlaps between consumption/viewing capabilities too.
+                val wasSuppressed=target in suppressedReports
+                val contact=peer.takeIf {it>0L}?.let {CoreUserId(identity,it.toString())}
+                val legacy=current.saved.contacts[peer]?.takeIf {current.saved.enabled}?.let {when(feature){
+                    PrivacyCapability.StoryViewReporting->it.storyViews
+                    PrivacyCapability.MediaConsumptionReporting->it.mediaConsumption
+                    PrivacyCapability.MediaViewingActivity->it.mediaViewing
+                    else->null
+                }}
+                val suppress=wasSuppressed || policies.suppresses(identity,contact,feature,client.privacyCapabilities,legacy)
+                if(!suppress)return@withLock PrivacyReportDecision.Allow
+                if(protected)return@withLock PrivacyReportDecision.Block
+                if(wasSuppressed)return@withLock PrivacyReportDecision.Suppress
+                if(suppressedReports.size>=10000)return@withLock PrivacyReportDecision.Block
+                val next=suppressedReports+target
+                try {
+                    store.saveSuppressedReports(identity,next)
+                    currentCoroutineContext().ensureActive()
+                    if(identity!=account || started!=generation)return@withLock PrivacyReportDecision.Block
+                    suppressedReports=next
+                    PrivacyReportDecision.Suppress
+                } catch(cancelled:CancellationException){throw cancelled}
+                catch(_:Exception){PrivacyReportDecision.Block}
+            }
+        }
         client.installOnlinePolicy {identity ->
             val state=mutable.value
             identity==account && state.initialized && !requested().managed &&
@@ -55,9 +91,10 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             authentication.state.map { it.step == AuthStep.Ready }.distinctUntilChanged().collectLatest { ready ->
                 generation++; account = null; currentRules = null; contactVersions.clear(); contactCache.clear(); contactPublication = null; contactRevision = 0
                 rulesRevision = 0
+                suppressedReports=emptySet()
                 quietJob?.cancel();quietJob=null;quietRequest=null
                 mutable.value = GhostState(authenticated = ready, busy = ready, operation = if (ready) GhostOperation.Loading else GhostOperation.Idle,
-                    privacyCapabilities = client.privacyCapabilities)
+                    privacyCapabilities = client.privacyCapabilities,capabilitySupport=client.capabilitySupport)
                 if (!ready) return@collectLatest
                 coroutineScope {
                     sessionScope = this
@@ -95,6 +132,11 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             val id = AccountId(client.providerId, client.accountId().also { check(it > 0) }.toString())
             currentCoroutineContext().ensureActive(); account = id
             val saved = store.loadSelection(id)
+            reportLock.withLock {
+                val reports=store.loadSuppressedReports(id)
+                require(reports.size<=10000 && reports.all {it.length in 1..256})
+                currentCoroutineContext().ensureActive();suppressedReports=reports
+            }
             policies.prepare(id)
             currentCoroutineContext().ensureActive()
             mutable.update { it.copy(saved = saved, initialized = true) }
@@ -142,9 +184,12 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                     policies.suppresses(identity, contact, feature, client.privacyCapabilities, state.saved.contactOverride(id, activity))
                 }
             }.toSet()
-            if (policies.allowsReadReporting(identity, contact, ReadReportOrigin.Automatic, client.privacyCapabilities,
-                    state.saved.contacts[id]?.readReporting?.takeIf { state.saved.enabled })) suppressed
-            else suppressed + PrivacyCapability.ReadReporting
+            val reads=if(policies.allowsReadReporting(identity, contact, ReadReportOrigin.Automatic, client.privacyCapabilities,
+                state.saved.contacts[id]?.readReporting?.takeIf {state.saved.enabled}))suppressed else suppressed+PrivacyCapability.ReadReporting
+            reads+listOf(PrivacyCapability.StoryViewReporting,PrivacyCapability.MediaConsumptionReporting,PrivacyCapability.MediaViewingActivity).filter {feature ->
+                val legacy=state.saved.contacts[id]?.takeIf {state.saved.enabled}?.let {when(feature){PrivacyCapability.StoryViewReporting->it.storyViews;PrivacyCapability.MediaConsumptionReporting->it.mediaConsumption;else->it.mediaViewing}}
+                policies.suppresses(identity,contact,feature,client.privacyCapabilities,legacy)
+            }
         }
         val conflict = (journal.applied != null && rules != null && rules != journal.applied) ||
             (journal.pending != null && rules != null && rules != journal.pending.before && rules != journal.pending.after)

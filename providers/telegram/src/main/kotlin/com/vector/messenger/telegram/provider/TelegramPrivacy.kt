@@ -43,7 +43,42 @@ fun telegramStatusRulesMatch(expected:List<PrivacyRule>,actual:List<PrivacyRule>
 val TelegramPrivacyCapabilities = setOf(
     PrivacyCapability.Typing, PrivacyCapability.Recording,
     PrivacyCapability.UploadActivity, PrivacyCapability.LastSeenAndOnline, PrivacyCapability.ReadReporting,
+    PrivacyCapability.StoryViewReporting,PrivacyCapability.MediaConsumptionReporting,PrivacyCapability.MediaViewingActivity,
 )
+/** Local request interception is implemented; remote visibility needs second-account testing.
+ * This does not claim a Telegram-wide anonymous-view mode or private channel-view counters. */
+val TelegramPrivacySupport=PrivacyCapability.entries.associateWith {feature ->when(feature) {
+    PrivacyCapability.StoryViewReporting,PrivacyCapability.MediaConsumptionReporting,PrivacyCapability.MediaViewingActivity->PrivacySupport.Unverified
+    else->if(feature in TelegramPrivacyCapabilities)PrivacySupport.Supported else PrivacySupport.Unsupported
+}}
+
+fun telegramContentReportCapability(content:String):PrivacyCapability?=when(content) {
+    "messageVoiceNote","messageVideoNote"->PrivacyCapability.MediaConsumptionReporting
+    "messagePhoto","messageVideo","messageAudio","messageDocument","messageAnimation","messageLocation","messageVenue","messageLiveLocation"->PrivacyCapability.MediaViewingActivity
+    else->null
+}
+fun telegramReportTarget(story:Boolean,chat:Long,id:Long):String {
+    require(chat!=0L && id>0L)
+    return "${if(story)"story" else "content"}:$chat:$id"
+}
+
+/** Session-local tracking pairs only opens actually handed to TDLib with their cleanup.
+ * Suppressed opens never acquire a lease, and close never replays their original report. */
+class TelegramStoryReportLeases {
+    private data class Key(val account:Long,val epoch:Long,val target:String)
+    private val opens=mutableMapOf<Key,Int>()
+    @Synchronized fun begin(account:Long,epoch:Long,target:String):Boolean {
+        val key=Key(account,epoch,target)
+        if(opens.size>=256 && key !in opens)return false
+        opens[key]=(opens[key] ?: 0)+1;return true
+    }
+    @Synchronized fun close(account:Long,epoch:Long,target:String):Boolean {
+        val key=Key(account,epoch,target);val count=opens[key] ?: return false
+        if(count==1)opens.remove(key) else opens[key]=count-1
+        return true
+    }
+    @Synchronized fun clear(){opens.clear()}
+}
 
 /** Automatic requests are the only ones intercepted. A payload's force_read flag is not an explicit intent. */
 fun telegramMayReportRead(request: String, origin: ReadReportOrigin, automaticPolicy: () -> Boolean): Boolean =

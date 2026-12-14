@@ -386,16 +386,16 @@ internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () 
         vm.stories.open(openedId)
         onStopOrDispose { vm.stories.close(openedId) }
     }
-    LaunchedEffect(post?.file?.fileId, post?.thumbnail?.fileId) {
-        post?.let { item ->
+    LaunchedEffect(post?.file?.fileId, post?.thumbnail?.fileId, story.approvedView) {
+        post?.takeIf { story.approvedView == currentId }?.let { item ->
             listOfNotNull(item.file, item.thumbnail).distinctBy { it.fileId }
                 .filter { it.localPath == null }.forEach { vm.stories.download(it.fileId) }
         }
     }
 
-    if (post == null) {
+    if (post == null || story.approvedView != currentId) {
         Column(Modifier.padding(24.dp)) {
-            Text(story.error ?: "This Telegram profile Story is unavailable.", color = DefaultDesign.colors.secondary)
+            Text(story.viewError ?: story.error ?: if (post == null) "This Telegram profile Story is unavailable." else "Opening Story…", color = DefaultDesign.colors.secondary)
             DefaultAction("Refresh posts", { vm.stories.refresh() }); DefaultAction("Back", onBack)
         }
         return

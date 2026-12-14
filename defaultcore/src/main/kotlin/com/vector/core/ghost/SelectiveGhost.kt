@@ -9,7 +9,8 @@ data class GhostContact(val id: Long, val name: String, val username: String? = 
     override fun toString() = "GhostContact([redacted])"
 }
 data class ContactPrivacy(val typing: Boolean = true, val recording: Boolean = true, val status: Boolean = false,
-    val uploading: Boolean? = null, val legacyRecordingUploads: Boolean? = null, val readReporting: Boolean? = null)
+    val uploading: Boolean? = null, val legacyRecordingUploads: Boolean? = null, val readReporting: Boolean? = null,
+    val storyViews:Boolean?=null,val mediaConsumption:Boolean?=null,val mediaViewing:Boolean?=null)
 sealed interface PrivacyRule {
     data class DenyUsers(val ids: Set<Long>) : PrivacyRule { override fun toString() = "DenyUsers([redacted])" }
     data class AllowUsers(val ids: Set<Long>) : PrivacyRule { override fun toString() = "AllowUsers([redacted])" }
@@ -43,7 +44,8 @@ data class GhostState(val authenticated: Boolean = false, val initialized: Boole
     val suppressedActivity: Map<Long, Set<PrivacyCapability>> = emptyMap(),
     val requestedOnline:OnlinePrivacyRequest = OnlinePrivacyRequest(),
     val confirmedRules:List<PrivacyRule>?=null, val onlineStatus:CapabilityStatus=CapabilityStatus.Unsupported,
-    val accountId:AccountId?=null,val onlineOverrides:Map<GhostPolicyScope,Boolean?> = emptyMap()) {
+    val accountId:AccountId?=null,val onlineOverrides:Map<GhostPolicyScope,Boolean?> = emptyMap(),
+    val capabilitySupport:Map<PrivacyCapability,PrivacySupport> = emptyMap()) {
     override fun toString() = "GhostState(authenticated=$authenticated, initialized=$initialized, busy=$busy, confirmed=$confirmed, conflict=$conflict)"
 }
 fun GhostState.localFilter(userId: Long, recording: Boolean = false): CapabilityStatus =
@@ -64,6 +66,8 @@ fun GhostState.serverFilter(userId: Long): CapabilityStatus = when {
     else -> visibility[userId] ?: CapabilityStatus.Unsupported
 }
 interface GhostStore : GhostPolicyStore {
+    suspend fun loadSuppressedReports(account:AccountId):Set<String> = emptySet()
+    suspend fun saveSuppressedReports(account:AccountId,targets:Set<String>) {error("This store does not support durable report suppression")}
     suspend fun loadSelection(accountId: AccountId): GhostSaved
     suspend fun saveSelection(accountId: AccountId, value: GhostSaved)
 }
@@ -74,6 +78,7 @@ sealed interface GhostEvent {
 interface GhostClient {
     val providerId: ProviderId
     val privacyCapabilities: Set<PrivacyCapability>
+    val capabilitySupport:Map<PrivacyCapability,PrivacySupport> get()=PrivacyCapability.entries.associateWith {if(it in privacyCapabilities)PrivacySupport.Supported else PrivacySupport.Unsupported}
     val events: Flow<GhostEvent>
     suspend fun accountId(): Long
     suspend fun contacts(): List<GhostContact>
@@ -95,6 +100,9 @@ interface GhostClient {
     /** peerId: >0 private user, 0 group/channel, -1 unresolved. Cancel always clears activity. */
     fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean)
     fun installReadPolicy(policy: (AccountId, Long) -> Boolean) {}
+    /** Target is an opaque provider identifier, not content. Protected/ephemeral requests
+     * must be blocked rather than silently bypassing their required reporting semantics. */
+    fun installReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision) {}
 }
 
 /** Old recording preferences also covered upload indicators for recordings. Preserve that intent. */

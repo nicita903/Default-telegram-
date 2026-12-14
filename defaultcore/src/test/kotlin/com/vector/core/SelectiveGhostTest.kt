@@ -25,6 +25,10 @@ class SelectiveGhostTest {
         val saved = mutableMapOf<Long, GhostSaved>()
         val scoped = mutableMapOf<GhostPolicyScope, GhostPolicyRecord>()
         var fail = false
+        var failReports = false
+        val reports = mutableMapOf<AccountId,Set<String>>()
+        override suspend fun loadSuppressedReports(account:AccountId)=reports[account].orEmpty()
+        override suspend fun saveSuppressedReports(account:AccountId,targets:Set<String>) { check(!failReports); reports[account]=targets.toSet() }
         var saving:((GhostSaved)->Unit)?=null
         override suspend fun loadSelection(accountId: AccountId): GhostSaved { check(!fail); return saved[accountId.accountKey.toLong()] ?: GhostSaved() }
         override suspend fun saveSelection(accountId: AccountId, value: GhostSaved) { check(!fail); saved[accountId.accountKey.toLong()] = value;saving?.invoke(value) }
@@ -34,8 +38,12 @@ class SelectiveGhostTest {
     private class Client(initial: List<PrivacyRule>) : GhostClient {
         override val providerId = ProviderId("fixture")
         var onlineSupported=true
+        var reportsSupported=false
         override val privacyCapabilities get() = setOf(PrivacyCapability.Typing, PrivacyCapability.Recording,
-            PrivacyCapability.UploadActivity, PrivacyCapability.ReadReporting)+if(onlineSupported)setOf(PrivacyCapability.LastSeenAndOnline) else emptySet()
+            PrivacyCapability.UploadActivity, PrivacyCapability.ReadReporting)+(if(onlineSupported)setOf(PrivacyCapability.LastSeenAndOnline) else emptySet())+
+            (if(reportsSupported)setOf(PrivacyCapability.StoryViewReporting,PrivacyCapability.MediaConsumptionReporting,PrivacyCapability.MediaViewingActivity) else emptySet())
+        var reportPolicy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision={_,_,_,_,_->PrivacyReportDecision.Block}
+        override fun installReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision){reportPolicy=policy}
         var planner:((List<PrivacyRule>,OnlinePrivacyRequest)->List<PrivacyRule>)?=null
         override fun statusRules(baseline:List<PrivacyRule>,request:OnlinePrivacyRequest)=planner?.invoke(baseline,request) ?: super.statusRules(baseline,request)
         override fun statusRulesMatch(expected:List<PrivacyRule>,actual:List<PrivacyRule>,request:OnlinePrivacyRequest):Boolean =
@@ -79,6 +87,66 @@ class SelectiveGhostTest {
         }
         override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { installed = policy }
         override fun installReadPolicy(policy: (AccountId, Long) -> Boolean) { readPolicy = policy }
+    }
+    @Test fun suppressedReportsRemainSuppressedAfterDisableAndSessionRestartButNeverCrossAccounts()=runTest {
+        val auth=Auth();val client=Client(allow).apply {reportsSupported=true};val store=Store()
+        val repo=SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope)
+        val a=AccountId(client.providerId,"1"); val feature=PrivacyCapability.StoryViewReporting
+        assertEquals(PrivacyReportDecision.Block,client.reportPolicy(a,10,feature,"story:10:1",false))
+        auth.ready(true);runCurrent();repo.select(10);runCurrent();repo.enabled(true);runCurrent()
+        repo.policy(10,ContactPrivacy(storyViews=true));runCurrent()
+        assertEquals(PrivacyReportDecision.Suppress,client.reportPolicy(a,10,feature,"story:10:1",false))
+        assertEquals(setOf("story:10:1"),store.reports[a])
+        repo.enabled(false);runCurrent()
+        assertEquals(PrivacyReportDecision.Suppress,client.reportPolicy(a,10,feature,"story:10:1",false))
+        assertEquals(PrivacyReportDecision.Allow,client.reportPolicy(a,10,feature,"story:10:2",false))
+        auth.ready(false);runCurrent();auth.ready(true);runCurrent()
+        assertEquals(PrivacyReportDecision.Suppress,client.reportPolicy(a,10,feature,"story:10:1",false))
+        auth.ready(false);runCurrent();client.account=2;auth.ready(true);runCurrent()
+        assertEquals(PrivacyReportDecision.Allow,client.reportPolicy(a.copy(accountKey="2"),10,feature,"story:10:1",false))
+        assertEquals(PrivacyReportDecision.Block,client.reportPolicy(a,10,feature,"story:10:1",false))
+    }
+    @Test fun reportSuppressionIsDurableBeforeSuccessAndProtectedContentFailsClosed()=runTest {
+        val auth=Auth();val client=Client(allow).apply {reportsSupported=true};val store=Store();val policies=GhostPolicies(store)
+        val repo=SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope,policies)
+        val a=AccountId(client.providerId,"1")
+        auth.ready(true);runCurrent()
+        policies.set(GhostPolicyScope.Global,GhostPolicy(storyViews=true,mediaConsumption=true,mediaViewing=true));runCurrent()
+        for(feature in listOf(PrivacyCapability.StoryViewReporting,PrivacyCapability.MediaConsumptionReporting,PrivacyCapability.MediaViewingActivity)) {
+            val target="target:${feature.name}"
+            assertEquals(PrivacyReportDecision.Block,client.reportPolicy(a,10,feature,target,true))
+            assertFalse(target in store.reports[a].orEmpty())
+            store.failReports=true
+            assertEquals(PrivacyReportDecision.Block,client.reportPolicy(a,10,feature,target,false))
+            store.failReports=false
+            assertEquals(PrivacyReportDecision.Suppress,client.reportPolicy(a,10,feature,target,false))
+            assertTrue(target in store.reports[a].orEmpty())
+        }
+        assertTrue(client.actionPolicy(10,GhostActivity.Typing))
+        assertTrue(client.readPolicy(a,10))
+        assertTrue(repo.state.value.initialized)
+        assertEquals(PrivacyReportDecision.Block,client.reportPolicy(a,-1,PrivacyCapability.MediaViewingActivity,"unresolved",false))
+    }
+    @Test fun mediaPoliciesUseExistingScopeAndContactPrecedenceWithoutUnsupportedControls()=runTest {
+        val store=Store();val policies=GhostPolicies(store);val a=AccountId(ProviderId("fixture"),"1");policies.prepare(a)
+        val supported=setOf(PrivacyCapability.StoryViewReporting,PrivacyCapability.MediaConsumptionReporting,PrivacyCapability.MediaViewingActivity)
+        policies.set(GhostPolicyScope.Global,GhostPolicy(storyViews=true,mediaConsumption=true,mediaViewing=true))
+        policies.set(GhostPolicyScope.Provider(a.providerId),GhostPolicy(mediaViewing=false))
+        policies.set(GhostPolicyScope.Account(a),GhostPolicy(mediaConsumption=false))
+        policies.setContact(CoreUserId(a,"10"),GhostPolicy(storyViews=false,mediaConsumption=true))
+        assertFalse(policies.suppresses(a,CoreUserId(a,"10"),PrivacyCapability.StoryViewReporting,supported))
+        assertTrue(policies.suppresses(a,null,PrivacyCapability.StoryViewReporting,supported))
+        assertTrue(policies.suppresses(a,CoreUserId(a,"10"),PrivacyCapability.MediaConsumptionReporting,supported))
+        assertFalse(policies.suppresses(a,null,PrivacyCapability.MediaConsumptionReporting,supported))
+        assertFalse(policies.suppresses(a,null,PrivacyCapability.MediaViewingActivity,supported))
+        assertFalse(policies.suppresses(a,null,PrivacyCapability.StoryViewReporting,emptySet()))
+    }
+    @Test fun unsupportedReportsPassThroughButMalformedTargetsNeverQueue()=runTest {
+        val auth=Auth();val client=Client(allow);val repo=SelectiveGhostRepository(auth,client,Store(),DemoGhostRepository(),backgroundScope)
+        auth.ready(true);runCurrent();assertTrue(repo.state.value.initialized)
+        val a=AccountId(client.providerId,"1")
+        assertEquals(PrivacyReportDecision.Allow,client.reportPolicy(a,10,PrivacyCapability.StoryViewReporting,"story:10:1",false))
+        assertEquals(PrivacyReportDecision.Block,client.reportPolicy(a,10,PrivacyCapability.StoryViewReporting,"",false))
     }
     @Test fun failedFirstAttemptDoesNotOwnAStaleBaselineAfterExternalEdits()=runTest {
         val auth=Auth();val client=Client(allow);val store=Store()

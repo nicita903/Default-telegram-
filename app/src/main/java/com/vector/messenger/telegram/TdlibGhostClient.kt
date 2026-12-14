@@ -57,6 +57,7 @@ internal fun ghostContact(user: JSONObject, manager: TdlibClientManager): GhostC
 class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
     override val providerId = TelegramIds.provider
     override val privacyCapabilities = TelegramPrivacyCapabilities
+    override val capabilitySupport=com.vector.messenger.telegram.provider.TelegramPrivacySupport
     private val setting get() = request("userPrivacySettingShowStatus")
     override val events: Flow<GhostEvent> = manager.ghostUpdates.mapNotNull { json ->
         try { when (json.optString("@type")) {
@@ -105,6 +106,7 @@ class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
     }
     override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) = manager.installChatActionPolicy(policy)
     override fun installReadPolicy(policy: (AccountId, Long) -> Boolean) = manager.installReadReportingPolicy(policy)
+    override fun installReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision)=manager.installPrivacyReportPolicy(policy)
     override suspend fun chatAction(account: AccountId, chatId: Long, action: GhostActivity): Boolean {
         if (account.providerId != providerId) return false
         val owner = account.accountKey.toLongOrNull() ?: return false
