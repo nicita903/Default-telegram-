@@ -106,7 +106,15 @@ internal fun encodeGhostSaved(saved: GhostSaved): JSONObject = JSONObject().put(
     .put("baseline", saved.journal.baseline?.let(::encodePrivacyRules) ?: JSONObject.NULL)
     .put("applied", saved.journal.applied?.let(::encodePrivacyRules) ?: JSONObject.NULL)
     .put("target", JSONArray(saved.journal.target.sorted()))
-    .put("pending", saved.journal.pending?.let { JSONObject().put("before", encodePrivacyRules(it.before)).put("after", encodePrivacyRules(it.after)).put("target", JSONArray(it.target.sorted())) } ?: JSONObject.NULL)
+    .put("online",saved.journal.online?.encodeOnline() ?: JSONObject.NULL)
+    .put("pending", saved.journal.pending?.let { JSONObject().put("before", encodePrivacyRules(it.before)).put("after", encodePrivacyRules(it.after)).put("target", JSONArray(it.target.sorted()))
+        .put("online",it.online?.encodeOnline() ?: JSONObject.NULL).put("restoring",it.restoring) } ?: JSONObject.NULL)
+
+private fun OnlinePrivacyRequest.encodeOnline()=JSONObject().put("all",restrictAll).put("restricted",JSONArray(restrictedUsers.sorted())).put("allowed",JSONArray(allowedUsers.sorted()))
+private fun JSONObject.decodeOnline():OnlinePrivacyRequest {
+    fun ids(key:String):Set<Long> {val a=optJSONArray(key) ?: JSONArray();require(a.length()<=1000);return (0 until a.length()).map {a.getLong(it)}.toSet()}
+    return OnlinePrivacyRequest(optBoolean("all"),ids("restricted"),ids("allowed"))
+}
 
 internal fun decodeGhostSaved(json: JSONObject): GhostSaved {
     fun ids(array: JSONArray?) = (0 until (array?.length() ?: 0)).map { array!!.getLong(it) }.filter { it > 0 }.toSet()
@@ -117,9 +125,9 @@ internal fun decodeGhostSaved(json: JSONObject): GhostSaved {
         id to ContactPrivacy(it.optBoolean("typing", true), it.optBoolean("recording", true), it.optBoolean("status"),
             it.optionalBoolean("uploading"), it.optionalBoolean("legacyRecordingUploads"), it.optionalBoolean("readReporting"))
     } }
-    val pending = json.optJSONObject("pending")?.let { PrivacyAttempt(decodePrivacyRules(it.getJSONArray("before")), decodePrivacyRules(it.getJSONArray("after")), ids(it.optJSONArray("target"))) }
+    val pending = json.optJSONObject("pending")?.let { PrivacyAttempt(decodePrivacyRules(it.getJSONArray("before")), decodePrivacyRules(it.getJSONArray("after")), ids(it.optJSONArray("target")),it.optJSONObject("online")?.decodeOnline(),it.optBoolean("restoring")) }
     return GhostSaved(json.optBoolean("enabled"), contacts, PrivacyJournal(json.optJSONArray("baseline")?.let(::decodePrivacyRules),
-        json.optJSONArray("applied")?.let(::decodePrivacyRules), ids(json.optJSONArray("target")), pending))
+        json.optJSONArray("applied")?.let(::decodePrivacyRules), ids(json.optJSONArray("target")), pending,json.optJSONObject("online")?.decodeOnline()))
 }
 
 private fun JSONObject.optionalBoolean(key: String): Boolean? =
@@ -128,9 +136,10 @@ private fun JSONObject.optionalBoolean(key: String): Boolean? =
 private fun GhostPolicy.encode() = JSONObject()
     .put("typing", typing ?: JSONObject.NULL).put("recording", recording ?: JSONObject.NULL)
     .put("uploading", uploading ?: JSONObject.NULL).put("readReporting", readReporting ?: JSONObject.NULL)
+    .put("online",online ?: JSONObject.NULL)
 
 private fun JSONObject.decodePolicy() = GhostPolicy(optionalBoolean("typing"), optionalBoolean("recording"),
-    optionalBoolean("uploading"), optionalBoolean("readReporting"))
+    optionalBoolean("uploading"), optionalBoolean("readReporting"),optionalBoolean("online"))
 
 private fun encodePolicyRecord(record: GhostPolicyRecord) = JSONObject().put("policy", record.policy.encode())
     .put("contacts", JSONObject().apply { record.contacts.forEach { (id, policy) -> put(id, policy.encode()) } })

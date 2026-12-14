@@ -18,9 +18,15 @@ sealed interface PrivacyRule {
     }
 }
 enum class PrivacyPredicate { DenyAll, AllowAll, AllowContacts, DenyContacts, AllowPremium, AllowBots, DenyBots }
-data class PrivacyAttempt(val before: List<PrivacyRule>, val after: List<PrivacyRule>, val target: Set<Long>)
+data class OnlinePrivacyRequest(val restrictAll: Boolean=false,val restrictedUsers:Set<Long> = emptySet(),val allowedUsers:Set<Long> = emptySet()) {
+    init {require((restrictedUsers+allowedUsers).all {it>0});require(restrictedUsers.intersect(allowedUsers).isEmpty())}
+    val managed get()=restrictAll || restrictedUsers.isNotEmpty() || allowedUsers.isNotEmpty()
+    override fun toString()="OnlinePrivacyRequest([redacted])"
+}
+data class PrivacyAttempt(val before: List<PrivacyRule>, val after: List<PrivacyRule>, val target: Set<Long>,
+    val online:OnlinePrivacyRequest?=null,val restoring:Boolean=false)
 data class PrivacyJournal(val baseline: List<PrivacyRule>? = null, val applied: List<PrivacyRule>? = null,
-    val target: Set<Long> = emptySet(), val pending: PrivacyAttempt? = null)
+    val target: Set<Long> = emptySet(), val pending: PrivacyAttempt? = null, val online:OnlinePrivacyRequest?=null)
 data class GhostSaved(val enabled: Boolean = false, val contacts: Map<Long, ContactPrivacy> = emptyMap(), val journal: PrivacyJournal = PrivacyJournal()) {
     override fun toString() = "GhostSaved([redacted])"
     // The local indicator switch has no authority over an account-wide Telegram privacy setting.
@@ -34,7 +40,10 @@ data class GhostState(val authenticated: Boolean = false, val initialized: Boole
     val operation: GhostOperation = GhostOperation.Idle, val serverError: String? = null, val contactsLoaded: Boolean = false,
     val visibility: Map<Long, CapabilityStatus> = emptyMap(),
     val privacyCapabilities: Set<PrivacyCapability> = emptySet(),
-    val suppressedActivity: Map<Long, Set<PrivacyCapability>> = emptyMap()) {
+    val suppressedActivity: Map<Long, Set<PrivacyCapability>> = emptyMap(),
+    val requestedOnline:OnlinePrivacyRequest = OnlinePrivacyRequest(),
+    val confirmedRules:List<PrivacyRule>?=null, val onlineStatus:CapabilityStatus=CapabilityStatus.Unsupported,
+    val accountId:AccountId?=null,val onlineOverrides:Map<GhostPolicyScope,Boolean?> = emptyMap()) {
     override fun toString() = "GhostState(authenticated=$authenticated, initialized=$initialized, busy=$busy, confirmed=$confirmed, conflict=$conflict)"
 }
 fun GhostState.localFilter(userId: Long, recording: Boolean = false): CapabilityStatus =
@@ -48,6 +57,7 @@ fun GhostState.localFilter(userId: Long, feature: PrivacyCapability): Capability
     else -> CapabilityStatus.Disabled
 }
 fun GhostState.serverFilter(userId: Long): CapabilityStatus = when {
+    PrivacyCapability.LastSeenAndOnline !in privacyCapabilities -> CapabilityStatus.Unsupported
     busy && operation == GhostOperation.Applying -> CapabilityStatus.Applying
     serverError != null || conflict -> CapabilityStatus.Failed
     !serverLoaded -> CapabilityStatus.Unsupported
@@ -69,6 +79,18 @@ interface GhostClient {
     suspend fun contacts(): List<GhostContact>
     suspend fun rules(): List<PrivacyRule>
     suspend fun setRules(rules: List<PrivacyRule>)
+    suspend fun rules(account:AccountId):List<PrivacyRule> {check(account.providerId==providerId && account.accountKey==accountId().toString());return rules()}
+    suspend fun setRules(account:AccountId,rules:List<PrivacyRule>) {check(account.providerId==providerId && account.accountKey==accountId().toString());setRules(rules)}
+    /** Provider translates a requested policy; DefaultCore never constructs provider-specific defaults. */
+    fun statusRules(baseline:List<PrivacyRule>,request:OnlinePrivacyRequest):List<PrivacyRule> {
+        require(!request.restrictAll && request.allowedUsers.isEmpty()) {"Provider does not implement global online privacy"}
+        return statusExceptions(baseline,request.restrictedUsers)
+    }
+    fun statusRulesMatch(expected:List<PrivacyRule>,actual:List<PrivacyRule>,request:OnlinePrivacyRequest):Boolean =
+        !request.restrictAll && request.allowedUsers.isEmpty() && excludesUsers(actual,request.restrictedUsers) &&
+            preservesOtherUsers(expected,actual,request.restrictedUsers)
+    fun installOnlinePolicy(policy:(AccountId)->Boolean) {}
+    suspend fun quietOnline(account:AccountId) {}
     suspend fun chatAction(account: AccountId, chatId: Long, action: GhostActivity): Boolean
     /** peerId: >0 private user, 0 group/channel, -1 unresolved. Cancel always clears activity. */
     fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean)

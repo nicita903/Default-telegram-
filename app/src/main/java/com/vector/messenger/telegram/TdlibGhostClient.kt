@@ -4,6 +4,8 @@ import com.vector.core.ghost.*
 import com.vector.core.identity.AccountId
 import com.vector.messenger.telegram.provider.TelegramIds
 import com.vector.messenger.telegram.provider.TelegramPrivacyCapabilities
+import com.vector.messenger.telegram.provider.telegramStatusRules
+import com.vector.messenger.telegram.provider.telegramStatusRulesMatch
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.sync.Semaphore
@@ -85,6 +87,21 @@ class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
     override suspend fun rules() = decodePrivacyRules(call(request("getUserPrivacySettingRules", "setting" to setting)).getJSONArray("rules"))
     override suspend fun setRules(rules: List<PrivacyRule>) {
         call(request("setUserPrivacySettingRules", "setting" to setting, "rules" to request("userPrivacySettingRules", "rules" to encodePrivacyRules(rules))))
+    }
+    private fun owner(account:AccountId):Long {
+        require(account.providerId==providerId)
+        return account.accountKey.toLong().also {check(it>0)}
+    }
+    override suspend fun rules(account:AccountId)=decodePrivacyRules(call(request("getUserPrivacySettingRules","setting" to setting),owner(account)).getJSONArray("rules"))
+    override suspend fun setRules(account:AccountId,rules:List<PrivacyRule>) {
+        val result=call(request("setUserPrivacySettingRules","setting" to setting,"rules" to request("userPrivacySettingRules","rules" to encodePrivacyRules(rules))),owner(account))
+        check(result.optString("@type")=="ok")
+    }
+    override fun statusRules(baseline:List<PrivacyRule>,request:OnlinePrivacyRequest)=telegramStatusRules(baseline,request)
+    override fun statusRulesMatch(expected:List<PrivacyRule>,actual:List<PrivacyRule>,request:OnlinePrivacyRequest)=telegramStatusRulesMatch(expected,actual,request)
+    override fun installOnlinePolicy(policy:(AccountId)->Boolean)=manager.installOnlinePolicy(policy)
+    override suspend fun quietOnline(account:AccountId) {
+        call(request("setOption","name" to "online","value" to request("optionValueBoolean","value" to false)),owner(account))
     }
     override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) = manager.installChatActionPolicy(policy)
     override fun installReadPolicy(policy: (AccountId, Long) -> Boolean) = manager.installReadReportingPolicy(policy)

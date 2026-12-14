@@ -25,15 +25,21 @@ class SelectiveGhostTest {
         val saved = mutableMapOf<Long, GhostSaved>()
         val scoped = mutableMapOf<GhostPolicyScope, GhostPolicyRecord>()
         var fail = false
+        var saving:((GhostSaved)->Unit)?=null
         override suspend fun loadSelection(accountId: AccountId): GhostSaved { check(!fail); return saved[accountId.accountKey.toLong()] ?: GhostSaved() }
-        override suspend fun saveSelection(accountId: AccountId, value: GhostSaved) { check(!fail); saved[accountId.accountKey.toLong()] = value }
+        override suspend fun saveSelection(accountId: AccountId, value: GhostSaved) { check(!fail); saved[accountId.accountKey.toLong()] = value;saving?.invoke(value) }
         override suspend fun load(scope: GhostPolicyScope) = scoped[scope] ?: GhostPolicyRecord()
         override suspend fun save(scope: GhostPolicyScope, record: GhostPolicyRecord) { scoped[scope] = record }
     }
     private class Client(initial: List<PrivacyRule>) : GhostClient {
         override val providerId = ProviderId("fixture")
-        override val privacyCapabilities = setOf(PrivacyCapability.Typing, PrivacyCapability.Recording,
-            PrivacyCapability.UploadActivity, PrivacyCapability.ReadReporting)
+        var onlineSupported=true
+        override val privacyCapabilities get() = setOf(PrivacyCapability.Typing, PrivacyCapability.Recording,
+            PrivacyCapability.UploadActivity, PrivacyCapability.ReadReporting)+if(onlineSupported)setOf(PrivacyCapability.LastSeenAndOnline) else emptySet()
+        var planner:((List<PrivacyRule>,OnlinePrivacyRequest)->List<PrivacyRule>)?=null
+        override fun statusRules(baseline:List<PrivacyRule>,request:OnlinePrivacyRequest)=planner?.invoke(baseline,request) ?: super.statusRules(baseline,request)
+        override fun statusRulesMatch(expected:List<PrivacyRule>,actual:List<PrivacyRule>,request:OnlinePrivacyRequest):Boolean =
+            if(planner!=null)expected==actual else super.statusRulesMatch(expected,actual,request)
         override val events = MutableSharedFlow<GhostEvent>(extraBufferCapacity = 16)
         var account = 1L
         val ruleSets = mutableMapOf(1L to initial, 2L to initial)
@@ -43,6 +49,10 @@ class SelectiveGhostTest {
         var rulesGate: CompletableDeferred<Unit>? = null
         var normalize: (List<PrivacyRule>) -> List<PrivacyRule> = { it }
         var setCalls = 0; var actions = 0
+        var quietCalls=0
+        var onlinePolicy:(AccountId)->Boolean={true}
+        override fun installOnlinePolicy(policy:(AccountId)->Boolean){onlinePolicy=policy}
+        override suspend fun quietOnline(account:AccountId){check(account.accountKey==this.account.toString());quietCalls++}
         var contactsGate: CompletableDeferred<Unit>? = null
         private var installed: (AccountId, Long, GhostActivity) -> Boolean = { _, _, _ -> false }
         var readPolicy: (AccountId, Long) -> Boolean = { _, _ -> false }
@@ -69,6 +79,96 @@ class SelectiveGhostTest {
         }
         override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { installed = policy }
         override fun installReadPolicy(policy: (AccountId, Long) -> Boolean) { readPolicy = policy }
+    }
+    @Test fun failedFirstAttemptDoesNotOwnAStaleBaselineAfterExternalEdits()=runTest {
+        val auth=Auth();val client=Client(allow);val store=Store()
+        val repo=SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope)
+        auth.ready(true);runCurrent();repo.select(10);runCurrent();repo.policy(10,ContactPrivacy(status=true));runCurrent()
+        client.failBefore=true;repo.applyPrivacy();runCurrent()
+        client.failBefore=false;repo.refresh();runCurrent()
+        assertEquals(PrivacyJournal(),repo.state.value.saved.journal)
+        val external=listOf(PrivacyRule.AllowUsers(setOf(88)),PrivacyRule.DenyUsers(setOf(99)))+allow
+        client.ruleSets[1]=external;repo.applyPrivacy();runCurrent()
+        assertTrue(repo.state.value.confirmed)
+        assertEquals(VisibilityDecision.Allowed,visibilityDecision(client.rules(),88))
+        assertEquals(VisibilityDecision.Restricted,visibilityDecision(client.rules(),99))
+        repo.restorePrivacy();runCurrent();assertEquals(external,client.rules())
+    }
+    @Test fun externalChangeWhileJournalingPreventsWriteWithoutAnUpdateEvent()=runTest {
+        val auth=Auth();val client=Client(allow);val store=Store()
+        val repo=SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope)
+        auth.ready(true);runCurrent();repo.select(10);runCurrent();repo.policy(10,ContactPrivacy(status=true));runCurrent()
+        val external=listOf(PrivacyRule.AllowUsers(setOf(88)))+allow
+        store.saving={if(it.journal.pending!=null)client.ruleSets[1]=external}
+        repo.applyPrivacy();runCurrent()
+        assertEquals(0,client.setCalls);assertEquals(external,client.rules());assertTrue(repo.state.value.conflict)
+        assertNotNull(repo.state.value.saved.journal.pending)
+    }
+    @Test fun onlineScopePrecedenceAndUnsupportedProvidersStayIndependent() = runTest {
+        val policies=GhostPolicies(Store());val a=AccountId(ProviderId("fixture"),"1");val b=a.copy(accountKey="2")
+        policies.prepare(a);policies.prepare(b)
+        val supported=setOf(PrivacyCapability.LastSeenAndOnline)
+        policies.setOnline(GhostPolicyScope.Global,true)
+        assertTrue(policies.onlineRequest(a,emptySet(),supported).restrictAll)
+        policies.setOnline(GhostPolicyScope.Provider(a.providerId),false)
+        assertFalse(policies.onlineRequest(a,emptySet(),supported).restrictAll)
+        policies.setOnline(GhostPolicyScope.Account(a),true)
+        policies.setContactOnline(CoreUserId(a,"10"),false)
+        policies.setContactOnline(CoreUserId(a,"11"),true)
+        val request=policies.onlineRequest(a,setOf(10),supported)
+        assertEquals(OnlinePrivacyRequest(true,setOf(11),setOf(10)),request)
+        assertEquals(OnlinePrivacyRequest(),policies.onlineRequest(b,emptySet(),supported))
+        assertEquals(OnlinePrivacyRequest(),policies.onlineRequest(a,setOf(10),emptySet()))
+        assertThrows(IllegalArgumentException::class.java){policies.suppresses(a,CoreUserId(b,"10"),PrivacyCapability.LastSeenAndOnline,supported)}
+    }
+    @Test fun globalRequestedStateNeedsReadbackAndRestoresExactBaseline()=runTest {
+        val baseline=listOf(PrivacyRule.AllowUsers(setOf(99)))+allow
+        val auth=Auth();val client=Client(baseline);val store=Store()
+        val policies=GhostPolicies(store)
+        client.planner={base,request -> if(request.restrictAll) listOf(PrivacyRule.DenyUsers(setOf(10,11)))+base else statusExceptions(base,request.restrictedUsers)}
+        val repo=SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope,policies)
+        auth.ready(true);runCurrent()
+        repo.onlinePolicy(GhostPolicyScope.Global,true);runCurrent()
+        assertTrue(repo.state.value.requestedOnline.restrictAll)
+        assertFalse(repo.state.value.confirmed);assertEquals(0,client.setCalls)
+        assertFalse(client.onlinePolicy(AccountId(client.providerId,"1")))
+        assertEquals(1,client.quietCalls)
+        client.gate=CompletableDeferred();repo.applyPrivacy();runCurrent()
+        assertFalse(repo.state.value.confirmed);assertNotNull(repo.state.value.saved.journal.pending)
+        assertEquals(CapabilityStatus.Applying,repo.state.value.onlineStatus)
+        client.gate!!.complete(Unit);runCurrent()
+        assertTrue(repo.state.value.confirmed);assertEquals(CapabilityStatus.Enabled,repo.state.value.onlineStatus)
+        client.failAfter=true;repo.restorePrivacy();runCurrent()
+        assertNotNull(repo.state.value.saved.journal.pending);assertFalse(repo.state.value.confirmed)
+        val writes=client.setCalls
+        client.failAfter=false;repo.refresh();runCurrent()
+        assertEquals(writes,client.setCalls)
+        assertEquals(baseline,client.rules());assertEquals(PrivacyJournal(),repo.state.value.saved.journal)
+        assertFalse(repo.state.value.confirmed) // Restored rules must not claim the still-requested global policy.
+    }
+    @Test fun restoreRefusesExternalChangesAndPendingRestoreRecoversWithoutAnotherWrite()=runTest {
+        val auth=Auth();val client=Client(allow);val store=Store()
+        val repo=SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope)
+        auth.ready(true);runCurrent();repo.select(10);runCurrent();repo.policy(10,ContactPrivacy(status=true));runCurrent();repo.applyPrivacy();runCurrent()
+        val external=listOf(PrivacyRule.DenyUsers(setOf(10,88)))+allow
+        client.ruleSets[1]=external;client.events.emit(GhostEvent.Rules(external));runCurrent()
+        val writes=client.setCalls;repo.restorePrivacy();runCurrent()
+        assertEquals(writes,client.setCalls);assertEquals(external,client.rules());assertTrue(repo.state.value.conflict)
+        // A persisted interrupted restore is reconciled from server state, without replaying it.
+        auth.ready(false);runCurrent()
+        val saved=store.saved.getValue(1L)
+        store.saved[1]=saved.copy(journal=saved.journal.copy(applied=external,pending=PrivacyAttempt(external,allow,emptySet(),OnlinePrivacyRequest(),restoring=true)))
+        client.ruleSets[1]=allow;auth.ready(true);runCurrent()
+        assertEquals(PrivacyJournal(),repo.state.value.saved.journal);assertEquals(writes,client.setCalls)
+    }
+    @Test fun onlineUnsupportedAccountNeverSendsPrivacyWritesAndRejectsCrossAccountScope()=runTest {
+        val auth=Auth();val client=Client(allow).apply{onlineSupported=false}
+        val repo=SelectiveGhostRepository(auth,client,Store(),DemoGhostRepository(),backgroundScope)
+        auth.ready(true);runCurrent();repo.applyPrivacy();repo.restorePrivacy();runCurrent()
+        assertEquals(0,client.setCalls);assertEquals(CapabilityStatus.Unsupported,repo.state.value.onlineStatus)
+        auth.ready(false);runCurrent();client.onlineSupported=true;client.account=2;auth.ready(true);runCurrent()
+        repo.onlinePolicy(GhostPolicyScope.Account(AccountId(client.providerId,"1")),true);runCurrent()
+        assertFalse(repo.state.value.requestedOnline.managed);assertEquals(0,client.setCalls)
     }
     @Test fun readReportingUsesScopedPrecedenceAndHonorsExplicitReads() = runTest {
         val policies = GhostPolicies(Store())

@@ -38,7 +38,8 @@ fun PrivacyScreen(contacts: List<Chat>, viewModel: PreferencesViewModel, focus: 
     val liveState by viewModel.ghostState.collectAsStateWithLifecycle()
     if (liveState.authenticated) {
         SelectiveGhostScreen(liveState, viewModel::ghostEnabled, viewModel::selectGhost, viewModel::removeGhost,
-            viewModel::ghostPolicy, viewModel::refreshGhost, viewModel::applyGhostPrivacy, viewModel::keepCurrentPrivacy, focus, showMaster)
+            viewModel::ghostPolicy, viewModel::refreshGhost, viewModel::applyGhostPrivacy, viewModel::keepCurrentPrivacy, focus, showMaster,
+            viewModel::ghostOnlineScope,viewModel::ghostOnlineContact,viewModel::restoreGhostPrivacy)
         return
     }
     val preferences by viewModel.ghostPreferences.collectAsStateWithLifecycle()

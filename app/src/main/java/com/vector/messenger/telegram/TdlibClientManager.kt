@@ -117,6 +117,8 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     @Volatile private var actionPolicy: (AccountId, Long, GhostActivity) -> Boolean = { _, _, action -> action == GhostActivity.Cancel }
     @Volatile private var readPolicy: (AccountId, Long) -> Boolean = { _, _ -> false }
     internal fun installChatActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { actionPolicy = policy }
+    @Volatile private var onlinePolicy:(AccountId)->Boolean={false}
+    internal fun installOnlinePolicy(policy:(AccountId)->Boolean){onlinePolicy=policy}
     internal fun installReadReportingPolicy(policy: (AccountId, Long) -> Boolean) { readPolicy = policy }
     internal fun hasActionTarget(chatId: Long) = actionTargets[chatId]?.let { it.account == messagingAccount && it.epoch == sessionEpoch } == true
     private fun cacheActionTarget(chat: JSONObject) {
@@ -436,6 +438,10 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         readOrigin: ReadReportOrigin = ReadReportOrigin.Automatic, expectedOwner: Long? = null, expectedEpoch: Long? = null): JSONObject {
         check(expectedClient != 0 && clientId == expectedClient)
         val type = payload.optString("@type")
+        if(type=="setOption" && payload.optString("name")=="online" && payload.optJSONObject("value")?.optBoolean("value")==true) {
+            val owner=messagingAccount
+            if(owner==0L || !onlinePolicy(TelegramIds.account(owner)))return request("ok","@default_online_suppressed" to true)
+        }
         if (!telegramMayReportRead(type, readOrigin) {
                 val owner = messagingAccount
                 val epoch = sessionEpoch

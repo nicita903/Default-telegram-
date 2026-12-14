@@ -10,6 +10,8 @@ class DefaultApplication : Application() {
     @javax.inject.Inject lateinit var calls: com.vector.messenger.calling.TelegramVoiceCalls
     // Keep the existing single messaging/update collector alive even on a background-only start.
     @javax.inject.Inject lateinit var chats: com.vector.core.ChatRepository
+    // Install and restore the existing account privacy policies on background-only starts too.
+    @javax.inject.Inject lateinit var ghost: com.vector.core.GhostRepository
     @javax.inject.Inject lateinit var messagingEngine: com.vector.core.messaging.MessagingEngine
     override fun onCreate() {
         super.onCreate()

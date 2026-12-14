@@ -51,6 +51,9 @@ class PreferencesViewModel @Inject constructor(
     fun refreshGhost() = ghost.refresh()
     fun applyGhostPrivacy() = ghost.applyPrivacy()
     fun keepCurrentPrivacy() = ghost.useCurrentRules()
+    fun restoreGhostPrivacy()=ghost.restorePrivacy()
+    fun ghostOnlineScope(scope:com.vector.core.ghost.GhostPolicyScope,value:Boolean?)=ghost.onlinePolicy(scope,value)
+    fun ghostOnlineContact(id:Long,value:Boolean?)=ghost.onlineContact(id,value)
     val notifications = notificationStore.state
     fun notificationPreference(change: (com.vector.messenger.notifications.NotificationPreferences) -> com.vector.messenger.notifications.NotificationPreferences) = notificationStore.update(change)
     var notificationPermissionAsked: Boolean

@@ -21,7 +21,8 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 @Composable
 internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit, select: (Long) -> Unit, remove: (Long) -> Unit,
     policy: (Long, ContactPrivacy) -> Unit, refresh: () -> Unit, applyPrivacy: () -> Unit, keepCurrent: () -> Unit, focus: String = "",
-    showMaster: Boolean = true) {
+    showMaster: Boolean = true, onlineScope:((GhostPolicyScope,Boolean?)->Unit)?=null,
+    onlineContact:((Long,Boolean?)->Unit)?=null, restore:(()->Unit)?=null) {
     var query by remember { mutableStateOf("") }
     val editable = state.initialized && !state.busy
     val contacts = remember(state.contacts) { state.contacts.associateBy { it.id } }
@@ -49,19 +50,32 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
         }
         item {
             Text("Last Seen & Online", color = if (highlighted == "online") DefaultDesign.colors.accent else DefaultDesign.colors.text, style = MaterialTheme.typography.titleMedium)
+            val onlineSupported=PrivacyCapability.LastSeenAndOnline in state.privacyCapabilities
+            if(onlineSupported)state.accountId?.let {identity ->
+                if(onlineScope!=null)listOf("Global" to GhostPolicyScope.Global,"Provider" to GhostPolicyScope.Provider(identity.providerId),"Account" to GhostPolicyScope.Account(identity)).forEach {(label,scope) ->
+                    val override=state.onlineOverrides[scope]
+                    DefaultAction("$label online policy · ${when(override){true->"Hide by default";false->"Keep baseline";null->"Inherit"}}",{
+                        onlineScope(scope,when(override){null->true;true->false;false->null})
+                    },enabled=editable,compact=true)
+                }
+            }
+            Text("Provider confirmation · ${state.onlineStatus.name}",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.labelSmall)
             Text(when {
                 state.operation == GhostOperation.Applying -> "Server exclusions · Applying"
                 state.serverError != null || state.conflict -> "Server exclusions · Failed · refresh or review required"
                 !state.serverLoaded -> "Server verification · Unsupported until rules are loaded"
-                state.confirmed && state.saved.desiredStatus().isEmpty() -> "Current rules checked · existing exclusions may apply"
-                state.confirmed -> "Selected exceptions confirmed by Telegram"
+                state.confirmed && !state.requestedOnline.managed -> "Current rules checked · existing exclusions may apply"
+                state.confirmed -> "Requested privacy confirmed by provider"
                 else -> "Server changes · Disabled · press Apply to commit"
             }, style = MaterialTheme.typography.bodySmall, color = DefaultDesign.colors.secondary)
             SettingsExplanation("How exceptions work", "Local filters and Telegram privacy are independent. Apply commits requested exceptions. Clear a requested exclusion or remove a contact, then Apply to restore managed server rules.")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 DefaultAction("Refresh privacy", refresh, enabled = !state.busy)
-                DefaultAction("Apply privacy changes", applyPrivacy, enabled = editable && !state.conflict && !state.confirmed)
+                if(onlineSupported)DefaultAction("Apply privacy changes", applyPrivacy, enabled = editable && !state.conflict && !state.confirmed)
             }
+            if(onlineSupported && restore!=null && (state.saved.journal.applied!=null || state.saved.journal.pending!=null))
+                DefaultAction("Restore previous managed rules",restore,enabled=editable && !state.conflict,compact=true)
+            SettingsExplanation("Online privacy limits", "Requested policies require Apply and server verification. Hide by default preserves existing explicit exceptions. Keep baseline removes DEFAULT-managed restrictions; it does not make your account public. Telegram may briefly show activity after sending, reading or typing. This client avoids extra online announcements, but other clients and server exceptions remain outside its control.")
             if (state.conflict) {
                 Text("Detected rule changes need review. Keeping current rules retains existing exclusions, including earlier Ghost Mode exclusions.", style = MaterialTheme.typography.bodySmall, color = DefaultDesign.colors.secondary)
                 DefaultAction("Keep current server rules", keepCurrent, enabled = editable)
@@ -111,7 +125,11 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
                         value.readReporting ?: (state.localFilter(id, PrivacyCapability.ReadReporting) == CapabilityStatus.Enabled),
                         editable) { policy(id, value.copy(readReporting = it)) }
                 }
-                PreferenceToggle("Request Last Seen & Online exclusion · $name", value.status, editable) { policy(id, value.copy(status = it)) }
+                if(PrivacyCapability.LastSeenAndOnline in state.privacyCapabilities) {
+                    PreferenceToggle("Request Last Seen & Online exclusion · $name", value.status, editable) { policy(id, value.copy(status = it)) }
+                    if(state.requestedOnline.restrictAll && onlineContact!=null)
+                        PreferenceToggle("Allow online exception · $name",id in state.requestedOnline.allowedUsers,editable){onlineContact(id,if(it)false else null)}
+                }
                 Text("Telegram exclusion · ${state.serverFilter(id).name}", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
             }
         }

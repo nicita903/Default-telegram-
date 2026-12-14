@@ -70,6 +70,9 @@ interface GhostRepository {
     fun policy(userId: Long, value: com.vector.core.ghost.ContactPrivacy) {}
     fun refresh() {}
     fun applyPrivacy() {}
+    fun restorePrivacy() {}
+    fun onlinePolicy(scope:com.vector.core.ghost.GhostPolicyScope,value:Boolean?) {}
+    fun onlineContact(userId:Long,value:Boolean?) {}
     fun useCurrentRules() {}
     fun sendAction(chatId: Long, action: com.vector.core.ghost.GhostActivity) {}
 }
