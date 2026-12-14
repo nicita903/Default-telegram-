@@ -45,7 +45,7 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
         item {
             SettingsHeading("Activity filters")
             if (showMaster) PreferenceToggle("Ghost Mode", state.saved.enabled, editable, enabled)
-            Text(if (!state.initialized && state.error != null) "Local filters · Failed" else if (!state.initialized || state.operation == GhostOperation.Saving) "Local filters · Applying" else if (state.saved.enabled) "Local filters · Enabled" else "Local filters · Disabled",
+            Text(if (!state.initialized && state.error != null) "Selected-contact switch · Failed" else if (!state.initialized || state.operation == GhostOperation.Saving) "Selected-contact switch · Applying" else if (state.saved.enabled) "Selected-contact switch · Enabled" else "Selected-contact switch · Disabled",
                 style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.accent)
         }
         item {
@@ -172,7 +172,7 @@ internal fun SelectiveGhostScreen(state: GhostState, enabled: (Boolean) -> Unit,
         }
         if (available.isEmpty()) item { Text("No matching unselected contacts", style = MaterialTheme.typography.bodySmall, color = DefaultDesign.colors.secondary) }
         item {
-            SettingsExplanation("What Ghost Mode can hide", "Local filters control activity indicators and automatic read reporting. Messages, recordings, uploads and explicit Mark as read actions still go through. Last Seen & Online exclusions are applied separately to your Telegram account. Story and media filters block supported open reports only; remote visibility is unverified. Previously suppressed reports stay suppressed after disabling a filter. Protected or disappearing content is blocked if suppression conflicts with required reporting. Normal reads and channel view counters are not hidden by media filters.")
+            SettingsExplanation("What Ghost Mode can hide", "The selected-contact switch controls local contact defaults; scoped policies remain independent. Local filters control activity indicators and automatic read reporting. Messages, recordings, uploads and explicit Mark as read actions still go through. Last Seen & Online exclusions are applied separately to your Telegram account. Story and media filters block supported open reports only; remote visibility is unverified. Previously suppressed reports stay suppressed after disabling a filter. Protected or disappearing content is blocked if suppression conflicts with required reporting. Normal reads and channel view counters are not hidden by media filters.")
         }
     }
 }

@@ -38,6 +38,12 @@ class DefaultCoreTelegramTest {
     @Test fun ghostReadGateProtectsDirectChats() =
         assertReadGate("chatTypePrivate", userId = 42, expectedPeer = 42)
 
+    @Test fun secretChatsUseTheSameContactPolicyInsteadOfBeingPermanentlyBlocked() {
+        assertReadGate("chatTypeSecret", userId = 42, expectedPeer = 42)
+        assertEquals(-1L, telegramPrivacyPeer("chatTypeSecret", 0))
+        assertEquals(-1L, telegramPrivacyPeer("unknownFutureChat", 42))
+    }
+
     @Test fun ghostReadGateProtectsBasicGroupsAndSupergroups() {
         assertReadGate("chatTypeBasicGroup", userId = 0, expectedPeer = 0)
         assertReadGate("chatTypeSupergroup", userId = 0, expectedPeer = 0)

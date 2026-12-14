@@ -99,6 +99,8 @@ class SecureGhostStore(private val context: Context, private val alias: String =
                 init(Cipher.ENCRYPT_MODE, key(existing)); updateAAD(identity.toByteArray())
             }
             val encrypted = byteArrayOf(version.toByte()) + cipher.iv + cipher.doFinal(plain)
+            // Never replace a readable record with ciphertext that read() will reject.
+            check(encrypted.size <= 2_000_000) { "Private preference record is too large" }
             check(file.baseFile.parentFile!!.exists() || file.baseFile.parentFile!!.mkdirs())
             val stream = file.startWrite()
             try { stream.write(encrypted); file.finishWrite(stream) } catch (failure: Exception) { file.failWrite(stream); throw failure }

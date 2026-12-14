@@ -90,7 +90,7 @@ fun telegramMayReportRead(request: String, origin: ReadReportOrigin, automaticPo
 
 /** Zero means a known shared conversation. Missing or unsupported peers fail closed. */
 fun telegramPrivacyPeer(chatType: String, userId: Long): Long = when (chatType) {
-    "chatTypePrivate" -> userId.takeIf { it > 0L } ?: -1L
+    "chatTypePrivate", "chatTypeSecret" -> userId.takeIf { it > 0L } ?: -1L
     "chatTypeBasicGroup", "chatTypeSupergroup" -> 0L
     else -> -1L
 }

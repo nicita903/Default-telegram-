@@ -26,14 +26,16 @@ class SelectiveGhostTest {
         val scoped = mutableMapOf<GhostPolicyScope, GhostPolicyRecord>()
         var fail = false
         var failReports = false
+        var reportCommitGate: CompletableDeferred<Unit>? = null
+        var scopeCommitGate: CompletableDeferred<Unit>? = null
         val reports = mutableMapOf<AccountId,Set<String>>()
         override suspend fun loadSuppressedReports(account:AccountId)=reports[account].orEmpty()
-        override suspend fun saveSuppressedReports(account:AccountId,targets:Set<String>) { check(!failReports); reports[account]=targets.toSet() }
+        override suspend fun saveSuppressedReports(account:AccountId,targets:Set<String>) { check(!failReports); reports[account]=targets.toSet(); reportCommitGate?.await() }
         var saving:((GhostSaved)->Unit)?=null
         override suspend fun loadSelection(accountId: AccountId): GhostSaved { check(!fail); return saved[accountId.accountKey.toLong()] ?: GhostSaved() }
         override suspend fun saveSelection(accountId: AccountId, value: GhostSaved) { check(!fail); saved[accountId.accountKey.toLong()] = value;saving?.invoke(value) }
         override suspend fun load(scope: GhostPolicyScope) = scoped[scope] ?: GhostPolicyRecord()
-        override suspend fun save(scope: GhostPolicyScope, record: GhostPolicyRecord) { scoped[scope] = record }
+        override suspend fun save(scope: GhostPolicyScope, record: GhostPolicyRecord) { scoped[scope] = record; scopeCommitGate?.await() }
     }
     private class Client(initial: List<PrivacyRule>) : GhostClient {
         override val providerId = ProviderId("fixture")
@@ -87,6 +89,74 @@ class SelectiveGhostTest {
         }
         override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { installed = policy }
         override fun installReadPolicy(policy: (AccountId, Long) -> Boolean) { readPolicy = policy }
+    }
+    @Test fun cancelledReportCommitCannotAllowALaterReplayAfterDisablingTheFilter()=runTest {
+        val auth=Auth();val client=Client(allow).apply {reportsSupported=true};val store=Store()
+        val repo=SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope)
+        auth.ready(true);runCurrent();repo.select(10);runCurrent();repo.enabled(true);runCurrent()
+        repo.policy(10,ContactPrivacy(storyViews=true));runCurrent()
+        val a=AccountId(client.providerId,"1");val target="story:10:1"
+        val gate=CompletableDeferred<Unit>();store.reportCommitGate=gate
+        val pending=async {client.reportPolicy(a,10,PrivacyCapability.StoryViewReporting,target,false)}
+        runCurrent();assertTrue(target in store.reports[a].orEmpty())
+        pending.cancel();runCurrent();gate.complete(Unit);pending.join()
+        repo.enabled(false);runCurrent()
+        assertEquals(PrivacyReportDecision.Suppress,client.reportPolicy(a,10,PrivacyCapability.StoryViewReporting,target,false))
+    }
+    @Test fun reloginReloadsACommittedScopedPolicyAfterAnInterruptedSave()=runTest {
+        val auth=Auth();val client=Client(allow);val store=Store();val policies=GhostPolicies(store)
+        SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope,policies)
+        auth.ready(true);runCurrent()
+        val a=AccountId(client.providerId,"1");val scope=GhostPolicyScope.Account(a)
+        val gate=CompletableDeferred<Unit>();store.scopeCommitGate=gate
+        val pending=async {policies.set(scope,GhostPolicy(typing=true))}
+        runCurrent();assertTrue(store.scoped.getValue(scope).policy.typing==true)
+        pending.cancelAndJoin();store.scopeCommitGate=null
+        auth.ready(false);runCurrent();auth.ready(true);runCurrent()
+        assertFalse(client.actionPolicy(10,GhostActivity.Typing))
+    }
+    @Test fun anInflightReportCommitCannotContaminateTheNextAccount()=runTest {
+        val auth=Auth();val client=Client(allow).apply {reportsSupported=true};val store=Store()
+        val repo=SelectiveGhostRepository(auth,client,store,DemoGhostRepository(),backgroundScope)
+        auth.ready(true);runCurrent();repo.select(10);runCurrent();repo.enabled(true);runCurrent()
+        repo.policy(10,ContactPrivacy(mediaConsumption=true));runCurrent()
+        val a=AccountId(client.providerId,"1");val target="content:10:1"
+        val gate=CompletableDeferred<Unit>();store.reportCommitGate=gate
+        val pending=async {client.reportPolicy(a,10,PrivacyCapability.MediaConsumptionReporting,target,false)}
+        runCurrent();auth.ready(false);runCurrent();client.account=2;auth.ready(true);runCurrent()
+        gate.complete(Unit);runCurrent()
+        assertEquals(PrivacyReportDecision.Block,pending.await())
+        assertTrue(repo.state.value.initialized)
+        assertEquals(PrivacyReportDecision.Allow,client.reportPolicy(a.copy(accountKey="2"),10,PrivacyCapability.MediaConsumptionReporting,target,false))
+        assertTrue(store.reports[a.copy(accountKey="2")].isNullOrEmpty())
+    }
+    @Test fun everyCapabilityUsesTheSameGlobalProviderAccountAndContactPriority()=runTest {
+        fun policy(feature:PrivacyCapability,value:Boolean)=when(feature) {
+            PrivacyCapability.Typing->GhostPolicy(typing=value)
+            PrivacyCapability.Recording->GhostPolicy(recording=value)
+            PrivacyCapability.UploadActivity->GhostPolicy(uploading=value)
+            PrivacyCapability.ReadReporting->GhostPolicy(readReporting=value)
+            PrivacyCapability.LastSeenAndOnline->GhostPolicy(online=value)
+            PrivacyCapability.StoryViewReporting->GhostPolicy(storyViews=value)
+            PrivacyCapability.MediaConsumptionReporting->GhostPolicy(mediaConsumption=value)
+            PrivacyCapability.MediaViewingActivity->GhostPolicy(mediaViewing=value)
+        }
+        for(feature in PrivacyCapability.entries) {
+            val policies=GhostPolicies(Store());val a=AccountId(ProviderId("fixture"),"1");val contact=CoreUserId(a,"10")
+            val supported=setOf(feature);policies.prepare(a)
+            policies.set(GhostPolicyScope.Global,policy(feature,true))
+            assertTrue(policies.suppresses(a,contact,feature,supported))
+            policies.set(GhostPolicyScope.Provider(a.providerId),policy(feature,false))
+            assertFalse(policies.suppresses(a,contact,feature,supported))
+            policies.set(GhostPolicyScope.Account(a),policy(feature,true))
+            assertTrue(policies.suppresses(a,contact,feature,supported))
+            policies.setContact(contact,policy(feature,false))
+            assertFalse(policies.suppresses(a,contact,feature,supported,true))
+            policies.setContact(contact,null)
+            assertFalse(policies.suppresses(a,contact,feature,supported,false))
+            assertTrue(policies.suppresses(a,contact,feature,supported))
+            assertFalse(policies.suppresses(a,contact,feature,emptySet()))
+        }
     }
     @Test fun suppressedReportsRemainSuppressedAfterDisableAndSessionRestartButNeverCrossAccounts()=runTest {
         val auth=Auth();val client=Client(allow).apply {reportsSupported=true};val store=Store()

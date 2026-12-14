@@ -58,10 +58,12 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                 if(suppressedReports.size>=10000)return@withLock PrivacyReportDecision.Block
                 val next=suppressedReports+target
                 try {
-                    store.saveSuppressedReports(identity,next)
+                    withContext(NonCancellable) {
+                        store.saveSuppressedReports(identity,next)
+                        if(identity==account && started==generation)suppressedReports=next
+                    }
                     currentCoroutineContext().ensureActive()
                     if(identity!=account || started!=generation)return@withLock PrivacyReportDecision.Block
-                    suppressedReports=next
                     PrivacyReportDecision.Suppress
                 } catch(cancelled:CancellationException){throw cancelled}
                 catch(_:Exception){PrivacyReportDecision.Block}

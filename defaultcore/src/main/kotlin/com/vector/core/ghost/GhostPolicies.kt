@@ -73,8 +73,9 @@ class GhostPolicies(private val store: GhostPolicyStore) {
     )
 
     suspend fun prepare(account: AccountId) = lock.withLock {
-        val missing = scopes(account).filterNot(records.value::containsKey)
-        if (missing.isNotEmpty()) records.value = records.value + missing.associateWith { store.load(it) }
+        // A cancelled atomic save can have committed to disk before its caller resumed.
+        // Every session must reload its scopes instead of trusting a previous session's cache.
+        records.value = records.value + scopes(account).associateWith { store.load(it) }
     }
 
     suspend fun set(scope: GhostPolicyScope, policy: GhostPolicy) = update(scope) { it.copy(policy = policy) }

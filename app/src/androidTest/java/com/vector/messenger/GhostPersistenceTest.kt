@@ -17,6 +17,24 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 
 class GhostPersistenceTest {
+    @Test fun oversizedReportLedgerCannotReplaceAReadableEncryptedRecord() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val alias = "DEFAULT.Ghost.Test.ReportLimit"; val folder = "ghost-report-limit-test"
+        val root = File(context.noBackupFilesDir, folder)
+        val keys = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        root.deleteRecursively(); keys.deleteEntry(alias)
+        try {
+            val store = SecureGhostStore(context, alias, folder); val account = TelegramIds.account(111)
+            val original = setOf("story:10:1")
+            store.saveSuppressedReports(account, original)
+            val before = root.listFiles()!!.single().readBytes()
+            val oversized = (1..10000).map { it.toString().padStart(256, 'x') }.toSet()
+            try { store.saveSuppressedReports(account, oversized); fail("Unreadable record accepted") }
+            catch (_: IllegalStateException) { }
+            assertArrayEquals(before, root.listFiles()!!.single().readBytes())
+            assertEquals(original, SecureGhostStore(context, alias, folder).loadSuppressedReports(account))
+        } finally { root.deleteRecursively(); keys.deleteEntry(alias) }
+    }
     @Test fun legacyTelegramFileMigratesOnlyForItsMatchingProviderAndAccount() = runBlocking {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val alias = "DEFAULT.Ghost.Test.Migration"
@@ -64,8 +82,8 @@ class GhostPersistenceTest {
             val other = account.copy(providerId = ProviderId("fixture"))
             val contact = "sensitive-contact-key"
             val scope = GhostPolicyScope.Account(account)
-            val policy = GhostPolicyRecord(GhostPolicy(uploading = true, readReporting = true),
-                mapOf(contact to GhostPolicy(typing = false, readReporting = false)))
+            val policy = GhostPolicyRecord(GhostPolicy(uploading = true, readReporting = true, online = true, storyViews = true, mediaConsumption = true, mediaViewing = true),
+                mapOf(contact to GhostPolicy(typing = false, readReporting = false, online = false, storyViews = false, mediaConsumption = false, mediaViewing = false)))
             val store = SecureGhostStore(context, alias, folder)
             store.save(scope, policy)
             assertEquals(policy, SecureGhostStore(context, alias, folder).load(scope))
@@ -85,7 +103,7 @@ class GhostPersistenceTest {
             val store = SecureGhostStore(context, alias, folder)
             val original = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowAll\"}", predicate = PrivacyPredicate.AllowAll))
             val proposed = statusExceptions(original, setOf(1234567890123))
-            val saved = GhostSaved(true, mapOf(1234567890123L to ContactPrivacy(status = true, readReporting = true)),
+            val saved = GhostSaved(true, mapOf(1234567890123L to ContactPrivacy(status = true, readReporting = true, storyViews = true, mediaConsumption = false, mediaViewing = true)),
                 PrivacyJournal(original, null, emptySet(), PrivacyAttempt(original, proposed, setOf(1234567890123))))
             store.saveSelection(TelegramIds.account(111), saved)
             assertEquals(saved, SecureGhostStore(context, alias, folder).loadSelection(TelegramIds.account(111)))

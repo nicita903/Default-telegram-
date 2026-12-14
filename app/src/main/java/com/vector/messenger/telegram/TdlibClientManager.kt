@@ -454,8 +454,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         val conversation=send(request("getChat","chat_id" to chat),expectedOwner=owner,expectedEpoch=epoch)
         if(conversation.optString("@type")!="chat")return request("error","code" to 503,"message" to "Unable to verify media privacy")
         val chatType=conversation.optJSONObject("type")
-        val peer=if(chatType?.optString("@type")=="chatTypeSecret")chatType.optLong("user_id").takeIf {it>0L} ?: -1L
-            else com.vector.messenger.telegram.provider.telegramPrivacyPeer(chatType?.optString("@type").orEmpty(),chatType?.optLong("user_id") ?: 0L)
+        val peer=telegramPrivacyPeer(chatType?.optString("@type").orEmpty(),chatType?.optLong("user_id") ?: 0L)
         var protected=conversation.optBoolean("has_protected_content") || restricted(conversation) || conversation.optJSONObject("type")?.optString("@type")=="chatTypeSecret"
         val feature=if(story) {
             val value=send(request("getStory","story_poster_chat_id" to chat,"story_id" to id.toInt(),"only_local" to false),expectedOwner=owner,expectedEpoch=epoch)
