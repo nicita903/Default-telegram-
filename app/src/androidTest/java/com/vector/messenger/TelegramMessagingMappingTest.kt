@@ -10,6 +10,50 @@ import org.junit.Test
 class TelegramMessagingMappingTest {
     private fun message() = JSONObject("""{"@type":"message","id":1234567890123,"chat_id":-1001234567,"date":1700000000,"is_outgoing":true,"can_be_saved":true,"content":{"@type":"messageText","text":{"text":"Synthetic fixture","entities":[]}}}""")
 
+    @Test fun channelRolesFailClosedAndUseServerMetadata() {
+        val chat = JSONObject("""{"id":-1001,"type":{"@type":"chatTypeSupergroup","is_channel":true},"permissions":{"can_send_basic_messages":true}}""")
+        val group = JSONObject("""{"is_channel":true,"member_count":18,"usernames":{"active_usernames":["fixture"]}}""")
+        val full = JSONObject("""{"member_count":25,"description":"Channel description","linked_chat_id":-1002}""")
+        fun status(value: String) = mapChannelInfo(chat, group.put("status", JSONObject(value)), full)
+        val visitor = status("""{"@type":"chatMemberStatusLeft"}""")
+        assertTrue(visitor.canJoin)
+        assertFalse(visitor.subscribed)
+        assertFalse(visitor.canPublish)
+        assertEquals(25, visitor.subscriberCount)
+        assertEquals("Channel description", visitor.description)
+        assertEquals("https://t.me/fixture", visitor.publicLink)
+        assertEquals(-1002L, visitor.discussionChatId)
+        val subscriber = status("""{"@type":"chatMemberStatusMember"}""")
+        assertTrue(subscriber.canLeave)
+        assertFalse(subscriber.canPublish)
+        assertFalse(status("""{"@type":"chatMemberStatusAdministrator","rights":{"can_edit_messages":true}}""").canPublish)
+        assertTrue(status("""{"@type":"chatMemberStatusAdministrator","rights":{"can_post_messages":true}}""").canPublish)
+        assertFalse(status("""{"@type":"chatMemberStatusCreator","is_member":false}""").canPublish)
+        assertFalse(mapTelegramChat(chat) { null }.chat.canSend)
+    }
+
+    @Test fun channelPostMappingKeepsNativeCountsAndHidesRestrictedMetadata() {
+        val interaction = JSONObject("""{"view_count":530,"forward_count":16,"reply_info":{"reply_count":0}}""")
+        val raw = message().put("is_channel_post", true).put("is_pinned", true).put("interaction_info", interaction)
+        assertEquals(ChannelPost(530, 16, 0, true), mapTelegramMessage(raw).channelPost)
+        assertNull(mapTelegramMessage(raw.put("is_channel_post", false)).channelPost)
+        assertNull(mapTelegramMessage(raw.put("is_channel_post", true).put("restriction_info", JSONObject().put("restriction_reason", "Restricted"))).channelPost)
+        val update = JSONObject().put("@type", "updateMessageInteractionInfo").put("chat_id", -1001)
+            .put("message_id", 9).put("interaction_info", interaction)
+        assertEquals(ChannelPost(530, 16, 0), (mapChatUpdate(update) { null } as ChatUpdate.Reactions).channelPost)
+    }
+
+    @Test fun pollDoesNotExposeHiddenResultsOrAllowRestrictedVoting() {
+        val poll = JSONObject("""{"id":"9007199254740993","question":{"text":"Pick an option"},
+            "options":[{"text":{"text":"One"},"vote_percentage":100}],"total_voter_count":3,
+            "can_see_results":false,"vote_restriction_reason":{"@type":"pollVoteRestrictionReasonNotMember"}}""")
+        val mapped = mapChannelPoll(poll)
+        assertEquals(9007199254740993L, mapped.id)
+        assertNull(mapped.voters)
+        assertEquals(0, mapped.options.single().percentage)
+        assertFalse(mapped.canVote)
+    }
+
     @Test fun chatPreviewsKeepSymbolsAndLabelTypedMedia() {
         val chat = JSONObject().put("id", 1).put("title", "Fixture")
         fun preview(content: String): Chat = mapTelegramChat(chat.put("last_message", message().put("content", JSONObject(content)))) { null }.chat

@@ -151,8 +151,13 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val searched by chats.searchedChat.collectAsStateWithLifecycle()
     val contact = allChats.find { it.id == entry?.arguments?.getLong("chatId") }
         ?: searched?.takeIf { it.first == chatStatus.session && it.second.id == entry?.arguments?.getLong("chatId") }?.second
-    val subtitleSource = remember(entry?.id, contact?.userId, contact?.kind, chatStatus.session, chatStatus.live) {
-        if (conversation && chatStatus.live && contact != null) chats.subtitle(contact.id, contact.userId, contact.kind)
+    val channelState by chats.currentChannel.collectAsStateWithLifecycle()
+    val channelCount = contact?.let { channelState[it.id] }?.takeIf { it.session == chatStatus.session }
+        ?.detail?.channel?.subscriberCount
+    val subtitleSource = remember(entry?.id, contact?.userId, contact?.kind, chatStatus.session, chatStatus.live, channelCount) {
+        if (conversation && chatStatus.live && contact?.kind == com.vector.core.ChatKind.Channel)
+            kotlinx.coroutines.flow.flowOf(com.vector.core.ConversationSubtitle(com.vector.messenger.feature.channelSubscribers(channelCount) ?: "Channel"))
+        else if (conversation && chatStatus.live && contact != null) chats.subtitle(contact.id, contact.userId, contact.kind)
         else kotlinx.coroutines.flow.flowOf(com.vector.core.ConversationSubtitle(if (chatStatus.live) "Telegram" else "Sample conversation"))
     }
     LaunchedEffect(entry?.id, contact?.userId, chatStatus.session) { if (conversation && chatStatus.live) chats.observePresence(contact?.userId) }
@@ -416,7 +421,11 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
             }
             contactProfileChat?.let { id ->
                 ContactProfileScreen(id, onClose = { contactProfileChat = null },
-                    onSearch = { contactProfileChat = null; chats.showChatTool(id, "search") })
+                    onSearch = { contactProfileChat = null; chats.showChatTool(id, "search") },
+                    onDiscussion = { discussion ->
+                        contactProfileChat = null
+                        startConversation(discussion)
+                    })
             }
             com.vector.messenger.calling.VoiceCallHost()
         }

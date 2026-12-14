@@ -2,6 +2,7 @@ package com.vector.messenger.telegram
 
 import com.vector.core.messaging.*
 import com.vector.core.profile.ProfilePhoto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.*
@@ -152,8 +153,16 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
         return true
     }
     override suspend fun chat(chatId: Long): TelegramChat {
-        val raw = call(request("getChat", "chat_id" to chatId)); archive?.rememberChat(account(),raw)
-        return mapTelegramChat(raw,manager::messagingPhoto)
+        val owner = account()
+        val raw = call(request("getChat", "chat_id" to chatId), owner); archive?.rememberChat(owner,raw)
+        val mapped = mapTelegramChat(raw, manager::messagingPhoto)
+        if (mapped.chat.kind != com.vector.core.ChatKind.Channel) return mapped
+        val publish = try {
+            val group = call(request("getSupergroup", "supergroup_id" to mapped.peerId), owner)
+            !restricted(raw) && !restricted(group) && channelCanPublish(group.optJSONObject("status"))
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { false }
+        return mapped.copy(chat = mapped.chat.copy(canSend = publish, canSendPhotos = publish, canSendDocuments = publish))
     }
     override suspend fun historyAround(chatId: Long, anchor: Long, newer: Int, limit: Int) =
         call(request("getChatHistory", "chat_id" to chatId, "from_message_id" to anchor, "offset" to -newer.coerceIn(1, 99),
@@ -231,6 +240,7 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
             "chatTypePrivate" -> return allowed
             else -> return false
         }
+        if (group.optBoolean("is_channel")) return !restricted(group) && channelCanPublish(group.optJSONObject("status"))
         val status = group.optJSONObject("status") ?: return false
         return when (status.optString("@type")) {
             "chatMemberStatusCreator" -> true
@@ -289,7 +299,8 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
             else -> null
         }
         val status = group?.optJSONObject("status")
-        val allowed = when (status?.optString("@type")) {
+        val allowed = if (group?.optBoolean("is_channel") == true) !restricted(group) && channelCanPublish(status)
+        else when (status?.optString("@type")) {
             "chatMemberStatusCreator" -> true
             "chatMemberStatusAdministrator" -> group?.optBoolean("is_channel") != true || status.optJSONObject("rights")?.optBoolean("can_post_messages") == true
             "chatMemberStatusRestricted" -> status.optBoolean("is_member") && status.optJSONObject("permissions")?.optBoolean("can_send_video_notes") == true

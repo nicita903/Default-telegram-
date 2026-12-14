@@ -37,7 +37,7 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
 @Composable
 fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -> Unit,
     delivery: Delivery?, onCancelUpload: () -> Unit, onRetryUpload: () -> Unit, canRetryUpload: Boolean, retryAt: Long = 0,
-    statusOverlay: (@Composable () -> Unit)? = null) {
+    statusOverlay: (@Composable () -> Unit)? = null, albumTile: Modifier? = null) {
     val state by remember(viewModel, item.media.file.id, item.media.thumbnail?.id) { viewModel.observe(item) }
         .collectAsStateWithLifecycle(initialValue = MediaPresentation())
     val file = state.file
@@ -48,10 +48,11 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
         if (thumb != null) viewModel.preview(item.copy(media = item.media.copy(file = thumb, thumbnail = null)))
         // Completed originals are validated/reused without triggering full-size auto-downloads.
         if (item.media.file.complete) viewModel.preview(item)
-        else if (delivery !in listOf(Delivery.Sending, Delivery.Failed)) viewModel.automatic(item)
+        else if ((albumTile == null || thumb == null && item.media.kind == MediaKind.Photo) &&
+            delivery !in listOf(Delivery.Sending, Delivery.Failed)) viewModel.automatic(item)
     }
     val image by produceState<DecodedMediaImage?>(null, preview?.path, state.session) {
-        value = preview?.path?.let { MediaImages.load(it, 512, state.session) }
+        value = preview?.path?.let { MediaImages.load(it, if (albumTile == null) 512 else 320, state.session) }
     }
     if (item.media.kind in listOf(MediaKind.Photo, MediaKind.Video)) {
         val maxHeight = (LocalConfiguration.current.screenHeightDp * .55f).coerceIn(160f, 400f)
@@ -60,9 +61,11 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
         Column {
         BoxWithConstraints(Modifier.widthIn(max = MessageBubbleMetrics.mediaMaxWidth)) {
             val fitted = fitConversationMedia(item.media.width, item.media.height, maxWidth.value, maxHeight)
-            Box(Modifier.size(fitted.width.dp, fitted.height.dp).clip(RoundedCornerShape(corners)).background(DefaultDesign.colors.raised)
-                .clickable(onClickLabel = if (item.media.kind == MediaKind.Video) "Play video" else "View photo", onClick = onOpen), contentAlignment = Alignment.Center) {
-                image?.let { Image(it.bitmap.asImageBitmap(), item.media.name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            Box((albumTile ?: Modifier.size(fitted.width.dp, fitted.height.dp)).clip(RoundedCornerShape(corners)).background(DefaultDesign.colors.raised)
+                .then(if (albumTile != null) Modifier else Modifier.clickable(
+                    onClickLabel = if (item.media.kind == MediaKind.Video) "Play video" else "View photo", onClick = onOpen)),
+                contentAlignment = Alignment.Center) {
+                image?.let { Image(it.bitmap.asImageBitmap(), item.media.name, Modifier.fillMaxSize(), contentScale = if (albumTile == null) ContentScale.Fit else ContentScale.Crop) }
                 if (item.media.kind == MediaKind.Video) {
                     DesignIcon(VectorIcons.Play, "Play video", Modifier.size(40.dp).background(Color.Black.copy(alpha = .4f), androidx.compose.foundation.shape.CircleShape).padding(10.dp), tint = Color.White)
                     Text("${item.media.duration / 60}:${(item.media.duration % 60).toString().padStart(2, '0')}", Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = .5f), RoundedCornerShape(4.dp)).padding(4.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)

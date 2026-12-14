@@ -20,7 +20,8 @@ data class ContactProfileState(val chat: Long = 0, val details: ContactDetails? 
 
 @HiltViewModel
 class ContactProfileViewModel @Inject constructor(private val repository: ContactLibraryRepository,
-    private val account: ProfileRepository, private val activity: TelegramConversationActivity) : ViewModel() {
+    private val account: ProfileRepository, private val activity: TelegramConversationActivity,
+    private val expressions: TdlibExpressionClient) : ViewModel() {
     private val mutable = MutableStateFlow(ContactProfileState())
     val state = mutable.asStateFlow()
     private var generation = 0L
@@ -62,7 +63,11 @@ class ContactProfileViewModel @Inject constructor(private val repository: Contac
                         value.copy(details = value.details?.let { repository.updated(it, update) })
                     }
                 }
-                "updateChatNotificationSettings" -> if (update.optLong("chat_id") == chat) refresh()
+                "updateChatNotificationSettings" -> if (update.optLong("chat_id") == chat && !state.value.busy) refresh()
+                "updateSupergroup", "updateSupergroupFullInfo" -> {
+                    val group = update.optJSONObject("supergroup")?.optLong("id") ?: update.optLong("supergroup_id")
+                    if (group == state.value.details?.channelGroupId && !state.value.busy) refresh()
+                }
             }
         } }
     }
@@ -89,6 +94,25 @@ class ContactProfileViewModel @Inject constructor(private val repository: Contac
             catch (_: Exception) { if (token == generation) mutable.update { it.copy(busy = false, error = "Telegram could not confirm the notification change.") } }
         }
     }
+    fun channelMembership(join: Boolean) {
+        val detail = state.value.details ?: return
+        val channel = detail.channel ?: return
+        if (state.value.busy || !(if (join) channel.canJoin else channel.canLeave)) return
+        val token = generation
+        val accountId = owner
+        mutable.update { it.copy(busy = true, error = null) }
+        viewModelScope.launch {
+            try {
+                val notice = expressions.chatOperation(detail.chat, accountId, if (join) "join" else "leave")
+                val verified = repository.details(detail.chat, accountId)
+                if (token == generation) mutable.update { it.copy(details = verified, busy = false, error = notice) }
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (token == generation) mutable.update { it.copy(busy = false, error = "Telegram could not confirm the membership change.") }
+            }
+        }
+    }
+
     fun load(category: SharedCategory, preview: Boolean = false) {
         if (category == SharedCategory.All || owner == 0L || state.value.chat == 0L) return
         val page = state.value.pages[category] ?: ContactCategoryState()

@@ -13,6 +13,31 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessagingRepositoryTest {
+    @Test fun channelMetadataUpdatesKeepMessageIdentityAndNeverReportReads() = runTest {
+        val auth = Auth()
+        val poll = MessagePoll(40, "Choose", listOf(MessagePollOption("One", false, 0)), null, false, true)
+        val client = Client().apply {
+            pages[0] = listOf(message(10).copy(channelPost = ChannelPost(views = 12), poll = poll))
+        }
+        val repo = SessionChatRepository(auth, client, DemoChatRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        val record = chat()
+        client.event(ChatUpdate.Snapshot(record.copy(chat = record.chat.copy(kind = ChatKind.Channel, unread = 0))))
+        runCurrent()
+        repo.openConversation(-100); runCurrent()
+        client.event(ChatUpdate.PinnedMessage(-100, 10, true))
+        client.event(ChatUpdate.Reactions(-100, 10, listOf(MessageReaction("👍", 1)), ChannelPost(15, 2, 1)))
+        val updatedPoll = poll.copy(voters = 1, options = listOf(MessagePollOption("One", true, 100)))
+        client.event(ChatUpdate.Content(-100, 10, updatedPoll.question, poll = updatedPoll)); runCurrent()
+        val post = repo.messages.value.single()
+        assertEquals(10L, post.id)
+        assertEquals(ChannelPost(15, 2, 1, true), post.channelPost)
+        assertEquals(updatedPoll, post.poll)
+        assertEquals(1, post.reactions.single().count)
+        assertTrue(client.receipts.isEmpty())
+        assertFalse(client.calls.any { it.startsWith("view:") })
+    }
+
     @Test fun pendingSendReportsOnlyOnSuccessAndDoesNotReplayAcrossReconnect() = runTest {
         val auth = Auth(); val client = Client().apply { pages[0] = listOf(message(10)) }
         val repo = SessionChatRepository(auth, client, DemoChatRepository(), backgroundScope)

@@ -26,11 +26,14 @@ sealed interface ChatUpdate {
     data class Upsert(val message: Message, val oldId: Long? = null, val isNew: Boolean = false) : ChatUpdate
     data class Content(val chatId: Long, val messageId: Long, val text: String, val media: com.vector.core.media.TelegramMedia? = null,
         val customEmoji: List<com.vector.core.media.CustomEmoji> = emptyList(), val providerContentType: String? = null,
-        val formattedText: com.vector.core.model.CoreText? = null, val linkPreview: MessageLinkPreview? = null) : ChatUpdate
+        val formattedText: com.vector.core.model.CoreText? = null, val linkPreview: MessageLinkPreview? = null,
+        val poll: MessagePoll? = null, val captionAboveMedia: Boolean = false) : ChatUpdate
     data class Edited(val chatId: Long, val messageId: Long, val date: Long?) : ChatUpdate
     data class Deleted(val chatId: Long, val ids: List<Long>, val preserved: List<Message> = emptyList()) : ChatUpdate
     data class LocalCopiesChanged(val chatId: Long? = null) : ChatUpdate
-    data class Reactions(val chatId: Long, val messageId: Long, val reactions: List<MessageReaction>) : ChatUpdate
+    data class Reactions(val chatId: Long, val messageId: Long, val reactions: List<MessageReaction>,
+        val channelPost: ChannelPost? = null) : ChatUpdate
+    data class PinnedMessage(val chatId: Long, val messageId: Long, val pinned: Boolean) : ChatUpdate
     data class File(val photo: ProfilePhoto) : ChatUpdate
     data class Access(val peerId: Long, val supergroup: Boolean, val restricted: Boolean, val canSendOverride: Boolean? = null, val displayName: String? = null,
         val canSendPhotosOverride: Boolean? = canSendOverride) : ChatUpdate

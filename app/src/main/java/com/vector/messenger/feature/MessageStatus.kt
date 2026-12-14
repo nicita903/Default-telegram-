@@ -42,6 +42,16 @@ internal class MessageStatusTransitions {
 internal fun MessageTimestamp(message: Message, statusVisible: Boolean, transitions: MessageStatusTransitions,
     session: Long, modifier: Modifier = Modifier) {
     val colors = DefaultDesign.colors
+    val post = message.channelPost
+    if (post != null && message.delivery !in listOf(Delivery.Sending, Delivery.Failed)) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            post.views?.let {
+                Text("${channelNumber(it)} ${if (it == 1) "view" else "views"}", color = colors.secondary, style = MaterialTheme.typography.labelSmall)
+            }
+            Text(message.time, color = colors.secondary, style = MaterialTheme.typography.labelSmall)
+        }
+        return
+    }
     if (!message.outgoing) {
         Text(message.time, modifier.widthIn(max = 112.dp), style = MaterialTheme.typography.labelSmall, color = colors.secondary)
         return

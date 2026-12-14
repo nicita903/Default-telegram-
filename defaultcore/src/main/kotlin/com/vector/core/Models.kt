@@ -41,6 +41,9 @@ data class Message(
     val formattedText: com.vector.core.model.CoreText? = null,
     val callEvent: MessageCallEvent? = null,
     val linkPreview: MessageLinkPreview? = null,
+    val channelPost: ChannelPost? = null,
+    val poll: MessagePoll? = null,
+    val captionAboveMedia: Boolean = false,
 ) { override fun toString() = "Message([redacted])" }
 data class GhostPreferences(
     val suppressTyping: Boolean = false, val suppressRecording: Boolean = false,

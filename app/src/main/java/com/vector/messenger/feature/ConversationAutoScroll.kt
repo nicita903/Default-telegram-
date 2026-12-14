@@ -10,7 +10,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.HistoryState
-import com.vector.core.Message
 import com.vector.core.messaging.ConversationBookmark
 import com.vector.core.messaging.ConversationScrollPolicy
 import com.vector.messenger.design.ChatMotion
@@ -27,12 +26,14 @@ internal class ConversationScroll {
     var away by mutableStateOf(false)
     var latest: () -> Unit = {}
     var jump: (Long) -> Unit = {}
+    var jumpToRemote: (Long) -> Unit = {}
     var visible: (List<Long>) -> Unit = {}
 }
 
 private enum class ScrollMode { FOLLOW_LATEST, PRESERVE_POSITION }
 
-private data class Jump(val messageId: Long? = null, val latestWindow: Boolean = true, val previousHead: Long? = null)
+private data class Jump(val messageId: Long? = null, val latestWindow: Boolean = true, val previousHead: Long? = null,
+    val loadAnchor: Boolean = false)
 
 /** Match measured keys, not an arbitrary frame delay. Older pages may be appended offscreen. */
 internal fun LazyListLayoutInfo.matchesMessages(newestFirst: List<Long>): Boolean {
@@ -48,14 +49,15 @@ internal fun LazyListLayoutInfo.matchesMessages(newestFirst: List<Long>): Boolea
 @Composable
 internal fun rememberConversationScroll(
     chatId: Long, session: Long, list: LazyListState, vm: ChatsViewModel,
-    messages: List<Message>, history: HistoryState, suspended: Boolean = false,
+    rowIds: List<Long>, albumAnchors: Map<Long, Long>, history: HistoryState, suspended: Boolean = false,
 ): ConversationScroll {
     val owner by vm.conversationAccount.collectAsStateWithLifecycle()
     val account = owner
     val control = remember(chatId, session, list, account) { ConversationScroll() }
     val openingBookmark = remember(control) { vm.bookmark(account, session, chatId) }
-    val ids = remember(messages) { messages.asReversed().map { it.id } }
-    val currentIds by rememberUpdatedState(ids)
+    val currentIds by rememberUpdatedState(rowIds)
+    val currentAlbums by rememberUpdatedState(albumAnchors)
+    fun rowFor(id: Long): Long = currentAlbums[id] ?: id
     val page by rememberUpdatedState(history)
     val paused by rememberUpdatedState(suspended)
     val appearance by rememberUpdatedState(LocalAppearance.current)
@@ -101,6 +103,7 @@ internal fun rememberConversationScroll(
 
     control.latest = { request(Jump()) }
     control.jump = { request(Jump(it, latestWindow = false)) }
+    control.jumpToRemote = { request(Jump(it, latestWindow = false, loadAnchor = true)) }
     control.visible = { visible ->
         if (pendingIds.removeAll(visible.toSet())) control.pending = pendingIds.size
     }
@@ -201,6 +204,7 @@ internal fun rememberConversationScroll(
         var anchorRequested = false
         var olderRequestedAt: Long? = null
         var latestRequested = false
+        var explicitAnchor: Jump? = null
         var previousOrder = emptyList<Long>()
         for (signal in signals) {
             val currentPage = page
@@ -222,7 +226,7 @@ internal fun rememberConversationScroll(
                     continue
                 }
                 val (target, offset) = ConversationScrollPolicy.openingTarget(openingBookmark, initialId)
-                val index = target?.let(order::indexOf) ?: -1
+                val index = target?.let(::rowFor)?.let(order::indexOf) ?: -1
                 if (index < 0 && restore != null && currentPage.error == null) {
                     if (!anchorRequested) {
                         anchorRequested = true
@@ -246,7 +250,7 @@ internal fun rememberConversationScroll(
                     }
                     if (initialId != null && index >= 0) {
                         val layout = list.layoutInfo
-                        val row = layout.visibleItemsInfo.firstOrNull { it.key == initialId }
+                        val row = layout.visibleItemsInfo.firstOrNull { it.key == rowFor(initialId) }
                         if (row != null) {
                             val above = (layout.viewportEndOffset - row.size - headerPixels).coerceAtLeast(0)
                             if (above > 0) list.scrollToItem(index, -above)
@@ -273,8 +277,17 @@ internal fun rememberConversationScroll(
                 }
                 continue
             }
+            if (jump?.loadAnchor == true && jump.messageId != null && rowFor(jump.messageId) !in order) {
+                if (currentPage.loading) continue
+                if (explicitAnchor !== jump) {
+                    explicitAnchor = jump
+                    vm.loadAnchor(chatId, jump.messageId)
+                } else requestedJump = null
+                continue
+            }
+            explicitAnchor = null
             if (!list.layoutInfo.matchesMessages(order) || order.isEmpty()) continue
-            if (jump?.latestWindow == true && jump.messageId != null && jump.messageId !in order &&
+            if (jump?.latestWindow == true && jump.messageId != null && rowFor(jump.messageId) !in order &&
                 !latestRequested && order.first() == jump.previousHead) continue
 
             val saved = vm.bookmark(account, session, chatId)
@@ -286,17 +299,19 @@ internal fun rememberConversationScroll(
             }
             if (jump == null && liveTarget == null) {
                 if (mode == ScrollMode.PRESERVE_POSITION && !unresolvedBookmark && saved != null && saved.anchor !in order) {
-                    val neighbor = ConversationScrollPolicy.survivingAnchor(previous, order, saved.anchor)
-                    if (neighbor != null) list.requestScrollToItem(order.indexOf(neighbor), 0)
+                    val formerAlbum = rowFor(saved.anchor).takeIf { it in order }
+                    val neighbor = formerAlbum ?: ConversationScrollPolicy.survivingAnchor(previous, order, saved.anchor)
+                    val offset = if (formerAlbum != null) saved.offset else 0
+                    if (neighbor != null) list.requestScrollToItem(order.indexOf(neighbor), offset)
                     val key = neighbor ?: list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { it.key as? Long }
-                    if (key != null) saveBookmark(key, if (neighbor != null) 0 else list.firstVisibleItemScrollOffset, atBottom() && page.atLatest)
+                    if (key != null) saveBookmark(key, if (neighbor != null) offset else list.firstVisibleItemScrollOffset, atBottom() && page.atLatest)
                 }
                 continue
             }
 
             // The repository publishes the arrival before Compose measures its row.
             // Keep the request until this exact ID belongs to the measured window.
-            if (jump == null && liveTarget !in order) continue
+            if (jump == null && liveTarget?.let(::rowFor) !in order) continue
             pendingFollowId = null
             requestedJump = null
             latestRequested = false
@@ -304,7 +319,7 @@ internal fun rememberConversationScroll(
                 try {
                     if (paused || userScrolling()) return@launch
                     val index = if (jump?.latestWindow != false) 0 else
-                        jump.messageId?.let { currentIds.indexOf(it) }?.takeIf { it >= 0 } ?: return@launch
+                        jump.messageId?.let(::rowFor)?.let { currentIds.indexOf(it) }?.takeIf { it >= 0 } ?: return@launch
                     if (jump?.latestWindow == false) mode = ScrollMode.PRESERVE_POSITION
                     else if (jump != null) mode = ScrollMode.FOLLOW_LATEST
                     if (index == 0 && atBottom()) return@launch

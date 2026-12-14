@@ -16,7 +16,8 @@ enum class SharedCategory(val label: String, val filter: String = "") {
 data class ContactDetails(val chat: Long, val name: String, val user: Long? = null, val username: String? = null,
     val bio: String? = null, val phone: String? = null, val photo: ProfilePhoto? = null,
     val kind: ChatKind = ChatKind.Contact, val protectedContent: Boolean = false, val muted: Boolean = false,
-    val canMute: Boolean = true, val canCall: Boolean = false) { override fun toString() = "ContactDetails([redacted])" }
+    val canMute: Boolean = true, val canCall: Boolean = false, val channel: ChannelInfo? = null,
+    internal val channelGroupId: Long? = null) { override fun toString() = "ContactDetails([redacted])" }
 data class SharedLink(val url: String, val title: String? = null, val image: TelegramMedia? = null) { override fun toString() = "SharedLink([redacted])" }
 data class SharedEntry(val message: Message, val links: List<SharedLink> = emptyList()) {
     override fun toString() = "SharedEntry([redacted])"
@@ -39,16 +40,26 @@ class ContactLibraryRepository @Inject constructor(private val manager: TdlibCli
             catch (_: Exception) { null } }
         val notification = json.optJSONObject("notification_settings")
         val kind = if (user != null) ChatKind.Contact else if (type?.optBoolean("is_channel") == true) ChatKind.Channel else ChatKind.Group
+        val groupId = type?.optLong("supergroup_id")?.takeIf { kind == ChatKind.Channel && it != 0L }
+        val channel = groupId?.let { id ->
+            val group = call(account, request("getSupergroup", "supergroup_id" to id))
+            val channelFull = try { call(account, request("getSupergroupFullInfo", "supergroup_id" to id)) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { null }
+            mapChannelInfo(json, group, channelFull)
+        }
         val effectiveMute = if (notification?.optBoolean("use_default_mute_for") == true) {
             val scope = when (kind) { ChatKind.Contact -> "notificationSettingsScopePrivateChats"; ChatKind.Channel -> "notificationSettingsScopeChannelChats"; else -> "notificationSettingsScopeGroupChats" }
             call(account, request("getScopeNotificationSettings", "scope" to request(scope))).optInt("mute_for") > 0
         } else notification?.optInt("mute_for", 0)?.let { it > 0 } == true
-        return ContactDetails(chat, identity?.name ?: json.safeText("title"), user, identity?.username,
-            full?.optJSONObject("bio")?.safeText("text")?.takeIf(String::isNotBlank),
+        return ContactDetails(chat, identity?.name ?: json.safeText("title"), user, channel?.username ?: identity?.username,
+            channel?.description ?: full?.optJSONObject("bio")?.safeText("text")?.takeIf(String::isNotBlank),
             userJson?.safeText("phone_number")?.takeIf(String::isNotBlank),
             identity?.small ?: json.optJSONObject("photo")?.optJSONObject("small")?.let(manager::messagingPhoto),
-            kind, json.optBoolean("has_protected_content"), effectiveMute, user != account,
-            canCall = user != null && user != account && full?.optBoolean("can_be_called") == true)
+            kind, json.optBoolean("has_protected_content") || restricted(json), effectiveMute,
+            channel?.subscribed ?: (kind != ChatKind.Channel && user != account),
+            canCall = user != null && user != account && full?.optBoolean("can_be_called") == true,
+            channel = channel, channelGroupId = groupId)
     }
     fun updated(details: ContactDetails, update: JSONObject): ContactDetails {
         val user = update.optJSONObject("user")

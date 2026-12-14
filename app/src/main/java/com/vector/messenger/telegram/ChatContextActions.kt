@@ -23,7 +23,7 @@ internal suspend fun TdlibExpressionClient.chatContext(chat: Long): ChatContextA
     return ChatContextActions(owner, muted, c.optBoolean("is_marked_as_unread"), c.optInt("unread_count"), user,
         c.optJSONObject("block_list")?.optString("@type") == "blockListMain", c.optBoolean("can_be_deleted_only_for_self"),
         membership?.optString("@type") in listOf("chatMemberStatusMember", "chatMemberStatusAdministrator") || (membership?.optString("@type")=="chatMemberStatusRestricted" && membership.optBoolean("is_member")), c.optBoolean("can_be_reported"), c.optJSONObject("last_message")?.optLong("id") ?: 0,
-        canJoin = membership?.optString("@type") == "chatMemberStatusLeft" &&
+        canJoin = !restricted(c) && (supergroup == null || !restricted(supergroup)) && membership?.optString("@type") == "chatMemberStatusLeft" &&
             (supergroup?.optJSONObject("usernames")?.optJSONArray("active_usernames")?.length() ?: 0) > 0)
 }
 internal suspend fun TdlibExpressionClient.chatOperation(chat: Long, owner: Long, operation: String): String? {

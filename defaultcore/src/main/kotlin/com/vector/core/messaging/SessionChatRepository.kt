@@ -255,7 +255,8 @@ class SessionChatRepository(
                     })) }
                 if (retainedChat == update.chatId) {
                     revision++; versions[update.messageId] = revision
-                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji, providerContentType = update.providerContentType ?: it.providerContentType, formattedText = update.formattedText, linkPreview = update.linkPreview) }; publishMessages()
+                    window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(text = update.text, media = update.media, customEmoji = update.customEmoji, providerContentType = update.providerContentType ?: it.providerContentType, formattedText = update.formattedText, linkPreview = update.linkPreview, poll = update.poll,
+                        captionAboveMedia = update.captionAboveMedia) }; publishMessages()
                 }
             }
             is ChatUpdate.Edited -> if (retainedChat == update.chatId) {
@@ -265,8 +266,20 @@ class SessionChatRepository(
             }
             is ChatUpdate.Reactions -> if (retainedChat == update.chatId) {
                 revision++; versions[update.messageId] = revision
-                window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { window[update.messageId] = it.copy(reactions = update.reactions) }
+                window[update.messageId]?.takeUnless { it.restricted || it.localCopy }?.let { message ->
+                    val post = message.channelPost?.let { update.channelPost?.copy(pinned = it.pinned) ?: it }
+                    window[update.messageId] = message.copy(reactions = update.reactions, channelPost = post)
+                }
                 publishMessages()
+            }
+            is ChatUpdate.PinnedMessage -> if (retainedChat == update.chatId) {
+                val message = window[update.messageId]
+                val post = message?.channelPost
+                if (post != null && !message.localCopy) {
+                    revision++; versions[message.id] = revision
+                    window[message.id] = message.copy(channelPost = post.copy(pinned = update.pinned))
+                    publishMessages()
+                }
             }
             is ChatUpdate.Deleted -> if (retainedChat == update.chatId) {
                 val low = window.firstEntry()?.key ?: 0L; val high = window.lastEntry()?.key ?: Long.MAX_VALUE

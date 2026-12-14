@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -23,13 +24,15 @@ import com.vector.core.identity.AccountId
 import com.vector.core.identity.ProviderId
 import com.vector.core.demo.DemoChatRepository
 import com.vector.core.messaging.*
+import com.vector.core.media.*
 import com.vector.core.profile.*
 import com.vector.messenger.design.DefaultTheme
 import com.vector.messenger.feature.ChatsScreen
 import com.vector.messenger.feature.ChatsViewModel
 import com.vector.messenger.feature.ConversationScreen
-import com.vector.messenger.feature.ConversationBookmark
 import com.vector.messenger.feature.ConversationBookmarks
+import com.vector.messenger.feature.media.LocalMediaViewModel
+import com.vector.messenger.feature.media.MediaViewModel
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
@@ -121,6 +124,51 @@ class RealMessagingUiTest {
         }
         compose.waitUntil(5000) { job.isCompleted }
         compose.waitForIdle()
+    }
+
+    @Test fun channelAlbumKeepsMessageKeysAndOpensTheTappedMedia() {
+        lateinit var media: MediaViewModel
+        compose.runOnIdle {
+            val files = object : TelegramFileClient {
+                override val updates = MutableSharedFlow<MediaEvent>()
+                override suspend fun downloads(offset: String) = DownloadPage(emptyList(), "")
+                override suspend fun start(item: MediaItem, managed: Boolean, priority: Int) = item.media.file
+                override suspend fun pause(id: Int, managed: Boolean) = Unit
+                override suspend fun remove(id: Int) = Unit
+                override suspend fun validate(file: MediaFile) = file
+                override suspend fun exportFile(item: MediaItem): MediaFile? = null
+            }
+            media = MediaViewModel(MediaRepository(auth, files, scope))
+            client.initial = (30L..31L).map { id ->
+                message(id).copy(text = if (id == 30L) "Album caption" else "", mediaAlbumId = 99L,
+                    channelPost = ChannelPost(views = 5), media = TelegramMedia(
+                        if (id == 31L) MediaKind.Video else MediaKind.Photo,
+                        MediaFile(id.toInt(), canDownload = false), "Album item $id", "image/jpeg", width = 400, height = 300))
+            }
+            client.events.trySend(ChatUpdate.Snapshot(TelegramChat(
+                Chat(-100, "Channel fixture", "", "", kind = ChatKind.Channel, canSend = false),
+                listOf(ChatPosition(false, 100, false)), lastMessageId = 31)))
+        }
+        lateinit var list: LazyListState
+        compose.setContent {
+            DefaultTheme {
+                CompositionLocalProvider(LocalMediaViewModel provides media) {
+                    list = fixtureList()
+                    ConversationScreen(-100, vm, list)
+                }
+            }
+        }
+        compose.waitUntil(5000) { compose.onAllNodesWithTag("channel_album_31", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        val first = compose.onNodeWithTag("channel_album_item_30", useUnmergedTree = true)
+        val second = compose.onNodeWithTag("channel_album_item_31", useUnmergedTree = true)
+        compose.waitUntil(5000) { first.isDisplayed() && second.isDisplayed() }
+        Assert.assertEquals(first.fetchSemanticsNode().boundsInRoot.top, second.fetchSemanticsNode().boundsInRoot.top, 1f)
+        Assert.assertEquals(31L, anchor(list).first)
+        compose.onNodeWithText("Album caption").assertIsDisplayed()
+        Assert.assertTrue(media.state.value.authenticated)
+        first.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick) { click -> Assert.assertTrue(click()) }
+        compose.waitForIdle()
+        compose.onNodeWithTag("media_viewer", useUnmergedTree = true).assertExists()
     }
 
     @Test fun incomingFollowsBottomButOnlyAnAcceptedSendFollowsFromOlderHistory() {

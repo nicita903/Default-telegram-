@@ -9,6 +9,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AccountCircle
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
@@ -36,6 +37,7 @@ import com.vector.messenger.calling.VoiceCallAction
 import com.vector.messenger.design.*
 import com.vector.messenger.feature.ComposerControl
 import com.vector.messenger.feature.LocalAppearance
+import com.vector.messenger.feature.channelSubscribers
 import com.vector.messenger.telegram.ContactDetails
 import com.vector.messenger.telegram.SharedCategory
 import kotlinx.coroutines.delay
@@ -43,7 +45,7 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence: State<ConversationSubtitle>,
     loading: Boolean, busy: Boolean, error: String?, onBack: () -> Unit, onMenu: () -> Unit,
-    onMute: () -> Unit, onRefresh: () -> Unit) {
+    onMute: () -> Unit, onRefresh: () -> Unit, onJoin: (() -> Unit)? = null) {
     val colors = DefaultDesign.colors
     val composer = LocalAppearance.current.composer
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 12.dp),
@@ -58,19 +60,29 @@ internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence:
                 TelegramAvatar(detail.name, detail.photo, 108.dp, detail.user ?: chat, detail.user != null)
                 Text(detail.name, style = MaterialTheme.typography.titleLarge, color = colors.text, textAlign = TextAlign.Center)
                 if (detail.user != null) ContactPresence(presence)
+                if (detail.kind == com.vector.core.ChatKind.Channel) Text(
+                    channelSubscribers(detail.channel?.subscriberCount) ?: "Channel",
+                    style = MaterialTheme.typography.labelSmall, color = colors.secondary)
             }
         } else if (loading) {
             Text("Loading Telegram profile…", color = colors.secondary, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Box(Modifier.weight(1f).height(48.dp)) {
-                ComposerControl(VectorIcons.Chat, "Message", onBack, enabled = true, inset = { 0.dp }, customColor = composer.buttons)
+                ComposerControl(VectorIcons.Chat, if (detail?.kind == com.vector.core.ChatKind.Channel) "View channel" else "Message",
+                    onBack, enabled = true, inset = { 0.dp }, customColor = composer.buttons)
             }
             if (detail?.canCall == true && detail.user != null) {
                 VoiceCallAction(detail.user) { click, enabled, _ ->
                     Box(Modifier.weight(1f).height(48.dp)) {
                         ComposerControl(CallIcons.Phone, "Call", click, enabled, inset = { 0.dp }, customColor = composer.buttons)
                     }
+                }
+            }
+            if (detail?.channel?.canJoin == true && onJoin != null) {
+                Box(Modifier.weight(1f).height(48.dp)) {
+                    ComposerControl(Icons.Default.Add, "Join channel", onJoin, enabled = !busy, inset = { 0.dp },
+                        label = "Join channel", customColor = composer.buttons)
                 }
             }
             if (detail?.canMute == true) {
@@ -83,6 +95,7 @@ internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence:
         }
         detail?.let {
             it.username?.takeIf(String::isNotBlank)?.let { username -> ContactInfoRow(Icons.Default.AccountCircle, "@$username", "username") }
+            it.channel?.publicLink?.let { link -> ContactInfoRow(Icons.Default.Info, link, "public link") }
             it.phone?.takeIf(String::isNotBlank)?.let { phone -> ContactInfoRow(CallIcons.Phone, "+${phone.trimStart('+')}", "phone number") }
             it.bio?.takeIf(String::isNotBlank)?.let { bio -> ContactInfoRow(Icons.Default.Info, bio) }
         }

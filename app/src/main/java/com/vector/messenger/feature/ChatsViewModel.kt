@@ -16,6 +16,10 @@ import kotlinx.coroutines.withContext
 import com.vector.core.media.*
 import com.vector.core.provider.description
 import com.vector.messenger.feature.media.PhotoUploadStore
+import com.vector.messenger.telegram.ContactDetails
+import com.vector.messenger.telegram.chatOperation
+
+internal data class ChannelConversation(val session: Long, val detail: ContactDetails, val notice: String? = null)
 
 data class ConversationSelectionHeader(val chatId:Long,val session:Long,val count:Int)
 
@@ -79,6 +83,53 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     val messages = repository.messages
     val status = repository.status
     val history = repository.history
+    private val channelState = MutableStateFlow<Map<Long, ChannelConversation>>(emptyMap())
+    internal val currentChannel = channelState.asStateFlow()
+    internal suspend fun updateChannel(chat: Long, session: Long) {
+        val client = expressions ?: return
+        val library = contactLibrary ?: return
+        val owner = client.messageAccount
+        if (owner == 0L || status.value.session != session) return
+        try {
+            val detail = library.details(chat, owner)
+            if (status.value.session == session && client.messageAccount == owner)
+                channelState.update { states ->
+                    val current = states[chat]?.takeIf { it.session == session }
+                    (states - chat + (chat to ChannelConversation(session, detail, current?.notice)))
+                        .entries.toList().takeLast(8).associate { it.key to it.value }
+                }
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) {
+            if (status.value.session == session) channelState.update { states ->
+                val current = states[chat]?.takeIf { it.session == session }
+                if (current == null) states else states + (chat to current.copy(notice = "Unable to refresh channel details."))
+            }
+        }
+    }
+
+    internal suspend fun channelOperation(chat: Long, session: Long, operation: String) {
+        val client = expressions ?: return
+        val library = contactLibrary ?: return
+        val owner = client.messageAccount
+        val current = channelState.value[chat]?.takeIf { it.session == session } ?: return
+        if (status.value.session != session || owner == 0L) return
+        val notice = try {
+            if (operation == "mute") {
+                library.mute(chat, owner, !current.detail.muted)
+                null
+            } else client.chatOperation(chat, owner, operation)
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { "Telegram could not confirm the change." }
+        if (status.value.session == session && client.messageAccount == owner) {
+            updateChannel(chat, session)
+            channelState.update { states ->
+                val updated = states[chat]?.takeIf { it.session == session }
+                if (updated == null) states else states + (chat to updated.copy(notice = notice ?: updated.notice?.takeIf {
+                    it == "Unable to refresh channel details."
+                }))
+            }
+        }
+    }
     private val draftPreviews = MutableStateFlow<Map<Long, String>>(emptyMap())
     internal fun updateDraftPreview(chatId: Long, session: Long, text: String) {
         if (status.value.session != session) return
@@ -95,6 +146,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
         viewModelScope.launch {
             status.map { it.session }.distinctUntilChanged().collect {
                 if (searchedChatState.value?.first != it) searchedChatState.value = null
+                channelState.value = emptyMap()
                 selectionHeaderState.value=null
                 typingIdle?.cancel(); typingIdle = null; typingChat = null; lastTyping = 0
                 scrollBookmarks.clear()

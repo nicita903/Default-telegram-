@@ -115,6 +115,10 @@ internal fun mapTelegramMessage(json: JSONObject): Message {
         senderId = json.optJSONObject("sender_id")?.let { if (it.optString("@type") == "messageSenderUser") it.optLong("user_id") else it.optLong("chat_id") } ?: 0,
         senderName = json.safeText("author_signature").takeIf { it.isNotBlank() },
         media = if (blocked) null else mapTelegramMedia(content),
+        poll = if (!blocked) content.optJSONObject("poll")?.let(::mapChannelPoll) else null,
+        captionAboveMedia = !blocked && content.optBoolean("show_caption_above_media"),
+        channelPost = if (!blocked && json.optBoolean("is_channel_post"))
+            channelPostInteraction(json.optJSONObject("interaction_info")).copy(pinned = json.optBoolean("is_pinned")) else null,
         mediaAlbumId = json.exactLong("media_album_id"),
         customEmoji = if (blocked) emptyList() else mapCustomEmoji(content),
         formattedText = if (blocked) null else mapFormattedText(content),
@@ -205,10 +209,10 @@ internal fun mapTelegramChat(json: JSONObject, photo: (JSONObject) -> ProfilePho
         telegramTime(last?.optLong("date") ?: 0), unread = json.optInt("unread_count"),
         isContact = kind == ChatKind.Contact && !blocked, kind = kind,
         photo = json.optJSONObject("photo")?.optJSONObject("small")?.let(photo),
-        canSend = !blocked && (json.optJSONObject("permissions")?.optBoolean("can_send_basic_messages") ?: false),
+        canSend = kind != ChatKind.Channel && !blocked && (json.optJSONObject("permissions")?.optBoolean("can_send_basic_messages") ?: false),
         protectedContent = blocked || json.optBoolean("has_protected_content"),
-        canSendPhotos = !blocked && json.optJSONObject("permissions")?.optBoolean("can_send_photos") == true,
-        canSendDocuments = !blocked && json.optJSONObject("permissions")?.optBoolean("can_send_documents") == true,
+        canSendPhotos = kind != ChatKind.Channel && !blocked && json.optJSONObject("permissions")?.optBoolean("can_send_photos") == true,
+        canSendDocuments = kind != ChatKind.Channel && !blocked && json.optJSONObject("permissions")?.optBoolean("can_send_documents") == true,
         userId = type.optLong("user_id").takeIf { it > 0 }, lastActivityEpochSeconds = last?.optLong("date")?.takeIf { it > 0 },
         draft = if (blocked) null else draftPreview(json.optJSONObject("draft_message")),
         previewThumbnail = preview?.thumbnail, previewEmoji = preview?.emoji.orEmpty()), positions(json),
@@ -239,9 +243,13 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
         "updateChatHasProtectedContent" -> ChatUpdate.Protection(id, json.optBoolean("has_protected_content"))
         "updateNewMessage" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), isNew = true)
         "updateMessageSendSucceeded", "updateMessageSendFailed" -> ChatUpdate.Upsert(mapTelegramMessage(json.getJSONObject("message")), json.optLong("old_message_id"))
-        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it), it.optString("@type").takeIf(String::isNotBlank), mapFormattedText(it), mapLinkPreview(it)) }
+        "updateMessageContent" -> json.getJSONObject("new_content").let { ChatUpdate.Content(id, json.optLong("message_id"), contentText(it), mapTelegramMedia(it), mapCustomEmoji(it), it.optString("@type").takeIf(String::isNotBlank), mapFormattedText(it), mapLinkPreview(it),
+            it.optJSONObject("poll")?.let(::mapChannelPoll), it.optBoolean("show_caption_above_media")) }
         "updateMessageEdited" -> ChatUpdate.Edited(id, json.optLong("message_id"), json.optLong("edit_date").takeIf { it > 0 })
-        "updateMessageInteractionInfo" -> ChatUpdate.Reactions(id, json.optLong("message_id"), mapMessageReactions(json.optJSONObject("interaction_info")))
+        "updateMessageInteractionInfo" -> json.optJSONObject("interaction_info").let {
+            ChatUpdate.Reactions(id, json.optLong("message_id"), mapMessageReactions(it), channelPostInteraction(it))
+        }
+        "updateMessageIsPinned" -> ChatUpdate.PinnedMessage(id, json.optLong("message_id"), json.optBoolean("is_pinned"))
         "updateDeleteMessages" -> if (json.optBoolean("is_permanent") && !json.optBoolean("from_cache")) ChatUpdate.Deleted(id,
             json.optJSONArray("message_ids")?.let { ids -> (0 until ids.length()).map { ids.optLong(it) } }.orEmpty()) else null
         "updateFile" -> photo(json.getJSONObject("file"))?.let { ChatUpdate.File(it) }
@@ -249,14 +257,14 @@ internal fun mapChatUpdate(json: JSONObject, photo: (JSONObject) -> ProfilePhoto
             displayName = listOf(it.safeText("first_name"), it.safeText("last_name")).filter(String::isNotBlank).joinToString(" ").takeIf(String::isNotBlank)) }
         "updateSupergroup" -> json.getJSONObject("supergroup").let { group ->
             val status = group.optJSONObject("status")
-            val canSend = when (status?.optString("@type")) {
+            val canSend = if (group.optBoolean("is_channel")) channelCanPublish(status) else when (status?.optString("@type")) {
                 "chatMemberStatusCreator" -> true
                 "chatMemberStatusAdministrator" -> !group.optBoolean("is_channel") || status.optJSONObject("rights")?.optBoolean("can_post_messages") == true
                 "chatMemberStatusLeft", "chatMemberStatusBanned" -> false
                 "chatMemberStatusRestricted" -> status.optBoolean("is_member") && status.optJSONObject("permissions")?.optBoolean("can_send_basic_messages") == true
                 else -> null
             }
-            val canSendPhotos = if (status?.optString("@type") == "chatMemberStatusRestricted")
+            val canSendPhotos = if (!group.optBoolean("is_channel") && status?.optString("@type") == "chatMemberStatusRestricted")
                 status.optBoolean("is_member") && status.optJSONObject("permissions")?.optBoolean("can_send_photos") == true else canSend
             ChatUpdate.Access(group.optLong("id"), true, restricted(group), canSend, canSendPhotosOverride = canSendPhotos)
         }

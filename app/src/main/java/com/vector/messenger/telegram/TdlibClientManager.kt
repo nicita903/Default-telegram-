@@ -77,7 +77,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     private val restoringCallUpdates = ArrayDeque<JSONObject>()
     private val restoringNotificationUpdates = ArrayDeque<JSONObject>()
     internal val callUpdates = callEvents.receiveAsFlow().filter { it.epoch == sessionEpoch && authorized }.map { it.value }
-    private val contactLibraryTypes = setOf("updateNewMessage", "updateDeleteMessages", "updateMessageContent", "updateUser", "updateUserFullInfo", "updateChatNotificationSettings")
+    private val contactLibraryTypes = setOf("updateNewMessage", "updateDeleteMessages", "updateMessageContent", "updateUser", "updateUserFullInfo", "updateChatNotificationSettings", "updateSupergroup", "updateSupergroupFullInfo", "updateMessageIsPinned")
     private val contactLibraryEvents = OrderedUpdateRelay<AvatarEnvelope>(scope, context, { sessionEpoch }, { authorized })
     internal val contactLibraryUpdates = contactLibraryEvents.asSharedFlow().filter { it.epoch == sessionEpoch && authorized }.map { it.value }
     private val storyTypes = setOf("updateStory", "updateStoryDeleted", "updateStoryPostSucceeded", "updateStoryPostFailed", "updateChatActiveStories", "updateFile")
@@ -462,7 +462,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
 
     private val messagingTypes = setOf("updateNewChat", "updateChatPosition", "updateChatDraftMessage", "updateChatLastMessage", "updateChatTitle", "updateChatPhoto",
         "updateChatReadInbox", "updateChatReadOutbox", "updateChatPermissions", "updateChatHasProtectedContent", "updateNewMessage",
-        "updateMessageSendSucceeded", "updateMessageSendFailed", "updateMessageContent", "updateMessageEdited", "updateMessageInteractionInfo", "updateDeleteMessages", "updateFile", "updateUser", "updateSupergroup")
+        "updateMessageSendSucceeded", "updateMessageSendFailed", "updateMessageContent", "updateMessageEdited", "updateMessageInteractionInfo", "updateMessageIsPinned", "updateDeleteMessages", "updateFile", "updateUser", "updateSupergroup")
 
     private suspend fun <T> profileRequest(block: suspend () -> T): T = withContext(Dispatchers.IO) {
         try { block() }

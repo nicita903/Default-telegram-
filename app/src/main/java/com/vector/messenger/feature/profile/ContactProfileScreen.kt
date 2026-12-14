@@ -49,7 +49,8 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable
-fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit) {
+fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
+    onDiscussion: ((Long) -> Unit)? = null) {
     val vm = LocalContactProfileViewModel.current ?: return
     val media = LocalMediaViewModel.current ?: return
     val state by vm.state.collectAsStateWithLifecycle()
@@ -71,7 +72,8 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit) 
             window?.setWindowAnimations(if (VectorMotionSpec.strength(settings) == 0f) 0 else R.style.DefaultFloatingWindowAnimation)
             onDispose { }
         }
-        ContactProfileContent(chat, state, presence, media, canvas, onClose, onSearch, vm::mute, vm::refresh, vm::load)
+        ContactProfileContent(chat, state, presence, media, canvas, onClose, onSearch, vm::mute, vm::refresh, vm::load,
+            onMembership = vm::channelMembership, onDiscussion = onDiscussion)
     }
 }
 
@@ -79,7 +81,7 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit) 
 internal fun ContactProfileContent(chat: Long, state: ContactProfileState, presence: State<ConversationSubtitle>,
     media: MediaViewModel, canvas: Color, onClose: () -> Unit, onSearch: () -> Unit, onMute: () -> Unit,
     onRefresh: () -> Unit, onLoad: (SharedCategory, Boolean) -> Unit, pagerState: PagerState? = null,
-    listStates: List<LazyListState>? = null) {
+    listStates: List<LazyListState>? = null, onMembership: ((Boolean) -> Unit)? = null, onDiscussion: ((Long) -> Unit)? = null) {
     val pager = pagerState ?: rememberPagerState { SharedCategory.entries.size }
     val scrolls = listStates ?: remember { List(SharedCategory.entries.size) { LazyListState() } }
     val scope = rememberCoroutineScope()
@@ -89,6 +91,7 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
     val detail = state.details?.takeIf { it.chat == chat }
     var menu by remember { mutableStateOf(false) }
     var callsOpen by remember { mutableStateOf(false) }
+    var leaveChannel by remember { mutableStateOf(false) }
     var selected by rememberSaveable(chat) { mutableStateOf<Long?>(null) }
     var viewerCategory by rememberSaveable(chat) { mutableStateOf(SharedCategory.Media.name) }
     LaunchedEffect(pager.settledPage, state.chat) {
@@ -106,17 +109,21 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
         ContactProfileLayout(Modifier.background(canvas).safeDrawingPadding().excludeModuleGestures().testTag("contact_profile"),
             header = {
                 ContactProfileHeader(chat, detail, presence, state.loading, state.busy, state.error,
-                    onClose, { menu = true }, onMute, onRefresh)
+                    onClose, { menu = true }, onMute, onRefresh, onMembership?.let { action -> { action(true) } })
             },
             categories = { ContactCategories(pager, canvas, ::category) },
             pages = {
                 ContactSharedContent(pager, scrolls, state.pages, detail?.protectedContent ?: true, media,
                     ::category, { entry, category -> viewerCategory = category.name; selected = entry.message.id }, load)
             })
-        if (menu) DefaultDialog("Contact", { menu = false }) {
+        if (menu) DefaultDialog(if (detail?.kind == com.vector.core.ChatKind.Channel) "Channel" else "Contact", { menu = false }) {
             DefaultAction("Search messages", { menu = false; onSearch() }, compact = true)
             if (detail != null) {
                 if (detail.canMute) DefaultAction(if (detail.muted) "Unmute" else "Mute", { menu = false; onMute() }, enabled = !state.busy, compact = true)
+                if (detail.channel?.canLeave == true && onMembership != null) DefaultAction("Leave channel",
+                    { menu = false; leaveChannel = true }, enabled = !state.busy, compact = true, destructive = true)
+                detail.channel?.discussionChatId?.let { discussion -> if (onDiscussion != null)
+                    DefaultAction("Open discussion group", { menu = false; onDiscussion(discussion) }, compact = true) }
                 if (detail.user != null) DefaultAction("Telegram call history", { menu = false; callsOpen = true }, compact = true)
                 detail.username?.let { username -> DefaultAction("Share profile link", {
                     menu = false
@@ -125,6 +132,10 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
                 }, compact = true) }
             }
             DefaultAction("Refresh", { menu = false; onRefresh() }, compact = true)
+        }
+        if (leaveChannel && onMembership != null) DefaultDialog("Leave channel?", { leaveChannel = false }) {
+            DefaultAction("Leave channel", { leaveChannel = false; onMembership(false) }, compact = true, destructive = true)
+            DefaultAction("Cancel", { leaveChannel = false }, compact = true)
         }
         if (callsOpen) com.vector.messenger.calling.CallHistoryDialog(chat) { callsOpen = false }
         selected?.let { id ->

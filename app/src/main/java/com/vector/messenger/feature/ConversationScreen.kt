@@ -66,6 +66,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import com.vector.messenger.telegram.contextActions
+import com.vector.messenger.telegram.channelPinned
+import com.vector.messenger.telegram.channelSearch
+import com.vector.messenger.telegram.mapTelegramChat
+import com.vector.messenger.telegram.voteInChannelPoll
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.Star
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun ConversationScreen(chatId: Long, viewModel: ChatsViewModel, scrollState: androidx.compose.foundation.lazy.LazyListState? = null,
@@ -87,11 +95,45 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val history by viewModel.history.collectAsStateWithLifecycle()
     val messages = remember(allMessages, chatId) { allMessages.filter { it.chatId == chatId } }
     com.vector.messenger.telegram.SessionUiTimeline(messages.isNotEmpty(), conversation = true)
-    val newestFirst = remember(messages) { messages.asReversed() }
     val byId = remember(messages) { messages.associateBy { it.id } }
     val searched by viewModel.searchedChat.collectAsStateWithLifecycle()
     val chat = chats.find { it.id == chatId }
         ?: searched?.takeIf { it.first == status.session && it.second.id == chatId }?.second
+    val isChannel = status.live && chat?.kind == ChatKind.Channel
+    val mediaViewModel = LocalMediaViewModel.current
+    val rows = remember(messages, isChannel, mediaViewModel) { conversationRows(messages, isChannel && mediaViewModel != null) }
+    val rowIds = remember(rows) { rows.map { it.newest.id } }
+    val albumAnchors = remember(rows) { rows.albumAnchors() }
+    val currentChannel by viewModel.currentChannel.collectAsStateWithLifecycle()
+    val channel = currentChannel[chatId]?.takeIf { it.session == status.session }
+    val channelCanPublish = channel?.detail?.channel?.canPublish == true
+    val canCompose = !status.live || if (isChannel) channelCanPublish else chat?.canSend == true
+    val channelClient = viewModel.expressions.takeIf { isChannel }
+    val channelOwner = remember(channelClient, status.session) { channelClient?.messageAccount ?: 0L }
+    var channelBusy by remember(chatId, status.session) { mutableStateOf(false) }
+    var channelAttempted by remember(chatId, status.session) { mutableStateOf(false) }
+    var pinnedPost by remember(chatId, status.session) { mutableStateOf<Message?>(null) }
+    var threadPost by remember(chatId, status.session) { mutableStateOf<Long?>(null) }
+    val library = viewModel.contactLibrary
+    val currentChannelGroup by rememberUpdatedState(channel?.detail?.channelGroupId)
+    LaunchedEffect(isChannel, chatId, status.session, channelOwner) {
+        if (!isChannel || channelOwner == 0L) return@LaunchedEffect
+        channelAttempted = false
+        viewModel.updateChannel(chatId, status.session)
+        channelAttempted = true
+        pinnedPost = channelClient?.channelPinned(channelOwner, chatId)
+        library?.updates?.collect { update ->
+            val refresh = when (update.optString("@type")) {
+                "updateChatNotificationSettings" -> update.optLong("chat_id") == chatId
+                "updateSupergroup" -> update.optJSONObject("supergroup")?.optLong("id") == currentChannelGroup
+                "updateSupergroupFullInfo" -> update.optLong("supergroup_id") == currentChannelGroup
+                else -> false
+            }
+            if (refresh) viewModel.updateChannel(chatId, status.session)
+            if (update.optString("@type") in setOf("updateMessageIsPinned", "updateDeleteMessages") &&
+                update.optLong("chat_id") == chatId) pinnedPost = channelClient?.channelPinned(channelOwner, chatId)
+        }
+    }
     var draft by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     LaunchedEffect(chatId, status.session) {
         val session = status.session
@@ -151,7 +193,6 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val context = LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val attachmentKeyboard = LocalSoftwareKeyboardController.current
-    val mediaViewModel = LocalMediaViewModel.current
     val voiceViewModel = com.vector.messenger.feature.audio.LocalVoiceViewModel.current
     val voiceState by remember(voiceViewModel) {
         voiceViewModel?.state ?: kotlinx.coroutines.flow.MutableStateFlow(com.vector.core.audio.RecordingState())
@@ -167,14 +208,14 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     LaunchedEffect(videoNotes, chatId, status.session) {
         videoNotes?.accepted?.collect { (chat, reply) -> if (chat == chatId && replyTo == reply) replyTo = null }
     }
-    val videoMessages by rememberUpdatedState(newestFirst)
+    val videoMessages by rememberUpdatedState(byId)
     var automaticVideo by remember(chatId, status.session) { mutableStateOf<Long?>(null) }
     LaunchedEffect(listState, chatId, status.session, visibleTop) {
         snapshotFlow {
             val layout = listState.layoutInfo
             if (listState.isScrollInProgress) null else layout.visibleItemsInfo.firstOrNull { item ->
                 val visible = conversationVisiblePixels(item.offset, item.size, layout.viewportStartOffset, layout.viewportEndOffset, visibleTop.toInt(), composerHeight)
-                item.size > 0 && visible.toFloat() / item.size >= .65f && videoMessages.getOrNull(item.index)?.media?.kind == MediaKind.VideoNote
+                item.size > 0 && visible.toFloat() / item.size >= .65f && videoMessages[item.key as? Long]?.media?.kind == MediaKind.VideoNote
             }?.key as? Long
         }.collect { automaticVideo = it }
     }
@@ -216,10 +257,10 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     }
     var linkActions by remember(chatId, status.session) { mutableStateOf<LinkActions?>(null) }
     val reactingChats by viewModel.reactingChats.collectAsStateWithLifecycle()
-    val autoScroll = rememberConversationScroll(chatId, status.session, listState, viewModel, messages, history,
+    val autoScroll = rememberConversationScroll(chatId, status.session, listState, viewModel, rowIds, albumAnchors, history,
         suspended = liftedMessage != null || selection.active || actionsFor != null || selectText != null ||
             forwardIds != null || deleteTargets != null || linkActions != null || chatTool != null ||
-            mediaSelection != null || galleryOpen || previewOpen || chatId in reactingChats)
+            threadPost != null || mediaSelection != null || galleryOpen || previewOpen || chatId in reactingChats)
     fun openLink(link: ConversationLink, canExport: Boolean, confirmed: Boolean = false) {
         if (link.confirm && !confirmed) {
             linkActions = LinkActions(link, canExport, confirmation = true)
@@ -233,7 +274,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                     try {
                         when {
                             link.userId != null -> client.rpc("createPrivateChat", "user_id" to link.userId, "force" to false).optLong("id")
-                            link.username != null -> client.rpc("searchPublicChat", "username" to link.username).optLong("id")
+                            link.username != null -> {
+                                val result = client.rpc("searchPublicChat", "username" to link.username)
+                                if (viewModel.status.value.session != status.session || result.optLong("id") == 0L) 0L
+                                else mapTelegramChat(result) { null }.chat.also(viewModel::rememberSearchedChat).id
+                            }
                             else -> 0L
                         }
                     } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
@@ -296,8 +341,10 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         viewModel.enter(chatId)
         onStopOrDispose { viewModel.leave(chatId) }
     }
-    val visibilityMessages by rememberUpdatedState(newestFirst)
-    val visibilityIds by rememberUpdatedState(remember(messageIds) { messageIds.asReversed() })
+    val visibilityIds by rememberUpdatedState(rowIds)
+    val visibleAlbums by rememberUpdatedState(remember(rows) {
+        rows.filter { it.messages.size > 1 }.associate { it.newest.id to it.messages.map(Message::id) }
+    })
     val visibilityIdSet by rememberUpdatedState(messageIdSet)
     val visibilityHistory by rememberUpdatedState(history)
     val visibilityLive by rememberUpdatedState(status.live)
@@ -305,7 +352,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     LaunchedEffect(listState, chatId, status.session, visibleTop, conversationLifecycle) {
         conversationLifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             snapshotFlow {
-                val current = visibilityMessages
+                val current = visibilityIds
                 val page = visibilityHistory
                 val layout = listState.layoutInfo
                 val ready = !autoScroll.restoring && !page.initializing && (page.chatId == null || page.chatId == chatId) &&
@@ -327,10 +374,10 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 Triple(ids,
                     visibilityLive && shouldPrefetchHistory(oldestVisibleIndex,
                         current.size, ready, page.hasMore, page.loading, page.error != null),
-                    ready && visibilityLive && ids.any { it == current.firstOrNull()?.id } && !page.loading && page.error == null && page.hasNewer)
+                    ready && visibilityLive && ids.any { it == current.firstOrNull() } && !page.loading && page.error == null && page.hasNewer)
             }.collect { (ids, older, newer) ->
                 viewModel.visible(chatId, ids)
-                autoScroll.visible(ids)
+                autoScroll.visible(ids.flatMap { visibleAlbums[it] ?: listOf(it) })
                 if (older) viewModel.older(chatId) else if (newer) viewModel.newer(chatId)
             }
         }
@@ -386,7 +433,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         object : PaddingValues {
             override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = MessageBubbleMetrics.conversationMargin
             override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = MessageBubbleMetrics.conversationMargin
-            override fun calculateTopPadding() = headerInset + 20.dp
+            override fun calculateTopPadding() = headerInset + 20.dp + if (pinnedPost != null) 42.dp else 0.dp
             override fun calculateBottomPadding() = with(density) { composerHeight.toDp() } + 20.dp
         }
     }
@@ -413,14 +460,61 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         }) {
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = historyAlpha.value }.conversationMessageDissolve().testTag("message_list"),
             contentPadding = chatPadding) {
-            itemsIndexed(newestFirst, key = { _, it -> it.id }, contentType = { _, message -> if (message.isService) "service" else message.media?.kind ?: if (message.attachment != null) "attachment" else "text" }) { index, message ->
+            itemsIndexed(rows, key = { _, row -> row.newest.id }, contentType = { _, row ->
+                val message = row.newest
+                when {
+                    row.messages.size > 1 -> "album"
+                    message.isService -> "service"
+                    message.attachment != null -> "attachment"
+                    else -> message.media?.kind ?: "text"
+                }
+            }) { index, row ->
+                val message = row.newest
+                val previous = rows.getOrNull(index + 1)?.newest
+                if (row.messages.size > 1 && mediaViewModel != null) {
+                    Column(Modifier.fillMaxWidth().excludeModuleGestures().then(if (lightweightEffects) Modifier else Modifier.animateItem(
+                        fadeInSpec = if (autoScroll.restoring) null else ChatMotion.fade(appearance),
+                        placementSpec = null, fadeOutSpec = ChatMotion.fade(appearance)))) {
+                        MessageDateSeparator(row.oldest.date, previous?.date)
+                        if (history.chatId == chatId && row.messages.any { it.id == history.unreadMessageId }) {
+                            Text("${history.initialUnreadCount} unread messages", Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                                color = colors.accent, style = MaterialTheme.typography.labelSmall,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                        }
+                        ChannelAlbum(row, mediaByMessage, mediaViewModel, selection, liftedMessage,
+                            onOpen = { mediaSelection = it }, onSelect = { enterSelection(it, feedback = false) },
+                            onControl = { id, source ->
+                                actionSource = source
+                                actionAnchor = source()
+                                liftedMessage = id
+                                actionsFor = id
+                            }) { post ->
+                            MessageBubble(post.copy(media = null), byId[post.replyTo], MessageGroupPosition.SINGLE,
+                                onActions = {}, onReply = {}, onReaction = { viewModel.react(chatId, post.id, it) },
+                                onCancelUpload = {}, onRetryUpload = {}, onOpenAttachment = {}, onMedia = {},
+                                mediaViewModel = null, mediaItem = null, statusVisible = message.id in visibleStatusIds,
+                                statusTransitions = viewModel.messageStatusTransitions, statusSession = status.session,
+                                preview = true, selectionMode = selection.active,
+                                onLink = if (selection.active) null else { link -> openLink(link, post.canSave && chat?.protectedContent != true) })
+                        }
+                        if (!selection.active && channelClient != null) row.messages.firstOrNull { it.channelPost?.comments != null }?.let { post ->
+                            val count = post.channelPost?.comments ?: 0
+                            DefaultAction(channelCommentLabel(count), { threadPost = post.id }, icon = VectorIcons.Chat,
+                                compact = true, modifier = Modifier.align(if (message.outgoing) Alignment.End else Alignment.Start))
+                        }
+                    }
+                    return@itemsIndexed
+                }
                 val outgoing = message.outgoing
-                val previous = newestFirst.getOrNull(index + 1)
-                val next = newestFirst.getOrNull(index - 1)
+                val next = rows.getOrNull(index - 1)?.oldest
                 val position = remember(message.id, message.senderId, message.senderIsChat, message.outgoing, message.date, message.isService,
                     previous?.id, previous?.date, previous?.senderId, previous?.senderIsChat, previous?.outgoing, previous?.isService,
                     next?.id, next?.date, next?.senderId, next?.senderIsChat, next?.outgoing, next?.isService) {
-                    MessageGrouping.position(previous, message, next)
+                    if (message.channelPost != null) {
+                        val album = message.mediaAlbumId.takeUnless { it == 0L }
+                        MessageGrouping.position(previous?.takeIf { album != null && it.mediaAlbumId == album },
+                            message, next?.takeIf { album != null && it.mediaAlbumId == album })
+                    } else MessageGrouping.position(previous, message, next)
                 }
                 val grouped = position == MessageGroupPosition.MIDDLE || position == MessageGroupPosition.LAST
                 Column(if (lightweightEffects) Modifier else Modifier.animateItem(
@@ -463,8 +557,16 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                     ArchiveMessagePalette(message.localCopy && message.localHighlight) {
                     MessageBubble(message, byId[message.replyTo], position, statusVisible = statusVisible, videoAutoplay = automaticVideo == message.id,
                         statusTransitions = viewModel.messageStatusTransitions, statusSession = status.session, pressHandled=true, selectionMode=selection.active,
-                        onActions = openControl, onReply = { if (!selection.active && !message.localCopy && !busy && !recording) { editId = null; replyTo = message.id } },
+                        onActions = openControl, onReply = { if (canCompose && !selection.active && !message.localCopy && !busy && !recording) { editId = null; replyTo = message.id } },
                         onReaction = { viewModel.react(chatId, message.id, it) },
+                        onVote = if (channelClient != null && channel?.detail?.channel?.subscribed == true && !selection.active) { choices ->
+                            scope.launch {
+                                fileError = null
+                                try { channelClient.voteInChannelPoll(channelOwner, chatId, message.id, choices) }
+                                catch (cancelled: CancellationException) { throw cancelled }
+                                catch (_: Exception) { fileError = "Telegram could not confirm the vote." }
+                            }
+                        } else null,
                         onCancelUpload = { viewModel.cancelPhotoSend(chatId, message.id) },
                         onRetryUpload = { viewModel.retry(chatId, message.id) },
                         mediaViewModel = mediaViewModel, mediaItem = mediaByMessage[message.id],
@@ -478,6 +580,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                             catch (_: ActivityNotFoundException) { fileError = "No application can open this file." }
                             catch (_: SecurityException) { fileError = "This file is no longer accessible. Choose it again." }
                         })
+                    }
+                    if (message.channelPost?.comments != null && !message.localCopy && !selection.active && channelClient != null) {
+                        val count = message.channelPost?.comments ?: 0
+                        DefaultAction(channelCommentLabel(count),
+                            { threadPost = message.id }, icon = VectorIcons.Chat, compact = true)
                     }
                     if(selection.active)Box(Modifier.matchParentSize().clip(DefaultDesign.messageShape(position,outgoing))) {
                         MessageSelectionHighlight(message.id,selection)
@@ -510,6 +617,13 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 Text(if (autoScroll.pending > 0) "↓ ${autoScroll.pending} new messages" else "↓ Latest messages", color = colors.accent, style = MaterialTheme.typography.labelLarge)
             }
         }
+        pinnedPost?.let { post ->
+            Box(Modifier.align(Alignment.TopCenter).padding(top = headerInset).height(42.dp)
+                .fillMaxWidth().padding(horizontal = 12.dp).excludeModuleGestures().testTag("channel_pinned_post")) {
+                ComposerControl(Icons.Default.Star, "Open pinned post", { autoScroll.jumpToRemote(post.id) },
+                    enabled = !selection.active, label = "Pinned post", inset = { 0.dp })
+            }
+        }
         val reply = byId[replyTo]
         val editingMessage = editId
         Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = it.height }) {
@@ -519,19 +633,46 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 onForward={forwardIds=selection.ids().sorted()},
                 onDelete={deleteTargets=selection.ids().mapNotNull {byId[it]?.let {m -> MessageDeleteTarget(m.id,m.localCopy)}}})
         },composer={ready,coreHeight ->
-        AdaptiveMessageInput(
+        if (isChannel && !channelCanPublish) {
+            val info = channel?.detail?.channel
+            val joined = info?.subscribed == true
+            val label = when {
+                channelBusy -> "Updating channel…"
+                info?.canJoin == true -> "Join channel"
+                joined -> if (channel?.detail?.muted == true) "Unmute" else "Mute"
+                info == null -> if (channelAttempted) "Retry channel details" else "Loading channel…"
+                else -> "Channel preview"
+            }
+            Column(Modifier.fillMaxWidth().excludeModuleGestures().navigationBarsPadding()
+                .onSizeChanged { coreHeight(it.height); composerChromeHeight = it.height }) {
+                (fileError ?: channel?.notice)?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = colors.secondary,
+                    style = MaterialTheme.typography.labelSmall) }
+                Box(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 12.dp)) {
+                    ComposerControl(if (joined) Icons.Default.Notifications else Icons.Default.Add, label, {
+                        scope.launch {
+                            channelBusy = true
+                            try {
+                                if (info == null) viewModel.updateChannel(chatId, status.session)
+                                else viewModel.channelOperation(chatId, status.session, if (joined) "mute" else "join")
+                            } finally { channelBusy = false }
+                        }
+                    }, enabled = ready && !channelBusy && (joined || info?.canJoin == true || info == null && channelAttempted),
+                        label = label, inset = { 0.dp }, modifier = Modifier.testTag("channel_action"))
+                }
+            }
+        } else AdaptiveMessageInput(
             active=ready,onCoreHeight=coreHeight,onBackdropHeight={ composerChromeHeight = it },
             chatId = chatId, replyTo = replyTo, value = if (editId != null) editDraft else draft,
             onValueChange = { value ->
                 fileError = null
                 if (editId != null) editDraft = value
                 else {
-                    if (draft.text != value.text && !recording && chat?.canSend != false)
+                    if (!isChannel && draft.text != value.text && !recording && chat?.canSend != false)
                         viewModel.composing(chatId, value.text, enteredText = value.text.length >= draft.text.length)
                     draft = value
                 }
             },
-            live = status.live, enabled = ready && (!status.live || chat?.canSend == true),
+            live = status.live, enabled = ready && canCompose,
             busy = busy, recording = recording, editing = editId != null,
             session = status.session,
             dismissPicker = pickerDismiss,
@@ -558,7 +699,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 photoAlbum = true; photoUncertain = false; qualityName = PhotoQuality.STANDARD.name
                 photoAccessError = null; viewModel.clearPhotoError()
             },
-            attachmentsEnabled = !status.live || chat?.canSendPhotos == true || chat?.canSendDocuments == true,
+            attachmentsEnabled = !status.live || channelCanPublish || chat?.canSendPhotos == true || chat?.canSendDocuments == true,
             onSubmit = submit@ {
                 viewModel.stopTyping(chatId)
                 // A stale check-button callback must never become a new-message send.
@@ -629,7 +770,14 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         DefaultAction("Done", { chatTool = null })
     }
     if (chatTool == "calls") com.vector.messenger.calling.CallHistoryDialog(chatId) { chatTool = null }
-    if (chatTool == "search") DefaultDialog("Search in chat", { chatTool = null }) {
+    if (chatTool == "search" && channelClient != null) {
+        ChannelSearchDialog(chatSearch, { chatSearch = it }, { chatTool = null }, { query, from ->
+            channelClient.channelSearch(channelOwner, chatId, query, from)
+        }, { found ->
+            chatTool = null
+            autoScroll.jumpToRemote(found)
+        })
+    } else if (chatTool == "search") DefaultDialog("Search in chat", { chatTool = null }) {
         DefaultInput(chatSearch, { chatSearch = it }, "Search loaded messages", Modifier.fillMaxWidth())
         Text("Searches currently loaded history.", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
         val matches = remember(messages, chatSearch) { if (chatSearch.isBlank()) emptyList() else messages.filter { it.text.contains(chatSearch.trim(), ignoreCase = true) } }
@@ -647,12 +795,26 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         if (chatSearch.isNotBlank() && matches.isEmpty()) Text("No matching loaded messages", color = colors.secondary)
         DefaultAction("Done", { chatTool = null })
     }
+    threadPost?.let { post -> if (channelClient != null) ChannelCommentsDialog(
+        channelClient, channelOwner, chatId, post, { threadPost = null }, openLinkedChat,
+    ) { comment ->
+        MessageBubble(comment, null, MessageGroupPosition.SINGLE, onActions = {}, onReply = {}, onReaction = {},
+            onCancelUpload = {}, onRetryUpload = {}, onOpenAttachment = {}, preview = true,
+            statusVisible = true, statusSession = status.session, statusTransitions = viewModel.messageStatusTransitions,
+            onMedia = {}, mediaViewModel = mediaViewModel, mediaItem = comment.media?.let { MediaItem(comment.chatId, comment.id, it, false) })
+    } }
     mediaSelection?.let { id -> if (mediaViewModel != null) {
         if (mediaItems.find { it.messageId == id }?.media?.kind == MediaKind.VideoNote)
             com.vector.messenger.feature.video.FloatingVideoNoteViewer(mediaItems, id, mediaViewModel,
                 history.hasMore, history.loading, history.error, { viewModel.older(chatId) }, { mediaSelection = null })
-        else MediaViewer(if (mediaItems.find { it.messageId == id }?.media?.kind == MediaKind.Photo)
-            mediaItems.filter { it.media.kind == MediaKind.Photo } else mediaItems.filter { it.media.kind !in setOf(MediaKind.VideoNote, MediaKind.Document) }, id, mediaViewModel,
+        else {
+            val albumAnchor = albumAnchors[id]
+            val viewerItems = when {
+                albumAnchor != null -> mediaItems.filter { albumAnchors[it.messageId] == albumAnchor }
+                mediaByMessage[id]?.media?.kind == MediaKind.Photo -> mediaItems.filter { it.media.kind == MediaKind.Photo }
+                else -> mediaItems.filter { it.media.kind !in setOf(MediaKind.VideoNote, MediaKind.Document) }
+            }
+            MediaViewer(viewerItems, id, mediaViewModel,
             loadActions = { item ->
                 val message = byId[item.messageId]
                 val client = viewModel.expressions
@@ -676,6 +838,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                         catch (_: Exception) { android.widget.Toast.makeText(context, "Message link unavailable", android.widget.Toast.LENGTH_SHORT).show() }
                     }; Unit }) else null)
             }) { mediaSelection = null }
+        }
     } }
     preservedPhoto?.let { id -> viewModel.antiDelete?.let { store -> com.vector.messenger.feature.antidelete.PreservedPhotoViewer(store,chatId,id) { preservedPhoto=null } } }
     fileToShare?.let { item ->
@@ -700,7 +863,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 } catch (_: ActivityNotFoundException) { fileError = "No application can share this link." }
             })
     }
-    MessageContextMenu(byId[actionsFor],actionAnchor,chats,status.live,viewModel.expressions,!busy && !recording,
+    MessageContextMenu(byId[actionsFor],actionAnchor,chats,status.live,viewModel.expressions,(!isChannel || canCompose) && !busy && !recording,
         sourceBounds={if(liftedMessage in byId)actionSource?.invoke() else null},
         onReleased={liftedMessage=null;actionSource=null},
         loadMore=viewModel::moreChats,onDismiss={actionsFor=null},
@@ -711,7 +874,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         onDelete={selected -> deleteTargets=listOf(MessageDeleteTarget(selected.id,selected.localCopy))},
         onSelectText={selected -> selectText=selected.text},onRetry={selected -> viewModel.retry(chatId,selected.id)},
         onLocalPhoto={selected -> preservedPhoto=selected.id},onDemoReaction={selected,emoji -> viewModel.react(chatId,selected.id,emoji)},
-        onDownload=if(mediaViewModel!=null) ({selected -> mediaByMessage[selected.id]?.let {mediaViewModel.download(it.copy(exportAllowed=true))}}) else null,
+        onDownload=if(mediaViewModel!=null) ({selected -> mediaByMessage[selected.id]?.takeIf { !isChannel || it.exportAllowed }?.let {mediaViewModel.download(it.copy(exportAllowed=true))}}) else null,
         onOpenMedia=if(mediaViewModel!=null) ({selected -> mediaSelection=selected.id}) else null,
         preview={selected ->
             val index=messages.indexOfFirst {it.id==selected.id}
@@ -803,12 +966,14 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     onLink: ((ConversationLink) -> Unit)? = null,
     onLinkHitTest: (((androidx.compose.ui.geometry.Offset) -> ConversationLink?)?) -> Unit = {},
     onDocument: ((MediaItem, DocumentTransfer) -> Unit)? = null,
+    onVote: ((List<Int>) -> Unit)? = null,
 ) {
     val outgoing = message.outgoing
     val videoCircle = message.media?.kind == MediaKind.VideoNote
     val standalone = videoCircle || message.media?.kind in listOf(MediaKind.Sticker, MediaKind.AnimatedEmoji, MediaKind.Animation)
     val visualMedia = message.media?.kind in listOf(MediaKind.Photo, MediaKind.Video) && mediaItem != null && mediaViewModel != null
-    val overlayStatus = visualMedia && message.text.isEmpty()
+    val captionAbove = visualMedia && message.channelPost != null && message.captionAboveMedia && message.text.isNotEmpty()
+    val overlayStatus = visualMedia && (message.text.isEmpty() || captionAbove)
     val bubbleMaxWidth = if (visualMedia) fitConversationMedia(message.media?.width ?: 0, message.media?.height ?: 0,
         MessageBubbleMetrics.mediaMaxWidth.value, (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .55f).coerceIn(160f, 400f)).width.dp else MessageBubbleMetrics.maxWidth
     val colors = DefaultDesign.colors
@@ -871,6 +1036,9 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
                     }
                 }
             }
+            if (captionAbove) CustomEmojiText(message.text, message.customEmoji, Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                active = statusVisible, color = messageForeground(outgoing), style = messageTypography(outgoing),
+                formatted = message.formattedText, onLink = onLink.takeUnless { preview || selectionMode }, onLinkHitTest = onLinkHitTest)
             if (mediaItem?.media?.kind == MediaKind.Document) {
                 DocumentMessage(mediaItem, mediaViewModel.takeUnless { preview }, message.delivery,
                     interactive = !preview && !selectionMode && onDocument != null, visible = statusVisible,
@@ -907,8 +1075,14 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
             message.attachment?.let { attachment -> DefaultAction(attachment.name, { onOpenAttachment(attachment) }, Modifier.padding(bottom = 8.dp), VectorIcons.Attach) }
             // Both directions share a bottom-aligned, measured text/time line. Media and
             // reply previews above retain their width and existing interactive controls.
+            message.channelPost?.let { post ->
+                val labels = listOfNotNull("Pinned".takeIf { post.pinned }, "Forwarded".takeIf { message.forwarded })
+                if (labels.isNotEmpty()) Text(labels.joinToString(" · "), Modifier.padding(horizontal = if (visualMedia) 12.dp else 0.dp),
+                    color = colors.secondary, style = MaterialTheme.typography.labelSmall)
+            }
+            message.poll?.let { ChannelPollContent(it, onVote.takeUnless { preview || selectionMode }) }
             if (!videoCircle && !overlayStatus) Row(Modifier.align(Alignment.End).then(if (visualMedia) Modifier.padding(horizontal = 12.dp, vertical = 8.dp) else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                if (message.text.isNotEmpty()) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = false),
+                if (message.text.isNotEmpty() && message.poll == null) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = false),
                     active = statusVisible, color = if (message.localCopy && message.localHighlight) colors.text else messageForeground(outgoing),
                     style = messageTypography(outgoing), formatted = message.formattedText,
                     onLink = onLink.takeUnless { preview || selectionMode }, onLinkHitTest = onLinkHitTest)
