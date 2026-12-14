@@ -11,6 +11,8 @@ import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.HistoryState
 import com.vector.core.Message
+import com.vector.core.messaging.ConversationBookmark
+import com.vector.core.messaging.ConversationScrollPolicy
 import com.vector.messenger.design.ChatMotion
 import com.vector.messenger.design.LocalConversationHeaderInset
 import com.vector.messenger.design.VectorMotionSpec
@@ -19,7 +21,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 
-internal data class ConversationBookmark(val anchor: Long, val offset: Int, val nearLatest: Boolean)
 internal class ConversationScroll {
     var pending by mutableIntStateOf(0)
     var restoring by mutableStateOf(true)
@@ -213,10 +214,16 @@ internal fun rememberConversationScroll(
 
             if (control.restoring) {
                 if (order.isEmpty() || currentPage.loading || !list.layoutInfo.matchesMessages(order)) continue
-                val initialId = currentPage.initialMessageId
-                val restore = openingBookmark?.takeIf { initialId == null && !it.nearLatest }
-                val index = (initialId ?: restore?.anchor)?.let(order::indexOf) ?: -1
-                if (index < 0 && restore != null && order.last() > restore.anchor && currentPage.error == null) {
+                val initialId = currentPage.initialMessageId.takeIf { openingBookmark == null }
+                val restore = openingBookmark?.takeUnless { it.nearLatest }
+                if (openingBookmark?.nearLatest == true && !currentPage.atLatest && !latestRequested && currentPage.error == null) {
+                    latestRequested = true
+                    vm.latest(chatId)
+                    continue
+                }
+                val (target, offset) = ConversationScrollPolicy.openingTarget(openingBookmark, initialId)
+                val index = target?.let(order::indexOf) ?: -1
+                if (index < 0 && restore != null && currentPage.error == null) {
                     if (!anchorRequested) {
                         anchorRequested = true
                         vm.loadAnchor(chatId, restore.anchor)
@@ -226,7 +233,7 @@ internal fun rememberConversationScroll(
                 }
                 programmatic = true
                 try {
-                    list.scrollToItem(index.coerceAtLeast(0), if (index >= 0) restore?.offset ?: 0 else 0)
+                    list.scrollToItem(index.coerceAtLeast(0), if (index >= 0) offset else 0)
                     // A loaded anchor can still be clamped if there are too few older rows to fill
                     // the viewport. Removing an unread separator on reopen can expose this case.
                     if (restore != null && index >= 0 &&
@@ -273,7 +280,10 @@ internal fun rememberConversationScroll(
             val saved = vm.bookmark(account, session, chatId)
             val previous = previousOrder
             previousOrder = order
-            val liveTarget = pendingFollowId
+            val liveTarget = pendingFollowId ?: order.firstOrNull()?.takeIf {
+                chatId !in vm.reactingChats.value && ConversationScrollPolicy.shouldFollowNewHead(
+                    mode == ScrollMode.FOLLOW_LATEST, currentPage.atLatest, previous, order)
+            }
             if (jump == null && liveTarget == null) {
                 if (mode == ScrollMode.PRESERVE_POSITION && !unresolvedBookmark && saved != null && saved.anchor !in order) {
                     val neighbor = ConversationScrollPolicy.survivingAnchor(previous, order, saved.anchor)

@@ -2,6 +2,8 @@ package com.vector.core.messaging
 
 import com.vector.core.*
 import com.vector.core.auth.*
+import com.vector.core.ghost.ReadReportOrigin
+import com.vector.core.profile.ProfileConnection
 import com.vector.core.provider.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -64,6 +66,9 @@ class SessionChatRepository(
     private val listJobs = mutableMapOf<Boolean, Job>()
     private val avatarRequests = mutableSetOf<Int>()
     private val visibleReads = mutableSetOf<Long>()
+    private val pendingSendReceipts = mutableMapOf<Pair<Long, Long>, Long>()
+    private val interactionReads = mutableMapOf<Long, Long>()
+    private val interactionInFlight = mutableSetOf<Long>()
     private val sends = mutableSetOf<Long>()
     private val retries = mutableSetOf<Long>()
     private val reactionRequests = mutableSetOf<Pair<Long, Long>>()
@@ -80,6 +85,7 @@ class SessionChatRepository(
             authentication.state.map { it.step == AuthStep.Ready }.distinctUntilChanged().collectLatest { ready ->
                 epoch++; live = ready; active = null; retainedChat = null; atLatest = true; seenArrivals.clear(); viewportNearLatest = true; viewportScrolling = false; historyGeneration++
                 records.clear(); projections.clear(); access.clear(); window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); reactionRequests.clear(); reactionErrorState.value = null
+                pendingSendReceipts.clear(); interactionReads.clear(); interactionInFlight.clear()
                 reactingChatsState.value = emptySet()
                 orderDirty = true; ordered = emptyList()
                 sends.clear(); retries.clear(); photoCancellations.clear(); deleting.clear(); avatarRequests.clear(); listJobs.clear(); publish = null; historyJob = null
@@ -96,7 +102,10 @@ class SessionChatRepository(
                             awaitCancellation()
                         } else {
                             launch(start = CoroutineStart.UNDISPATCHED) { client.updates.collect(::reduce) }
-                            launch { client.connection.collect { connection -> statusState.update { it.copy(connection = connection) } } }
+                            launch { client.connection.collect { connection ->
+                                if (connection != ProfileConnection.Ready) pendingSendReceipts.clear()
+                                statusState.update { it.copy(connection = connection) }
+                            } }
                             loadMoreChats(false); loadMoreChats(true)
                             awaitCancellation()
                         }
@@ -210,6 +219,11 @@ class SessionChatRepository(
                 if (retainedChat == update.id) { window.replaceAll { _, message -> normalize(message) }; publishMessages() }
             }
             is ChatUpdate.Upsert -> {
+                update.oldId?.let { old ->
+                    val target = pendingSendReceipts.remove(update.message.chatId to old)
+                    if (target != null && update.message.delivery in listOf(Delivery.Sent, Delivery.Read))
+                        reportInteraction(update.message.chatId, target, ReadReportOrigin.AfterSending)
+                }
                 if (update.message.outgoing) outgoingEvents.tryEmit(update.message)
                 if (retainedChat == update.message.chatId) {
                 val fresh = active == update.message.chatId && update.isNew && update.message.id !in seenArrivals && update.message.id !in window
@@ -734,6 +748,33 @@ class SessionChatRepository(
             catch (_: Exception) { visibleReads.removeAll(ids.toSet()) }
         }
     }
+
+    private fun interactionTarget(chatId: Long): Long? {
+        if (!live || active != chatId || history.value.initializing || client.connection.value != ProfileConnection.Ready) return null
+        val lastRead = maxOf(records[chatId]?.lastReadInbox ?: 0L, interactionReads[chatId] ?: 0L)
+        return window.descendingMap().values.firstOrNull {
+            it.id > lastRead && !it.outgoing && !it.localCopy && !it.restricted && it.delivery == Delivery.Received
+        }?.id
+    }
+
+    override fun enteredText(chatId: Long) {
+        interactionTarget(chatId)?.let { reportInteraction(chatId, it, ReadReportOrigin.AfterTyping) }
+    }
+
+    private fun reportInteraction(chatId: Long, id: Long, origin: ReadReportOrigin) {
+        val job = automaticReadJob ?: return
+        if (active != chatId || client.connection.value != ProfileConnection.Ready ||
+            id <= (interactionReads[chatId] ?: 0L) || !interactionInFlight.add(chatId)) return
+        val session = epoch
+        sessionScope?.launch(job, start = CoroutineStart.UNDISPATCHED) {
+            try {
+                if (client.reportReadInteraction(chatId, id, origin) && epoch == session)
+                    interactionReads[chatId] = id
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* Interaction receipts are never retried in the background. */ }
+            finally { if (epoch == session) interactionInFlight.remove(chatId) }
+        }
+    }
     private fun validDeleteTargets(chatId: Long, targets: List<MessageDeleteTarget>): Boolean =
         live && retainedChat == chatId && targets.isNotEmpty() && targets.size <= 100 && targets.map { it.id }.distinct().size == targets.size &&
             targets.all { target -> window[target.id]?.let { it.chatId == chatId && it.localCopy == target.localCopy } == true }
@@ -816,6 +857,16 @@ class SessionChatRepository(
     }
     private fun submitted(message: Message) {
         if (message.chatId == active && message.delivery != Delivery.Failed) {
+            interactionTarget(message.chatId)?.let { target ->
+                when (message.delivery) {
+                    Delivery.Sent, Delivery.Read -> reportInteraction(message.chatId, target, ReadReportOrigin.AfterSending)
+                    Delivery.Sending -> {
+                        pendingSendReceipts[message.chatId to message.id] = target
+                        if (pendingSendReceipts.size > 256) pendingSendReceipts.remove(pendingSendReceipts.keys.first())
+                    }
+                    else -> Unit
+                }
+            }
             arrivalEvents.tryEmit(MessageArrival(epoch, message.chatId, message.id, outgoing = true,
                 followLatest = false, localSend = true))
         }

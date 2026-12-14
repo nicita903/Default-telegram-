@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 
 enum class CoreCapability { Text, Media, Stickers, CustomEmoji, Animations, Reactions, Editing, Forwarding,
     Deletion, DeleteForEveryone, VoiceMessages, VoiceCalls, VideoCalls, Stories, MessagePinning, History, ReadReceipts,
-    Photos, Videos, VideoNotes, FormattedText, InlineResults, UploadCancellation }
+    Photos, Videos, VideoNotes, FormattedText, InlineResults, UploadCancellation, PublicDiscovery }
 data class ProviderCapabilities(val supported: Set<CoreCapability>) {
     operator fun contains(capability: CoreCapability) = capability in supported
 }
@@ -59,6 +59,12 @@ interface MessagingProvider {
 }
 interface TextMessaging {
     suspend fun sendText(chat: CoreChatId, text: String, replyTo: CoreMessageId?): CoreResult<CommandReceipt>
+}
+data class PublicChatMatch(val chat: CoreChat, val username: String? = null) {
+    override fun toString() = "PublicChatMatch([redacted])"
+}
+interface PublicChatDiscovery {
+    suspend fun discover(account: AccountId, query: String): CoreResult<List<PublicChatMatch>>
 }
 interface MessageEditing {
     suspend fun edit(message: CoreMessageRef, text: String): CoreResult<CommandReceipt>

@@ -38,13 +38,13 @@ private val visibilityFeatures = listOf(PrivacyCapability.ReadReporting, Privacy
     PrivacyCapability.StoryViewReporting, PrivacyCapability.MediaConsumptionReporting, PrivacyCapability.MediaViewingActivity)
 
 private val PrivacyCapability.label get() = when (this) {
-    PrivacyCapability.Typing -> "Typing"
-    PrivacyCapability.Recording -> "Recording"
-    PrivacyCapability.UploadActivity -> "Upload activity"
-    PrivacyCapability.ReadReporting -> "Read receipts"
-    PrivacyCapability.LastSeenAndOnline -> "Last Seen & Online"
-    PrivacyCapability.StoryViewReporting -> "Story views"
-    PrivacyCapability.MediaConsumptionReporting -> "Media consumption"
+    PrivacyCapability.Typing -> "Hide typing"
+    PrivacyCapability.Recording -> "Hide recording"
+    PrivacyCapability.UploadActivity -> "Hide file uploading"
+    PrivacyCapability.ReadReporting -> "Hide read receipts"
+    PrivacyCapability.LastSeenAndOnline -> "Hide online status"
+    PrivacyCapability.StoryViewReporting -> "Hide story views"
+    PrivacyCapability.MediaConsumptionReporting -> "Hide media consumption"
     PrivacyCapability.MediaViewingActivity -> "Media content opens"
 }
 
@@ -88,6 +88,7 @@ internal fun SelectiveGhostScreen(
     refresh: () -> Unit, applyPrivacy: () -> Unit, keepCurrent: () -> Unit, focus: String = "",
     onlineScope: (GhostPolicyScope, Boolean?) -> Unit, onlineContact: (Long, Boolean?) -> Unit,
     restore: () -> Unit, localPolicy: (GhostPolicyScope, PrivacyCapability, Boolean?) -> Unit,
+    readMode: (GhostReadMode) -> Unit = {},
 ) {
     val appearance = LocalAppearance.current
     val haptic = LocalHapticFeedback.current
@@ -96,11 +97,7 @@ internal fun SelectiveGhostScreen(
     val selectedKeys = state.saved.contacts.keys
     val selectedIds = remember(selectedKeys) { selectedKeys.toList() }
     val account = state.accountId
-    val scopes = remember(account) { account?.let {
-        listOf(GhostPolicyScope.Global, GhostPolicyScope.Provider(it.providerId), GhostPolicyScope.Account(it))
-    }.orEmpty() }
-    var scopeEditor by rememberSaveable(account) { mutableStateOf(false) }
-    var scopeIndex by rememberSaveable(account) { mutableIntStateOf(2) }
+    var exceptionsOpen by rememberSaveable(account) { mutableStateOf(false) }
     var highlightOnline by remember(focus) { mutableStateOf(focus == "online") }
     var pickerOpen by remember(account) { mutableStateOf(false) }
     var contactOpen by remember(account) { mutableStateOf(false) }
@@ -108,18 +105,18 @@ internal fun SelectiveGhostScreen(
     val pickerMotion = key(account) { rememberMenuMotion(pickerOpen) }
     val contactMotion = key(account) { rememberMenuMotion(contactOpen) }
     val overlayVisible = pickerOpen || contactOpen || pickerMotion.visible || contactMotion.visible
-    val list = rememberLazyListState()
+    val list = key(exceptionsOpen) { rememberLazyListState() }
     var entered by remember { mutableStateOf(false) }
     val motion = rememberMenuMotion(entered)
+    val master = state.globalEnabled == true
     val onlineSupported = state.supports(PrivacyCapability.LastSeenAndOnline)
     fun feedback() { if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
 
+    androidx.activity.compose.BackHandler(exceptionsOpen && !overlayVisible) { exceptionsOpen = false }
     LaunchedEffect(Unit) { entered = true }
-    LaunchedEffect(focus, onlineSupported) {
-        if (focus == "online" && onlineSupported) {
-            val onlineIndex = 5 + activityFeatures.count { state.supports(it) } +
-                visibilityFeatures.takeWhile { it != PrivacyCapability.LastSeenAndOnline }.count { state.supports(it) }
-            list.scrollToItem(onlineIndex)
+    LaunchedEffect(focus, onlineSupported, exceptionsOpen) {
+        if (focus == "online" && onlineSupported && !exceptionsOpen) {
+            list.scrollToItem(2 + activityFeatures.count { state.supports(it) })
             delay(com.vector.messenger.design.VectorMotionSpec.highlightMillis(appearance))
             highlightOnline = false
         }
@@ -127,106 +124,96 @@ internal fun SelectiveGhostScreen(
 
     LazyColumn(Modifier.fillMaxSize().testTag("privacy_scroll"), state = list,
         contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 28.dp)) {
-        item("master") {
-            Box(Modifier.ghostReveal(motion, 0).fillMaxWidth().clip(DefaultDesign.panelShape)
-                .background(composerControlSurface()).padding(horizontal = 10.dp)) {
-                CompactSettingsRow("Ghost Mode", icon = SettingsIcons.Ghost, checked = state.saved.enabled, enabled = editable,
-                    subtitle = "Selected-contact defaults",
-                    value = when {
-                        state.operation == GhostOperation.Saving || !state.initialized && state.error == null -> "Pending"
-                        state.error != null -> "Review"
-                        else -> ""
-                    }) { enabled(!state.saved.enabled) }
-            }
-        }
-        item("scope") {
-            if (scopes.isNotEmpty()) CompactSettingsRow("Policy defaults", value = if (scopeEditor) "Hide" else "Account",
-                subtitle = "Global, provider and account policies", icon = SettingsIcons.Controls) { scopeEditor = !scopeEditor }
-        }
-        item("scope-options") {
-            if (scopeEditor && scopes.isNotEmpty()) SettingsSegments("", listOf("Global", "Provider", "Account"), scopeIndex) { scopeIndex = it }
-        }
-        item("activity") { Box(Modifier.ghostReveal(motion, 1)) { SettingsHeading("Activity") } }
-        items(activityFeatures.filter(state::supports), key = { it.name }) { feature ->
-            Box(Modifier.ghostReveal(motion, 2 + activityFeatures.indexOf(feature))) {
-                val scope = scopes.getOrNull(if (scopeEditor) scopeIndex else 2)
-                if (scopeEditor) {
-                    GhostOverrideRow(feature.label, scope?.let { state.scopePolicies[it]?.value(feature) }, editable && scope != null,
-                        subtitle = state.localStatus(feature, feature in state.accountSuppression)) {
-                        if (scope != null) localPolicy(scope, feature, it)
-                    }
-                } else {
-                    val filtered = feature in state.accountSuppression
-                    CompactSettingsRow(feature.label, icon = feature.icon, checked = filtered, enabled = editable && scope != null,
-                        subtitle = state.localStatus(feature, filtered)) {
-                        if (scope != null) localPolicy(scope, feature, !filtered)
-                    }
-                }
-            }
-        }
-        item("visibility") { Box(Modifier.ghostReveal(motion, 5)) { SettingsHeading("Visibility") } }
-        items(visibilityFeatures.filter(state::supports), key = { it.name }) { feature ->
-            val scope = scopes.getOrNull(if (scopeEditor) scopeIndex else 2)
-            val online = feature == PrivacyCapability.LastSeenAndOnline
-            val filtered = if (online) state.requestedOnline.restrictAll else feature in state.accountSuppression
-            val subtitle = if (online) state.serverStatus() else state.localStatus(feature, filtered)
-            Box(Modifier.ghostReveal(motion, 6 + visibilityFeatures.indexOf(feature))) {
-                if (scopeEditor) {
-                    GhostOverrideRow(feature.label, scope?.let { state.scopePolicies[it]?.value(feature) }, editable && scope != null, subtitle) {
-                        if (scope != null) {
-                            if (online) onlineScope(scope, it) else localPolicy(scope, feature, it)
-                        }
-                    }
-                } else CompactSettingsRow(feature.label, icon = feature.icon, checked = filtered, enabled = editable && scope != null,
-                    subtitle = subtitle, highlighted = online && highlightOnline, subtitleLines = 2) {
-                    if (scope != null) {
-                        if (online) onlineScope(scope, !filtered) else localPolicy(scope, feature, !filtered)
-                    }
-                }
-            }
-        }
-        if (onlineSupported) item("provider-rules") {
-            Column(Modifier.ghostReveal(motion, 8), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DefaultAction("Refresh privacy", refresh, Modifier.weight(1f), enabled = !state.busy, compact = true)
-                    DefaultAction("Apply privacy changes", applyPrivacy, Modifier.weight(1f),
-                        enabled = editable && !state.conflict && !state.confirmed, compact = true)
-                }
-                if (state.saved.journal.applied != null || state.saved.journal.pending != null)
-                    DefaultAction("Restore previous managed rules", restore, enabled = editable && !state.conflict, compact = true)
-                if (state.conflict) {
-                    SettingsNote("Provider rules changed. Keeping current rules retains the exclusions already on the server.")
-                    DefaultAction("Keep current server rules", keepCurrent, enabled = editable, compact = true)
-                }
-                SettingsExplanation("Provider privacy", "Online changes require Apply and provider verification. Allow at a scope restores the provider baseline. An Allow contact exception applies when Hide is the default. Contact settings and server rules can differ until changes are applied.")
-            }
-        }
-        if (!onlineSupported && state.error != null) item("refresh") {
-            DefaultAction("Refresh privacy", refresh, enabled = !state.busy, compact = true)
-        }
-        state.error?.let { message -> item("privacy-error") { SettingsNote(message) } }
-        state.serverError?.takeIf { it != state.error }?.let { message -> item("server-error") { SettingsNote(message) } }
-        item("contact-heading") {
-            Column(Modifier.ghostReveal(motion, 9)) {
+        if (exceptionsOpen) {
+            item("exceptions-header") {
+                DefaultAction("Back to Ghost Mode", { feedback(); exceptionsOpen = false }, compact = true)
                 SettingsHeading("Contact exceptions")
+                SettingsNote("Everyone inherits global policies by default.")
                 ComposerControl(VectorIcons.PersonPlus, "Select contacts", { feedback(); pickerOpen = true },
-                    enabled = editable && !overlayVisible && selectedIds.size < 1000, label = "Select contacts", shape = DefaultDesign.controlShape,
-                    modifier = Modifier.fillMaxWidth().height(52.dp))
+                    enabled = editable && !overlayVisible && selectedIds.size < 1000, label = "Select contacts",
+                    shape = DefaultDesign.controlShape, modifier = Modifier.fillMaxWidth().height(52.dp))
                 if (selectedIds.isEmpty()) SettingsNote("No contacts selected")
             }
-        }
-        items(selectedIds, key = { "exception:$it" }) { id ->
-            val contact = contacts[id]
-            ContactDirectoryRow(contact?.name ?: "Unavailable contact", contact?.photo, id, true,
-                status = contact?.username?.let { "@$it" } ?: "Edit privacy policies", compact = true, enabled = editable && !overlayVisible,
-                trailing = { DesignIcon(SettingsIcons.Controls, null, Modifier.size(20.dp), tint = DefaultDesign.colors.secondary) }) {
-                feedback()
-                contactId = id
-                contactOpen = true
+            items(selectedIds, key = { "exception:$it" }) { id ->
+                val contact = contacts[id]
+                ContactDirectoryRow(contact?.name ?: "Unavailable contact", contact?.photo, id, true,
+                    status = contact?.username?.let { "@$it" } ?: "Edit privacy policies", compact = true,
+                    enabled = editable && !overlayVisible,
+                    trailing = { DesignIcon(SettingsIcons.Controls, null, Modifier.size(20.dp), tint = DefaultDesign.colors.secondary) }) {
+                    feedback()
+                    contactId = id
+                    contactOpen = true
+                }
             }
-        }
-        item("privacy-limits") {
-            SettingsExplanation("Privacy limits", "The main switch controls selected-contact defaults. Scoped policies remain independent. Explicit Mark as read still works. Previously suppressed reports stay suppressed. Story and media filters cover supported open reports only. Channel view counters and activity from other clients may still be visible. Protected content can require a report before it opens.")
+        } else {
+            item("master") {
+                CompactSettingsRow("Ghost Mode", icon = SettingsIcons.Ghost, checked = master, enabled = editable,
+                    subtitle = if (state.globalEnabled == null && state.saved.enabled) "Previous contact settings retained" else "All accounts") {
+                    feedback()
+                    enabled(!master)
+                }
+            }
+            item("activity") { Box(Modifier.ghostReveal(motion, 1)) { SettingsHeading("Activity") } }
+            items((activityFeatures + PrivacyCapability.LastSeenAndOnline).filter(state::supports), key = { it.name }) { feature ->
+                val online = feature == PrivacyCapability.LastSeenAndOnline
+                val hidden = if (online) state.requestedOnline.restrictAll else feature in state.accountSuppression
+                val subtitle = when (feature) {
+                    PrivacyCapability.LastSeenAndOnline -> state.serverStatus()
+                    PrivacyCapability.UploadActivity -> "Local upload indicators"
+                    else -> ""
+                }
+                Box(Modifier.ghostReveal(motion, 2)) {
+                    CompactSettingsRow(feature.label, icon = feature.icon, checked = hidden, enabled = editable && master,
+                        subtitle = subtitle, highlighted = online && highlightOnline, subtitleLines = 2) {
+                        if (online) onlineScope(GhostPolicyScope.Global, !hidden) else localPolicy(GhostPolicyScope.Global, feature, !hidden)
+                    }
+                }
+            }
+            item("messages") { SettingsHeading("Messages") }
+            if (state.supports(PrivacyCapability.ReadReporting)) item("read") {
+                val hidden = PrivacyCapability.ReadReporting in state.accountSuppression
+                CompactSettingsRow("Hide read receipts", icon = PrivacyCapability.ReadReporting.icon,
+                    checked = hidden, enabled = editable && master) {
+                    feedback()
+                    localPolicy(GhostPolicyScope.Global, PrivacyCapability.ReadReporting, !hidden)
+                }
+                if (hidden) SettingsSegments("Mark as read", listOf("After sending", "After typing", "Manually"),
+                    state.readMode.ordinal, enabled = editable && master) { if (it != state.readMode.ordinal) { feedback(); readMode(GhostReadMode.entries[it]) } }
+            }
+            item("media") { SettingsHeading("Media") }
+            items(listOf(PrivacyCapability.StoryViewReporting, PrivacyCapability.MediaConsumptionReporting).filter(state::supports),
+                key = { it.name }) { feature ->
+                val hidden = feature in state.accountSuppression
+                CompactSettingsRow(feature.label, icon = feature.icon, checked = hidden, enabled = editable && master,
+                    subtitle = if (state.capabilitySupport[feature] == PrivacySupport.Unverified) "Local filter · live visibility unverified" else "") {
+                    feedback()
+                    localPolicy(GhostPolicyScope.Global, feature, !hidden)
+                }
+            }
+            item("contact-exceptions") {
+                CompactSettingsRow("Contact exceptions", icon = SettingsIcons.Controls, value = selectedIds.size.toString()) {
+                    feedback()
+                    exceptionsOpen = true
+                }
+            }
+            if (onlineSupported) item("provider-rules") {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DefaultAction("Refresh privacy", refresh, Modifier.weight(1f), enabled = !state.busy, compact = true)
+                    if (!state.confirmed && !state.conflict) DefaultAction("Retry online privacy", applyPrivacy, Modifier.weight(1f),
+                        enabled = editable, compact = true)
+                }
+                if (!master && (state.saved.journal.applied != null || state.saved.journal.pending != null))
+                    DefaultAction("Restore previous rules", restore, enabled = editable && !state.conflict, compact = true)
+                if (state.conflict) {
+                    SettingsNote("Telegram privacy rules changed elsewhere.")
+                    DefaultAction("Keep current server rules", keepCurrent, enabled = editable, compact = true)
+                }
+            }
+            state.error?.let { message -> item("privacy-error") { SettingsNote(message) } }
+            state.serverError?.takeIf { it != state.error }?.let { message -> item("server-error") { SettingsNote(message) } }
+            item("privacy-limits") {
+                SettingsNote("Telegram and other clients may still reveal activity. Protected media can require reporting; explicit Mark as read stays available.")
+            }
         }
     }
 
@@ -257,7 +244,7 @@ internal fun SelectiveGhostScreen(
                         online && state.serverFilter(id) == CapabilityStatus.Enabled && state.confirmed -> "Current provider rule · Hidden"
                         online && state.serverFilter(id) == CapabilityStatus.Disabled && state.confirmed -> "Current provider rule · Allowed"
                         online -> state.serverStatus()
-                        !state.saved.enabled && scoped == null && value != null -> "Selected-contact policy paused"
+                        (state.globalEnabled == false || state.globalEnabled == null && !state.saved.enabled) && scoped == null && value != null -> "Selected-contact policy paused"
                         feature == PrivacyCapability.UploadActivity && scoped == null && saved != null && saved.uploading == null &&
                             feature !in saved.inheritedActivity && (saved.legacyRecordingUploads ?: saved.recording) ->
                             "Earlier setting hides recording uploads only"

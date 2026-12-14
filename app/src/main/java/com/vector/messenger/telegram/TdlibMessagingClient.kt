@@ -354,6 +354,10 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
         if (opened && epoch == manager.expressionEpoch) call(request("viewMessages", "chat_id" to chatId,
             "message_ids" to JSONArray(ids), "source" to request("messageSourceChatHistory"), "force_read" to false), owner)
     }
+    override suspend fun reportReadInteraction(chatId: Long, id: Long, origin: com.vector.core.ghost.ReadReportOrigin): Boolean {
+        val owner = account()
+        return owner > 0L && manager.reportReadInteraction(owner, chatId, id, origin)
+    }
     override suspend fun pin(chatId: Long, archived: Boolean, pinned: Boolean) { call(request("toggleChatIsPinned", "chat_list" to list(archived), "chat_id" to chatId, "is_pinned" to pinned)) }
     override suspend fun archive(chatId: Long, archived: Boolean) { call(request("addChatToList", "chat_id" to chatId, "chat_list" to list(archived))) }
     override suspend fun downloadAvatar(fileId: Int): ProfilePhoto = manager.messagingPhoto(call(request("downloadFile", "file_id" to fileId,

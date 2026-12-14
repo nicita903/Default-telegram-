@@ -13,6 +13,27 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessagingRepositoryTest {
+    @Test fun pendingSendReportsOnlyOnSuccessAndDoesNotReplayAcrossReconnect() = runTest {
+        val auth = Auth(); val client = Client().apply { pages[0] = listOf(message(10)) }
+        val repo = SessionChatRepository(auth, client, DemoChatRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        client.event(ChatUpdate.Snapshot(chat().let { it.copy(chat = it.chat.copy(unread = 0)) })); runCurrent()
+        repo.openConversation(-100); runCurrent()
+        repo.send(-100, "pending"); runCurrent()
+        assertTrue(client.receipts.isEmpty())
+        client.event(ChatUpdate.Upsert(message(1002, Delivery.Sent), oldId = 1000)); runCurrent()
+        assertEquals(listOf(10L to com.vector.core.ghost.ReadReportOrigin.AfterSending), client.receipts)
+        client.event(ChatUpdate.Upsert(message(20), isNew = true)); runCurrent()
+        client.sent = message(2000, Delivery.Sending)
+        repo.send(-100, "offline transition"); runCurrent()
+        client.connection.value = ProfileConnection.WaitingForNetwork; runCurrent()
+        client.connection.value = ProfileConnection.Ready; runCurrent()
+        client.event(ChatUpdate.Upsert(message(2002, Delivery.Sent), oldId = 2000)); runCurrent()
+        assertEquals(1, client.receipts.size)
+        repo.enteredText(-100); repo.enteredText(-100); runCurrent()
+        assertEquals(20L to com.vector.core.ghost.ReadReportOrigin.AfterTyping, client.receipts.last())
+        assertEquals(2, client.receipts.size)
+    }
     @Test fun arrivalsSampleTheViewportAndAcceptedSendsCarryTheirOwnTarget() = runTest {
         val auth = Auth()
         val client = Client().apply { pages[0] = listOf(message(10)) }
@@ -66,6 +87,11 @@ class MessagingRepositoryTest {
         override val updates = events.receiveAsFlow()
         override val connection = MutableStateFlow(ProfileConnection.Ready)
         val calls = mutableListOf<String>()
+        val receipts = mutableListOf<Pair<Long, com.vector.core.ghost.ReadReportOrigin>>()
+        override suspend fun reportReadInteraction(chatId: Long, id: Long, origin: com.vector.core.ghost.ReadReportOrigin): Boolean {
+            receipts += id to origin
+            return true
+        }
         val pages = mutableMapOf<Long, List<Message>>()
         var historyGate: CompletableDeferred<Unit>? = null
         var sendGate: CompletableDeferred<Unit>? = null

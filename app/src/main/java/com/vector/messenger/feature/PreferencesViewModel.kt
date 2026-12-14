@@ -44,7 +44,8 @@ class PreferencesViewModel @Inject constructor(
     fun cleanupWallpapers() { viewModelScope.launch { wallpaperFiles.cleanup(appearance.value) } }
     val ghostPreferences = ghost.preferences
     val ghostState = ghost.state
-    fun ghostEnabled(value: Boolean) = ghost.enabled(value)
+    fun ghostEnabled(value: Boolean) = ghost.globalEnabled(value)
+    fun ghostReadMode(mode: com.vector.core.ghost.GhostReadMode) = ghost.readMode(mode)
     fun selectGhost(id: Long) = ghost.select(id)
     fun selectGhostContacts(ids: Set<Long>) = ghost.selectContacts(ids)
     fun removeGhost(id: Long) = ghost.remove(id)

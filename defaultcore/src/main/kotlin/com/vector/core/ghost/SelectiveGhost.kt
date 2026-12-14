@@ -77,7 +77,8 @@ data class GhostState(val authenticated: Boolean = false, val initialized: Boole
     val capabilitySupport:Map<PrivacyCapability,PrivacySupport> = emptyMap(),
     val scopePolicies: Map<GhostPolicyScope, GhostPolicy> = emptyMap(),
     val contactPolicies: Map<Long, GhostPolicy> = emptyMap(),
-    val accountSuppression: Set<PrivacyCapability> = emptySet()) {
+    val accountSuppression: Set<PrivacyCapability> = emptySet(),
+    val globalEnabled: Boolean? = null, val readMode: GhostReadMode = GhostReadMode.AfterSending) {
     override fun toString() = "GhostState(authenticated=$authenticated, initialized=$initialized, busy=$busy, confirmed=$confirmed, conflict=$conflict)"
 }
 fun GhostState.localFilter(userId: Long, recording: Boolean = false): CapabilityStatus =
@@ -132,6 +133,8 @@ interface GhostClient {
     /** peerId: >0 private user, 0 group/channel, -1 unresolved. Cancel always clears activity. */
     fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean)
     fun installReadPolicy(policy: (AccountId, Long) -> Boolean) {}
+    fun installReadInteractionPolicy(policy: (AccountId, Long, ReadReportOrigin) -> Boolean) {}
+    fun refreshActivityPolicy() {}
     /** Target is an opaque provider identifier, not content. Protected/ephemeral requests
      * must be blocked rather than silently bypassing their required reporting semantics. */
     fun installReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision) {}

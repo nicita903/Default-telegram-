@@ -1,6 +1,7 @@
 package com.vector.messenger.feature
 
 import com.vector.core.ghost.GhostActivity
+import com.vector.core.messaging.ConversationBookmark
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -57,8 +58,9 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     private var typingChat: Long? = null
     private var lastTyping = 0L
     private var typingIdle: kotlinx.coroutines.Job? = null
-    fun composing(chatId: Long, text: String) {
+    fun composing(chatId: Long, text: String, enteredText: Boolean = true) {
         if (!status.value.live || text.isBlank()) { stopTyping(chatId); return }
+        if (enteredText && typingChat != chatId) repository.enteredText(chatId)
         if (typingChat != null && typingChat != chatId) stopTyping(typingChat!!)
         val now = android.os.SystemClock.elapsedRealtime()
         if (typingChat != chatId || now - lastTyping >= 4000) {

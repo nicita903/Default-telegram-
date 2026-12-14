@@ -525,7 +525,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             onValueChange = { value ->
                 fileError = null
                 if (editId != null) editDraft = value
-                else { if (draft.text != value.text && !recording && chat?.canSend != false) viewModel.composing(chatId, value.text); draft = value }
+                else {
+                    if (draft.text != value.text && !recording && chat?.canSend != false)
+                        viewModel.composing(chatId, value.text, enteredText = value.text.length >= draft.text.length)
+                    draft = value
+                }
             },
             live = status.live, enabled = ready && (!status.live || chat?.canSend == true),
             busy = busy, recording = recording, editing = editId != null,

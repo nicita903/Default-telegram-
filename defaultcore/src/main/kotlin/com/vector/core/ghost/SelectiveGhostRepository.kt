@@ -33,6 +33,15 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     private var quietJob:Job?=null
     private fun requested():OnlinePrivacyRequest = account?.let {policies.onlineRequest(it,mutable.value.saved.desiredStatus(),client.privacyCapabilities)} ?: OnlinePrivacyRequest()
     private fun journalRequest(journal:PrivacyJournal)=journal.online ?: OnlinePrivacyRequest(restrictedUsers=journal.target)
+    private fun effectiveSelection(saved: GhostSaved): GhostSaved =
+        if (policies.settings.value[GhostPolicyScope.Global]?.master == true && !saved.enabled) saved.copy(enabled = true) else saved
+
+    private fun mayReportRead(identity: AccountId, peer: Long, origin: ReadReportOrigin): Boolean {
+        val current = mutable.value
+        return identity == account && current.authenticated && current.initialized && peer >= 0L &&
+            policies.allowsReadReporting(identity, peer.takeIf { it > 0L }?.let { CoreUserId(identity, it.toString()) }, origin,
+                client.privacyCapabilities, effectiveSelection(current.saved).let { it.contacts[peer]?.readReporting?.takeIf { _ -> it.enabled } })
+    }
 
     init {
         client.installReportPolicy {identity,peer,feature,target,protected ->
@@ -46,7 +55,8 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                 // Shared ledger covers overlaps between consumption/viewing capabilities too.
                 val wasSuppressed=target in suppressedReports
                 val contact=peer.takeIf {it>0L}?.let {CoreUserId(identity,it.toString())}
-                val legacy=current.saved.contacts[peer]?.takeIf {current.saved.enabled}?.let {when(feature){
+                val selection = effectiveSelection(current.saved)
+                val legacy=selection.contacts[peer]?.takeIf {selection.enabled}?.let {when(feature){
                     PrivacyCapability.StoryViewReporting->it.storyViews
                     PrivacyCapability.MediaConsumptionReporting->it.mediaConsumption
                     PrivacyCapability.MediaViewingActivity->it.mediaViewing
@@ -81,15 +91,10 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             else if (identity != account ||
                 !current.authenticated || !current.initialized || peer < 0L) false
             else policies.allows(identity, peer.takeIf { it > 0L }?.let { CoreUserId(identity, it.toString()) },
-                action, client.privacyCapabilities, current.saved.contactOverride(peer, action))
+                action, client.privacyCapabilities, effectiveSelection(current.saved).contactOverride(peer, action))
         }
-        client.installReadPolicy { identity, peer ->
-            val current = mutable.value
-            identity == account && current.authenticated && current.initialized && peer >= 0L &&
-                policies.allowsReadReporting(identity, peer.takeIf { it > 0L }?.let { CoreUserId(identity, it.toString()) },
-                    ReadReportOrigin.Automatic, client.privacyCapabilities,
-                    current.saved.contacts[peer]?.readReporting?.takeIf { current.saved.enabled })
-        }
+        client.installReadPolicy { identity, peer -> mayReportRead(identity, peer, ReadReportOrigin.Automatic) }
+        client.installReadInteractionPolicy(::mayReportRead)
         scope.launch {
             authentication.state.map { it.step == AuthStep.Ready }.distinctUntilChanged().collectLatest { ready ->
                 generation++; account = null; currentRules = null; contactVersions.clear(); contactCache.clear(); contactPublication = null; contactRevision = 0
@@ -124,7 +129,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                             } }
                         }
                         initialize()
-                        launch { policies.settings.collect { if (!mutable.value.busy) reconcileDisplay() } }
+                        launch { policies.settings.collect { client.refreshActivityPolicy(); if (!mutable.value.busy) reconcileDisplay() } }
                         awaitCancellation()
                     } finally { sessionScope = null }
                 }
@@ -144,11 +149,14 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             policies.prepare(id)
             currentCoroutineContext().ensureActive()
             mutable.update { it.copy(saved = saved, initialized = true) }
+            client.refreshActivityPolicy()
             try { val contacts = clientContacts(); mutable.update { it.copy(contacts = contacts, contactsLoaded = true) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutable.update { it.copy(error = "Unable to load Telegram contacts. Refresh to retry.") } }
             try {
-                if (PrivacyCapability.LastSeenAndOnline in client.privacyCapabilities) { readRules(); reconcilePending(id) }
+                if (PrivacyCapability.LastSeenAndOnline in client.privacyCapabilities) {
+                    readRules(); reconcilePending(id); syncGlobalOnline()
+                }
                 reconcileDisplay()
             }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -184,6 +192,8 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val identity = account
         val accountScope = identity?.let { GhostPolicyScope.Account(it) }
         val records = policies.settings.value
+        val global = records[GhostPolicyScope.Global]
+        val selection = effectiveSelection(state.saved)
         val scopePolicies = if (identity == null) emptyMap() else listOf(
             GhostPolicyScope.Global, GhostPolicyScope.Provider(identity.providerId), GhostPolicyScope.Account(identity)
         ).associateWith { records[it]?.policy ?: GhostPolicy() }
@@ -199,13 +209,13 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             val suppressed = listOf(GhostActivity.Typing, GhostActivity.RecordingVoice, GhostActivity.Uploading).mapNotNull { activity ->
                 val feature = requireNotNull(activity.capability)
                 feature.takeIf {
-                    policies.suppresses(identity, contact, feature, client.privacyCapabilities, state.saved.contactOverride(id, activity))
+                    policies.suppresses(identity, contact, feature, client.privacyCapabilities, selection.contactOverride(id, activity))
                 }
             }.toSet()
             val reads=if(policies.allowsReadReporting(identity, contact, ReadReportOrigin.Automatic, client.privacyCapabilities,
-                state.saved.contacts[id]?.readReporting?.takeIf {state.saved.enabled}))suppressed else suppressed+PrivacyCapability.ReadReporting
+                selection.contacts[id]?.readReporting?.takeIf {selection.enabled}))suppressed else suppressed+PrivacyCapability.ReadReporting
             reads+listOf(PrivacyCapability.StoryViewReporting,PrivacyCapability.MediaConsumptionReporting,PrivacyCapability.MediaViewingActivity).filter {feature ->
-                val legacy=state.saved.contacts[id]?.takeIf {state.saved.enabled}?.let {when(feature){PrivacyCapability.StoryViewReporting->it.storyViews;PrivacyCapability.MediaConsumptionReporting->it.mediaConsumption;else->it.mediaViewing}}
+                val legacy=selection.contacts[id]?.takeIf {selection.enabled}?.let {when(feature){PrivacyCapability.StoryViewReporting->it.storyViews;PrivacyCapability.MediaConsumptionReporting->it.mediaConsumption;else->it.mediaViewing}}
                 policies.suppresses(identity,contact,feature,client.privacyCapabilities,legacy)
             }
         }
@@ -217,6 +227,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         mutable.value = state.copy(serverLoaded = rules != null, conflict = conflict, suppressedActivity = activity,
             requestedOnline=requested,confirmedRules=rules,accountId=identity,
             scopePolicies = scopePolicies, contactPolicies = contactPolicies, accountSuppression = accountSuppression,
+            globalEnabled = global?.master, readMode = global?.readMode ?: GhostReadMode.AfterSending,
             onlineOverrides=policies.settings.value.mapValues {it.value.policy.online},onlineStatus=when {
                 !supported->CapabilityStatus.Unsupported
                 state.operation==GhostOperation.Applying->CapabilityStatus.Applying
@@ -254,6 +265,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         if (saved == mutable.value.saved) return
         store.saveSelection(id, saved); currentCoroutineContext().ensureActive()
         mutable.update { it.copy(saved = saved) }
+        client.refreshActivityPolicy()
     }
     private fun operation(requireInitialized: Boolean = true, kind: GhostOperation = GhostOperation.Saving, block: suspend () -> Unit) {
         if (!mutable.value.authenticated || mutable.value.busy || (requireInitialized && !mutable.value.initialized) || !requests.tryLock()) return
@@ -273,11 +285,28 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         }
     }
     override fun enabled(value: Boolean) = operation { persist(mutable.value.saved.copy(enabled = value)) }
+    override fun globalEnabled(value: Boolean) = operation {
+        policies.setMaster(value)
+        syncGlobalOnline()
+    }
+    override fun readMode(mode: GhostReadMode) = operation { policies.setReadMode(mode) }
+
+    private suspend fun syncGlobalOnline() {
+        if (policies.settings.value[GhostPolicyScope.Global]?.master == null ||
+            PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities) return
+        val journal = mutable.value.saved.journal
+        val desired = requested()
+        if (journal.pending == null && journalRequest(journal) != desired) {
+            mutable.update { it.copy(confirmed = false, onlineStatus = CapabilityStatus.Applying) }
+            updateStatus(false)
+        }
+    }
     override fun onlinePolicy(scope:GhostPolicyScope,value:Boolean?)=operation {
         val identity=account ?: return@operation
         if(PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities)return@operation
         require(when(scope){GhostPolicyScope.Global->true;is GhostPolicyScope.Provider->scope.id==identity.providerId;is GhostPolicyScope.Account->scope.id==identity})
         policies.setOnline(scope,value)
+        if (scope == GhostPolicyScope.Global) syncGlobalOnline()
     }
     override fun onlineContact(userId:Long,value:Boolean?)=operation {
         val identity=account ?: return@operation
@@ -286,6 +315,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         if(PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities)return@operation
         if (value == null && contact.status) persist(saved.copy(contacts = saved.contacts + (userId to contact.copy(status = false))))
         policies.setContactOnline(CoreUserId(identity,userId.toString()),value)
+        syncGlobalOnline()
     }
     override fun localPolicy(scope: GhostPolicyScope, feature: PrivacyCapability, value: Boolean?) = operation {
         val identity = account ?: return@operation
@@ -309,12 +339,17 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val saved = mutable.value.saved
         val additions = mutable.value.contacts.asSequence().map { it.id }
             .filter { it in userIds && it !in saved.contacts }.take(1000 - saved.contacts.size)
-            .associateWith { ContactPrivacy(uploading = false) }
+            .associateWith {
+                if (policies.settings.value[GhostPolicyScope.Global]?.master != null)
+                    ContactPrivacy(inheritedActivity = setOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity))
+                else ContactPrivacy(uploading = false)
+            }
         if (additions.isNotEmpty()) persist(saved.copy(contacts = saved.contacts + additions))
     }
     override fun remove(userId: Long) = operation {
         account?.let { policies.setContact(CoreUserId(it, userId.toString()), null) }
         persist(mutable.value.saved.copy(contacts = mutable.value.saved.contacts - userId))
+        syncGlobalOnline()
     }
     override fun policy(userId: Long, value: ContactPrivacy) = operation {
         if (userId !in mutable.value.saved.contacts) return@operation
@@ -348,33 +383,34 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     }
     override fun applyPrivacy() = applyStatus(false)
     override fun restorePrivacy() = applyStatus(true)
-    private fun applyStatus(restore:Boolean) = operation(kind = GhostOperation.Applying) {
-        if(PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities){mutable.update {it.copy(error="This provider does not support Last Seen & Online controls.")};return@operation}
-        val id = account ?: return@operation
+    private fun applyStatus(restore:Boolean) = operation(kind = GhostOperation.Applying) { updateStatus(restore) }
+    private suspend fun updateStatus(restore: Boolean) {
+        if(PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities){mutable.update {it.copy(error="This provider does not support Last Seen & Online controls.")};return}
+        val id = account ?: return
         val observed = readRules()
         reconcilePending(id)
         val saved = mutable.value.saved
         val journal = saved.journal
         if (journal.pending != null || (journal.applied != null && journal.applied != observed)) {
-            mutable.update { it.copy(conflict = true, confirmed = false, error = "Telegram rules changed. No rules were overwritten. Review the current rules before continuing.") }; return@operation
+            mutable.update { it.copy(conflict = true, confirmed = false, error = "Telegram rules changed. No rules were overwritten. Review the current rules before continuing.") }; return
         }
         // A baseline without a confirmed managed write owns nothing. Rebase a failed
         // first attempt on current rules, never on a stale pre-failure snapshot.
         val baseline = journal.baseline?.takeIf {journal.applied!=null} ?: observed
         val desired=if(restore)OnlinePrivacyRequest() else requested()
         val proposed = try {if(!desired.managed || (!desired.restrictAll && desired.allowedUsers.isEmpty() && excludesRequested(baseline,desired.restrictedUsers)))baseline else client.statusRules(baseline,desired)} catch (_: IllegalArgumentException) {
-            mutable.update { it.copy(error = "Telegram's 1,000 user-exception limit would be exceeded.") }; return@operation
+            mutable.update { it.copy(error = "Telegram's 1,000 user-exception limit would be exceeded.") }; return
         }
         if (proposed != observed) {
             val restoring= !desired.managed
             val attempt = PrivacyAttempt(observed, proposed, desired.restrictedUsers,desired,restoring)
             persist(saved.copy(journal = journal.copy(baseline = baseline, pending = attempt)))
             // Recheck the most recently received update before replacing this account-wide setting.
-            if (readRules() != observed) { mutable.update { it.copy(conflict = true, confirmed = false,error="Privacy changed before apply. No rules were overwritten.") }; return@operation }
+            if (readRules() != observed) { mutable.update { it.copy(conflict = true, confirmed = false,error="Privacy changed before apply. No rules were overwritten.") }; return }
             client.setRules(id,proposed)
             val confirmed = readRules()
             if ((restoring && confirmed!=proposed) || (!restoring && !client.statusRulesMatch(proposed,confirmed,desired))) {
-                mutable.update { it.copy(conflict = true, confirmed = false, error = "Telegram privacy changes could not be confirmed. Refresh to review.") }; return@operation
+                mutable.update { it.copy(conflict = true, confirmed = false, error = "Telegram privacy changes could not be confirmed. Refresh to review.") }; return
             }
         }
         val applied = currentRules ?: observed
@@ -383,8 +419,13 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     }
     override fun useCurrentRules() = operation(kind = GhostOperation.Loading) {
         // Explicit conflict recovery keeps all current server rules. It never guesses ownership of exceptions.
-        readRules()
-        persist(mutable.value.saved.copy(journal = PrivacyJournal()))
+        val observed = readRules()
+        val desired = requested()
+        val keep = if (policies.settings.value[GhostPolicyScope.Global]?.master == true && desired.managed) {
+            // Remember this explicit choice so startup does not reapply a rejected change.
+            PrivacyJournal(baseline = observed, applied = observed, target = desired.restrictedUsers, online = desired)
+        } else PrivacyJournal()
+        persist(mutable.value.saved.copy(journal = keep))
         mutable.update { it.copy(error = "Current Telegram rules kept. Existing exclusions remain; Apply only adds your selected exclusions.") }
     }
     override fun sendAction(chatId: Long, action: GhostActivity) {

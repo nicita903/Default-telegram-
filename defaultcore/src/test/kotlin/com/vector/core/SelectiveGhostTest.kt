@@ -14,6 +14,43 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SelectiveGhostTest {
+    @Test fun globalMasterAppliesWithoutContactsAndSurvivesAccountSwitchAndRestart() = runTest {
+        val auth = Auth(); val store = Store(); val client = Client(allow)
+        val first = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent(); first.globalEnabled(true); runCurrent()
+        assertTrue(first.state.value.saved.contacts.isEmpty())
+        assertFalse(client.actionPolicy(10, GhostActivity.Uploading))
+        assertFalse(client.actionPolicy(0, GhostActivity.UploadingRecording))
+        auth.ready(false); runCurrent(); client.account = 2; auth.ready(true); runCurrent()
+        assertFalse(client.actionPolicy(11, GhostActivity.Typing))
+        first.select(11); runCurrent()
+        first.localPolicy(GhostPolicyScope.Global, PrivacyCapability.UploadActivity, false); runCurrent()
+        assertTrue(client.actionPolicy(11, GhostActivity.UploadingRecording))
+        assertFalse(client.actionPolicy(11, GhostActivity.RecordingVoice))
+        first.globalEnabled(false); runCurrent()
+        assertTrue(client.actionPolicy(11, GhostActivity.Uploading))
+        val restarted = GhostPolicies(store)
+        val account = AccountId(client.providerId, "2")
+        restarted.prepare(account)
+        assertTrue(restarted.allows(account, null, GhostActivity.Uploading, client.privacyCapabilities))
+    }
+
+    @Test fun readModesNeverAllowViewportReportingAndKeepExplicitReadAvailable() = runTest {
+        val store = Store(); val policies = GhostPolicies(store)
+        val account = AccountId(ProviderId("fixture"), "1")
+        val supported = setOf(PrivacyCapability.ReadReporting)
+        policies.prepare(account); policies.setMaster(true)
+        fun allows(origin: ReadReportOrigin) = policies.allowsReadReporting(account, null, origin, supported)
+        assertTrue(allows(ReadReportOrigin.AfterSending)); assertFalse(allows(ReadReportOrigin.AfterTyping))
+        for (mode in GhostReadMode.entries) {
+            policies.setReadMode(mode)
+            assertFalse(allows(ReadReportOrigin.Automatic)); assertTrue(allows(ReadReportOrigin.Explicit))
+            assertEquals(mode != GhostReadMode.Manually, allows(ReadReportOrigin.AfterSending))
+            assertEquals(mode == GhostReadMode.AfterTyping, allows(ReadReportOrigin.AfterTyping))
+        }
+        policies.setMaster(false)
+        assertTrue(allows(ReadReportOrigin.Automatic)); assertFalse(allows(ReadReportOrigin.AfterSending))
+    }
     @Test fun batchSelectionAndInheritRespectScopedDefaultsWithoutChangingServerRules() = runTest {
         val auth = Auth()
         val client = Client(allow)

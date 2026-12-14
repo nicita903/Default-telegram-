@@ -80,6 +80,7 @@ interface TelegramMessagingClient {
     suspend fun openChat(chatId: Long)
     suspend fun closeChat(chatId: Long)
     suspend fun view(chatId: Long, ids: List<Long>)
+    suspend fun reportReadInteraction(chatId: Long, id: Long, origin: com.vector.core.ghost.ReadReportOrigin): Boolean = false
     suspend fun pin(chatId: Long, archived: Boolean, pinned: Boolean)
     suspend fun archive(chatId: Long, archived: Boolean)
     suspend fun downloadAvatar(fileId: Int): ProfilePhoto

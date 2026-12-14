@@ -24,14 +24,16 @@ class TelegramProvider(
     private val reducerDispatcher: CoroutineDispatcher = Dispatchers.Main.immediate,
     private val projectionDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val mediaState: (() -> StateFlow<MediaState>)? = null,
+    private val publicDiscovery: (suspend (Long, String) -> CoreResult<List<TelegramPublicMatch>>)? = null,
 ) : MessagingProvider, TextMessaging, MessageEditing, MessageDeletion, MessageReactions, ConversationCommands,
-    MessageForwarding, PhotoMessaging, ExpressionMessaging, VoiceMessaging, VideoNoteMessaging, UploadOperations, HistoryOperations {
+    MessageForwarding, PhotoMessaging, ExpressionMessaging, VoiceMessaging, VideoNoteMessaging, UploadOperations, HistoryOperations, PublicChatDiscovery {
     override val providerId = TelegramIds.provider
     override val privacyCapabilities = TelegramPrivacyCapabilities
     override val capabilities = ProviderCapabilities(setOf(CoreCapability.Text, CoreCapability.Editing,
         CoreCapability.Deletion, CoreCapability.DeleteForEveryone, CoreCapability.Reactions, CoreCapability.History, CoreCapability.ReadReceipts,
         CoreCapability.Forwarding, CoreCapability.Photos, CoreCapability.Stickers, CoreCapability.Animations, CoreCapability.CustomEmoji,
-        CoreCapability.FormattedText, CoreCapability.InlineResults, CoreCapability.VoiceMessages, CoreCapability.VideoNotes, CoreCapability.UploadCancellation))
+        CoreCapability.FormattedText, CoreCapability.InlineResults, CoreCapability.VoiceMessages, CoreCapability.VideoNotes, CoreCapability.UploadCancellation) +
+        if (publicDiscovery != null) setOf(CoreCapability.PublicDiscovery) else emptySet())
     override val connection = combine(authentication.state, transportConnection) { auth, connection ->
         when {
             auth.step is AuthStep.SetupRequired || auth.step is AuthStep.Unsupported -> ProviderConnectionState.Unavailable
@@ -97,6 +99,20 @@ class TelegramProvider(
     fun currentAccount(): AccountId? = accountIds.value?.takeIf {
         authentication.state.value.step == AuthStep.Ready && repository.status.value.live
     }?.let(TelegramIds::account)
+
+    override suspend fun discover(account: AccountId, query: String): CoreResult<List<PublicChatMatch>> {
+        val lookup = publicDiscovery ?: return CoreResult.Failure(ProviderError.UnsupportedOperation)
+        if (currentAccount() != account) return CoreResult.Failure(ProviderError.AccountUnavailable)
+        val owner = accountIds.value ?: return CoreResult.Failure(ProviderError.AccountUnavailable)
+        val session = repository.status.value.session
+        val result = lookup(owner, query)
+        if (currentAccount() != account || repository.status.value.session != session)
+            return CoreResult.Failure(ProviderError.AccountUnavailable)
+        return when (result) {
+            is CoreResult.Failure -> result
+            is CoreResult.Success -> CoreResult.Success(result.value.map { PublicChatMatch(it.chat.toCore(account), it.username) })
+        }
+    }
 
     private suspend fun <T> guarded(chat: CoreChatId, block: suspend (Long) -> CoreResult<T>): CoreResult<T> = withContext(reducerDispatcher) {
         if (currentAccount() != chat.accountId) return@withContext CoreResult.Failure(ProviderError.AccountUnavailable)

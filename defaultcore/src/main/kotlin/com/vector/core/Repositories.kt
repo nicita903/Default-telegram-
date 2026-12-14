@@ -43,6 +43,7 @@ interface ChatRepository {
     fun loadNewer(chatId: Long) {}
     fun loadAnchor(chatId: Long, messageId: Long) {}
     fun viewMessages(chatId: Long, messageIds: List<Long>) {}
+    fun enteredText(chatId: Long) {}
     fun retry(chatId: Long, messageId: Long) {}
     fun deleteLocalCopy(chatId: Long, messageId: Long) {}
     fun avatar(chatId: Long) {}
@@ -70,6 +71,8 @@ interface GhostRepository {
     fun update(contactId: Long, preferences: GhostPreferences)
     val state: StateFlow<com.vector.core.ghost.GhostState> get() = DefaultGhostState.state
     fun enabled(value: Boolean) {}
+    fun globalEnabled(value: Boolean) {}
+    fun readMode(mode: com.vector.core.ghost.GhostReadMode) {}
     fun select(userId: Long) {}
     fun selectContacts(userIds: Set<Long>) {}
     fun remove(userId: Long) {}

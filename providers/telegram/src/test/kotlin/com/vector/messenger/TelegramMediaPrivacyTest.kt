@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class TelegramMediaPrivacyTest {
+    @Test fun nativeUploadRuleDistinguishesFileAndRecordingPoliciesAndUsesChatIds() {
+        val chats = mapOf(-305L to 12L, 19L to 19L, -400L to 0L)
+        val encoded = telegramNativeUploadPolicy(chats) { peer, action ->
+            if (action == GhostActivity.UploadingRecording) peer != 12L else peer == 19L
+        }
+        assertEquals("1,19,;0,-305,", encoded)
+        assertEquals("1,,;1,,", telegramNativeUploadPolicy(emptyMap()) { _, _ -> false })
+    }
     @Test fun contentReportsAreClassifiedWithoutAffectingTransferOrSyncRequests() {
         for (type in listOf("messageVoiceNote", "messageVideoNote"))
             assertEquals(PrivacyCapability.MediaConsumptionReporting, telegramContentReportCapability(type))

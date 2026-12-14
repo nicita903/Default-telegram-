@@ -29,11 +29,16 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.ChatKind
 import com.vector.core.Message
+import com.vector.core.Chat
+import com.vector.core.messaging.*
+import com.vector.core.provider.CoreResult
+import com.vector.core.provider.ProviderError
+import com.vector.messenger.telegram.provider.TelegramChatData
 import com.vector.messenger.design.*
 import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
-private val ChatSearchChoices = listOf("All", "People", "Groups", "Messages")
+private val ChatSearchChoices = ChatSearchFilter.entries.map { it.name }
 
 internal fun matchesSearchMessage(message: Message, query: String): Boolean {
     val term = query.trim()
@@ -44,7 +49,8 @@ internal fun matchesSearchMessage(message: Message, query: String): Boolean {
 
 @Composable
 internal fun SearchWorkspace(viewModel: SearchViewModel, scope: SearchScope, onOpen: (Long) -> Unit,
-    listState: LazyListState, onMusic: () -> Unit) {
+    listState: LazyListState, onMusic: () -> Unit, publicEnabled: Boolean = true,
+    onDiscovered: (Chat) -> Unit = { onOpen(it.id) }) {
     val query by viewModel.query(scope).collectAsStateWithLifecycle()
     var previousQuery by rememberSaveable { mutableStateOf(query) }
     if (previousQuery != query) {
@@ -55,14 +61,15 @@ internal fun SearchWorkspace(viewModel: SearchViewModel, scope: SearchScope, onO
     }
     Column(Modifier.fillMaxSize()) {
         when (scope) {
-            SearchScope.Chats -> ChatSearchResults(viewModel, query, listState, onOpen)
+            SearchScope.Chats -> ChatSearchResults(viewModel, query, listState, onOpen, publicEnabled, onDiscovered)
             SearchScope.Music -> MusicSearchResults(viewModel, query, listState, onMusic)
         }
     }
 }
 
 @Composable
-private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listState: LazyListState, onOpen: (Long) -> Unit) {
+private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listState: LazyListState, onOpen: (Long) -> Unit,
+    publicEnabled: Boolean, onDiscovered: (Chat) -> Unit) {
     val chats by viewModel.chats.collectAsStateWithLifecycle()
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val recents by viewModel.recents.collectAsStateWithLifecycle()
@@ -72,15 +79,29 @@ private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listSta
         in ChatSearchChoices -> savedCategory
         else -> "All"
     }
+    val filter = ChatSearchFilter.valueOf(category)
     val haptic = LocalHapticFeedback.current
     val haptics = LocalAppearance.current.haptics
-    val matchingChats = remember(chats, query, category) { chats.filter { chat ->
-        chat.title.contains(query.trim(), true) && when (category) {
-            "People" -> chat.kind == ChatKind.Contact
-            "Groups" -> chat.kind == ChatKind.Group
-            else -> category == "All"
-        }
-    } }
+    val status by viewModel.status.collectAsStateWithLifecycle()
+    val owner by viewModel.discoveryAccount.collectAsStateWithLifecycle(null)
+    val term = query.trim()
+    val request = owner?.takeIf { status.live && publicEnabled && category != "Messages" && term.isNotEmpty() }
+        ?.let { PublicDiscoveryRequest(it, status.session, term) }
+    val latestRequest by rememberUpdatedState(request)
+    val discovery by remember(viewModel) { viewModel.publicMatches(snapshotFlow { latestRequest }) }
+        .collectAsStateWithLifecycle(PublicDiscoveryState())
+    val current = discovery.takeIf { request != null && it.request == request }
+    val remote = (current?.result as? CoreResult.Success)?.value.orEmpty()
+    val matches = remember(chats, term, filter, remote) {
+        val local = chats.filter { it.title.contains(term.removePrefix("@"), true) && filter.shows(it.kind) }
+        val localById = chats.associateBy(Chat::id)
+        val public = remote.mapNotNull { item ->
+            val chat = (item.chat.providerData as? TelegramChatData)?.value ?: return@mapNotNull null
+            (localById[chat.id] ?: chat).takeIf { filter.shows(it.kind) }?.let { it.id to (it to item) }
+        }.toMap()
+        mergePublicDiscoveryRows(local, public.values.map { it.first }, Chat::id) to public
+    }
+    val (matchingChats, publicById) = matches
     val matchingMessages = remember(messages, query, category) {
         if (category == "All" || category == "Messages") messages.filter { matchesSearchMessage(it, query) }
         else emptyList()
@@ -113,7 +134,16 @@ private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listSta
             }
         }
         items(matchingChats, key = { "chat:${it.id}" }, contentType = { "search_chat" }) { chat ->
-            SearchResultRow(chat.title, if (chat.kind == ChatKind.Contact) "Person · ${chat.preview}" else "${chat.kind} · ${chat.preview}", avatar = chat.title, avatarPhoto = chat.photo, avatarId = chat.userId ?: chat.id, avatarUser = chat.userId != null) { viewModel.rememberQuery(query); onOpen(chat.id) }
+            val hit = publicById[chat.id]?.second
+            val label = if (chat.kind == ChatKind.Contact) "Person" else chat.kind.name
+            val detail = hit?.username?.let { "@$it" } ?: chat.preview
+            SearchResultRow(chat.title, listOf(label, detail).filter(String::isNotBlank).joinToString(" · "),
+                avatar = chat.title, avatarPhoto = chat.photo, avatarId = chat.userId ?: chat.id, avatarUser = chat.userId != null) {
+                if (hit == null || request != null && viewModel.isCurrent(request)) {
+                    viewModel.rememberQuery(query)
+                    if (hit == null) onOpen(chat.id) else onDiscovered(chat)
+                }
+            }
         }
         items(matchingMessages, key = { "message:${it.chatId}:${it.id}" }, contentType = { "search_message" }) { message ->
             val title = message.text.ifBlank {
@@ -122,7 +152,16 @@ private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listSta
             }
             SearchResultRow(title, chats.find { it.id == message.chatId }?.title.orEmpty(), VectorIcons.Chat) { viewModel.rememberQuery(query); onOpen(message.chatId) }
         }
-        if (matchingChats.isEmpty() && matchingMessages.isEmpty()) item {
+        val error = (current?.result as? CoreResult.Failure)?.error
+        if (request != null && (current == null || current.loading)) item { SearchCaption("Searching public chats…") }
+        else if (error != null) item { SearchCaption(when (error) {
+            ProviderError.InvalidIdentity -> "Enter a valid public username or t.me link."
+            ProviderError.NetworkUnavailable -> "Public search is unavailable offline."
+            ProviderError.RateLimited -> "Telegram limited public search. Try again shortly."
+            ProviderError.AccountUnavailable, ProviderError.AuthenticationRequired -> "Public search requires an active account."
+            else -> "Public search could not finish. Try again shortly."
+        }) }
+        else if (matchingChats.isEmpty() && matchingMessages.isEmpty()) item {
             SearchCaption(if (query.isNotBlank()) "No results" else when (category) {
                 "Messages" -> "Enter a search term"
                 "Groups" -> "No groups"

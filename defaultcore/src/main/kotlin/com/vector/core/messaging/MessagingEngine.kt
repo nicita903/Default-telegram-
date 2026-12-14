@@ -32,6 +32,14 @@ class MessagingEngine(
     fun observeChats(account: AccountId): Flow<List<CoreChat>> = registry.providers.flatMapLatest { providers ->
         providers[account.providerId]?.observeChats(account) ?: flowOf(emptyList())
     }.let(diagnostics::observe)
+    suspend fun discoverPublicChats(account: AccountId, query: String): CoreResult<List<PublicChatMatch>> =
+        route(account, CoreCapability.PublicDiscovery) { provider ->
+            val discovery = provider as? PublicChatDiscovery ?: return@route failure(ProviderError.UnsupportedOperation)
+            when (val result = discovery.discover(account, query)) {
+                is CoreResult.Failure -> result
+                is CoreResult.Success -> CoreResult.Success(result.value.filter { it.chat.accountId == account }.distinctBy { it.chat.id })
+            }
+        }
     fun observeMessages(chat: CoreChatId): Flow<List<CoreMessage>> = registry.providers.flatMapLatest { providers ->
         providers[chat.accountId.providerId]?.observeMessages(chat) ?: flowOf(emptyList())
     }.let(diagnostics::observe)

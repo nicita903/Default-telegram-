@@ -26,11 +26,12 @@ object RepositoryModule {
         client: com.vector.messenger.telegram.TdlibClientManager, scope: kotlinx.coroutines.CoroutineScope,
         archive: com.vector.messenger.feature.antidelete.AntiDeleteStore): com.vector.core.messaging.SessionChatRepository =
         com.vector.core.messaging.SessionChatRepository(authentication, com.vector.messenger.telegram.TdlibMessagingClient(client, archive = archive), DemoChatRepository(), scope) { event -> com.vector.messenger.telegram.SessionDiagnostics.mark(context, event) }
-    @Provides @Singleton fun telegramProvider(source: com.vector.core.messaging.SessionChatRepository,
+    @Provides @Singleton internal fun telegramProvider(source: com.vector.core.messaging.SessionChatRepository,
         client: com.vector.messenger.telegram.TdlibClientManager, authentication: com.vector.core.auth.AuthenticationRepository,
         profile: com.vector.core.profile.ProfileRepository, diagnostics: com.vector.core.messaging.CoreDiagnostics, media: dagger.Lazy<com.vector.core.media.MediaRepository>,
-        scope: kotlinx.coroutines.CoroutineScope) = com.vector.messenger.telegram.provider.TelegramProvider(
-            source, authentication, client.coreAccount, client.connection, profile.state, scope, diagnostics, mediaState = { media.get().state })
+        scope: kotlinx.coroutines.CoroutineScope, discovery: com.vector.messenger.telegram.TdlibPublicDiscovery) =
+        com.vector.messenger.telegram.provider.TelegramProvider(source, authentication, client.coreAccount, client.connection,
+            profile.state, scope, diagnostics, mediaState = { media.get().state }, publicDiscovery = discovery::search)
     @Provides @Singleton fun coreDiagnostics() = com.vector.core.messaging.CoreDiagnostics()
     @Provides @Singleton fun providerRegistry(telegram: com.vector.messenger.telegram.provider.TelegramProvider) =
         com.vector.core.provider.ProviderRegistry(listOf(telegram))

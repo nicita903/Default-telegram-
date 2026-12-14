@@ -159,6 +159,7 @@ private fun JSONObject.decodePolicy() = GhostPolicy(optionalBoolean("typing"), o
     optionalBoolean("uploading"), optionalBoolean("readReporting"),optionalBoolean("online"),optionalBoolean("storyViews"),optionalBoolean("mediaConsumption"),optionalBoolean("mediaViewing"))
 
 private fun encodePolicyRecord(record: GhostPolicyRecord) = JSONObject().put("policy", record.policy.encode())
+    .put("master", record.master ?: JSONObject.NULL).put("readMode", record.readMode.name)
     .put("contacts", JSONObject().apply { record.contacts.forEach { (id, policy) -> put(id, policy.encode()) } })
 
 private fun decodePolicyRecord(json: JSONObject, accountScoped: Boolean): GhostPolicyRecord {
@@ -167,5 +168,7 @@ private fun decodePolicyRecord(json: JSONObject, accountScoped: Boolean): GhostP
     return GhostPolicyRecord(json.getJSONObject("policy").decodePolicy(), contacts.keys().asSequence().associateWith {
         require(it.isNotEmpty())
         contacts.getJSONObject(it).decodePolicy()
+    }, json.optionalBoolean("master"), json.optString("readMode").let { name ->
+        GhostReadMode.entries.firstOrNull { it.name == name } ?: GhostReadMode.AfterSending
     })
 }

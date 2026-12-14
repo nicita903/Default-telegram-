@@ -21,11 +21,12 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
     extras: List<ChatMenuEntry> = emptyList(), preview: (@Composable () -> Unit)? = null, origin: androidx.compose.ui.geometry.Rect? = null, released: () -> Unit = {}) {
     var data by remember(chat.id) { mutableStateOf<ChatContextActions?>(null) }
     var working by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember(chat.id) { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf<String?>(null) }
     var report by remember { mutableStateOf<JSONObject?>(null) }; var reportText by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope(); val client = vm.expressions
     LaunchedEffect(visible,chat.id) {
-        if (visible) { data = null; error = null
+        if (visible) { data = null; error = null; notice = null
             try { data = client?.chatContext(chat.id) }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = "Some Telegram actions are unavailable. Reopen to retry." }
@@ -37,9 +38,11 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
         working = true; error = null
         scope.launch {
             try {
-                if (operation == "mute") vm.contactLibrary?.mute(chat.id,d.owner,!d.muted) ?: throw IllegalStateException("Unavailable")
-                else c.chatOperation(chat.id,d.owner,operation)
-                dismiss()
+                val outcome = if (operation == "mute") {
+                    vm.contactLibrary?.mute(chat.id,d.owner,!d.muted) ?: throw IllegalStateException("Unavailable")
+                    null
+                } else c.chatOperation(chat.id,d.owner,operation)
+                if (outcome == null) dismiss() else notice = outcome
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { error = "Telegram did not confirm this action. Check the conversation before retrying." }
             finally { working = false; confirm = null }
@@ -73,11 +76,14 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
                 MenuAction("Delete conversation",Icons.Default.Delete,true,!working) { confirm="delete" }
             }
             if(d.canLeave)MenuAction("Leave conversation",Icons.AutoMirrored.Filled.ArrowBack,true,!working) { confirm="leave" }
+            if (d.canJoin) MenuAction(if (chat.kind == com.vector.core.ChatKind.Channel) "Join channel" else "Join group",
+                VectorIcons.PersonPlus, enabled = !working && notice == null) { act("join") }
             if(d.user!=null)MenuAction(if(d.blocked)"Unblock" else "Block",SettingsIcons.Lock,enabled=!working) { if(d.blocked)act("unblock") else confirm="block" }
             if(d.canReport)MenuAction("Report",SettingsIcons.Controls,true,!working) { confirm="report" }
         }
         if(data==null && client!=null && error==null)Text("Checking Telegram actions…",color=DefaultDesign.colors.secondary)
         error?.let { Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
+        notice?.let { Text(it, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall) }
         if(working)Text("Working…",color=DefaultDesign.colors.secondary)
     }
     confirm?.let { operation -> ConfirmSettingsAction("${operation.replaceFirstChar { it.uppercase() }} ${chat.title}?",

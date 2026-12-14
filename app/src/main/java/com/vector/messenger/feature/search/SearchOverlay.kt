@@ -118,7 +118,8 @@ internal fun SearchOverlay(
                     SearchWorkspace(viewModel, mode, onOpen, listState = when (mode) {
                         SearchScope.Chats -> chats
                         SearchScope.Music -> music
-                    }, onMusic = onMusic)
+                    }, onMusic = onMusic, publicEnabled = open && mode == scope,
+                        onDiscovered = { onCreated(it, null) })
                 }
             }
 

@@ -14,6 +14,7 @@ import com.vector.core.profile.*
 import com.vector.messenger.telegram.provider.TelegramIds
 import com.vector.messenger.telegram.provider.telegramGhostActivity
 import com.vector.messenger.telegram.provider.telegramMayReportRead
+import com.vector.messenger.telegram.provider.telegramNativeUploadPolicy
 import com.vector.messenger.telegram.provider.telegramPrivacyPeer
 import org.json.JSONArray
 import java.io.File
@@ -118,10 +119,34 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     private val actionTargets = ConcurrentHashMap<Long, ActionTarget>()
     @Volatile private var actionPolicy: (AccountId, Long, GhostActivity) -> Boolean = { _, _, action -> action == GhostActivity.Cancel }
     @Volatile private var readPolicy: (AccountId, Long) -> Boolean = { _, _ -> false }
+    @Volatile private var readInteractionPolicy: (AccountId, Long, ReadReportOrigin) -> Boolean = { _, _, _ -> false }
     internal fun installChatActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { actionPolicy = policy }
     @Volatile private var onlinePolicy:(AccountId)->Boolean={false}
     internal fun installOnlinePolicy(policy:(AccountId)->Boolean){onlinePolicy=policy}
     internal fun installReadReportingPolicy(policy: (AccountId, Long) -> Boolean) { readPolicy = policy }
+    internal fun installReadInteractionPolicy(policy: (AccountId, Long, ReadReportOrigin) -> Boolean) { readInteractionPolicy = policy }
+    private val uploadPolicyLock = Mutex()
+    private var nativeUploadPolicy: Pair<Long, String>? = null
+    private val uploadPolicyChanges = Channel<Unit>(Channel.CONFLATED)
+    init { scope.launch(Dispatchers.IO) {
+        for (change in uploadPolicyChanges) withTimeoutOrNull(1_500) { syncUploadPolicy(messagingAccount, sessionEpoch) }
+    } }
+    internal fun refreshUploadPolicy() { uploadPolicyChanges.trySend(Unit) }
+
+    private suspend fun syncUploadPolicy(owner: Long, epoch: Long) = uploadPolicyLock.withLock {
+        if (owner <= 0L || owner != messagingAccount || epoch != sessionEpoch || !authorized) return@withLock
+        val account = TelegramIds.account(owner)
+        val chats = actionTargets.entries.asSequence().filter { (_, target) -> target.account == owner && target.epoch == epoch }
+            .associate { (chat, target) -> chat to target.peer }
+        val value = telegramNativeUploadPolicy(chats) { peer, action -> actionPolicy(account, peer, action) }
+        if (nativeUploadPolicy == (epoch to value)) return@withLock
+        try {
+            val result = send(request("setOption", "name" to "default_upload_activity", "value" to
+                request("optionValueString", "value" to value)), expectedOwner = owner, expectedEpoch = epoch)
+            if (result.optString("@type") == "ok") nativeUploadPolicy = epoch to value
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Native upload policy must never block message delivery. */ }
+    }
     @Volatile private var privacyReportPolicy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision={_,_,_,_,_->PrivacyReportDecision.Block}
     internal fun installPrivacyReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision){privacyReportPolicy=policy}
     private val storyReportLeases=com.vector.messenger.telegram.provider.TelegramStoryReportLeases()
@@ -417,6 +442,13 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
             "source" to request(if (fromNotification) "messageSourceNotification" else "messageSourceChatHistory"),
             "force_read" to true), owner, ReadReportOrigin.Explicit)
 
+    internal suspend fun reportReadInteraction(owner: Long, chat: Long, id: Long, origin: ReadReportOrigin): Boolean {
+        if (connection.value != ProfileConnection.Ready) return false
+        val result = messagingRequest(request("viewMessages", "chat_id" to chat, "message_ids" to JSONArray().put(id),
+            "source" to request("messageSourceChatHistory"), "force_read" to true), owner, origin)
+        return result.optString("@type") == "ok" && !result.optBoolean("@default_read_suppressed")
+    }
+
     private suspend fun messagingRequest(payload: JSONObject, expectedAccount: Long?, readOrigin: ReadReportOrigin): JSONObject = withContext(Dispatchers.IO) {
         if (expectedAccount != null && selfId != expectedAccount) throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable, com.vector.core.provider.ProviderError.AccountUnavailable, false)
         if (!authorized || clientId == 0) throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable, com.vector.core.provider.ProviderError.AuthenticationRequired, false)
@@ -487,6 +519,19 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
             throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable,com.vector.core.provider.ProviderError.AccountUnavailable,false)
         val type = payload.optString("@type")
         val reportOwner=messagingAccount;val reportEpoch=sessionEpoch
+        if (type == "sendMessage" || type == "sendMessageAlbum" || type == "resendMessages") {
+            val chat = payload.optLong("chat_id")
+            val content = payload.optJSONObject("input_message_content")?.optString("@type")
+            if (type != "sendMessage" || content in setOf("inputMessagePhoto", "inputMessageVideo", "inputMessageVideoNote",
+                    "inputMessageVoiceNote", "inputMessageAudio", "inputMessageDocument", "inputMessageAnimation", "inputMessageSticker")) {
+                if (reportOwner > 0L && chat != 0L && !hasActionTarget(chat)) {
+                    try { withTimeoutOrNull(1_500) { send(request("getChat", "chat_id" to chat), expectedOwner = reportOwner, expectedEpoch = reportEpoch) } }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: Exception) { }
+                }
+                withTimeoutOrNull(1_500) { syncUploadPolicy(reportOwner, reportEpoch) }
+            }
+        }
         guardPrivacyReport(payload,reportOwner,reportEpoch)?.let {return it}
         if((type=="openStory" || type=="closeStory" || type=="openMessageContent") && (reportOwner!=messagingAccount || reportEpoch!=sessionEpoch))
             throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable,com.vector.core.provider.ProviderError.AccountUnavailable,false)
@@ -498,7 +543,9 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                 val owner = messagingAccount
                 val epoch = sessionEpoch
                 val target = actionTargets[payload.optLong("chat_id")]?.takeIf { it.account == owner && it.epoch == epoch }
-                owner != 0L && target != null && readPolicy(TelegramIds.account(owner), target.peer) &&
+                owner != 0L && target != null && (if (readOrigin == ReadReportOrigin.Automatic)
+                    readPolicy(TelegramIds.account(owner), target.peer) else connection.value == ProfileConnection.Ready &&
+                    readInteractionPolicy(TelegramIds.account(owner), target.peer, readOrigin)) &&
                     owner == messagingAccount && epoch == sessionEpoch
             }) return request("ok", "@default_read_suppressed" to true)
         val activity = telegramGhostActivity(type, payload.optJSONObject("action")?.optString("@type"))

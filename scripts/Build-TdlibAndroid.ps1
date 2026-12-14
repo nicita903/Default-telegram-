@@ -69,7 +69,8 @@ if (!(Select-String -Path (Join-Path $source 'CMakeLists.txt') -Pattern 'td/tele
     try { Run $PhpExe @('SplitSource.php') } finally { Pop-Location }
 }
 $env:VECTOR_NDK_WINDOWS = $NdkRoot
-$manifest = @{tdlibVersion='1.8.70'; tdlibCommit=$pin; interface='JSONJava'; opensslVersion='3.5.9'; opensslSourceSha256=$opensslHash; ndk='28.2.13676358'; androidApi=29; sourceSplit='official SplitSource.php'; libraries=@()}
+& (Join-Path $PSScriptRoot 'Set-TdlibUploadPrivacy.ps1') -Source $source
+$manifest = @{tdlibVersion='1.8.70'; tdlibCommit=$pin; interface='JSONJava'; opensslVersion='3.5.9'; opensslSourceSha256=$opensslHash; ndk='28.2.13676358'; androidApi=29; sourceSplit='official SplitSource.php'; sourcePatch='scripts/Set-TdlibUploadPrivacy.ps1'; libraries=@()}
 foreach ($abi in $Abis) {
     $openssl = Join-Path $work "openssl-$abi"
     if (!(Test-Path (Join-Path $openssl 'lib/libcrypto.a'))) {

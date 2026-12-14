@@ -4,6 +4,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vector.core.ChatRepository
+import com.vector.core.account.AccountAuthentication
+import com.vector.core.messaging.*
+import com.vector.core.provider.CoreCapability
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.*
@@ -20,12 +23,26 @@ fun searchLocked(query: String, automatic: Boolean) = automatic && query.isNotEm
 class SearchViewModel @Inject constructor(
     private val saved: SavedStateHandle, repository: ChatRepository, private val music: MusicLibraryRepository,
     internal val telegramContacts: SearchTelegramContacts? = null,
+    private val engine: MessagingEngine? = null,
 ) : ViewModel() {
     val chatQuery = query(SearchScope.Chats)
     val musicQuery = query(SearchScope.Music)
     val chats = repository.chats
     val messages = repository.messages
     val status = repository.status
+    internal val discoveryAccount = engine?.accounts?.accounts?.map { accounts ->
+        accounts.singleOrNull { it.authentication == AccountAuthentication.Authorized && CoreCapability.PublicDiscovery in it.capabilities }?.id
+    }?.distinctUntilChanged() ?: flowOf(null)
+
+    internal fun publicMatches(requests: Flow<PublicDiscoveryRequest?>) = requests.publicDiscoveryStates { owner, query ->
+        engine?.discoverPublicChats(owner, query)
+            ?: com.vector.core.provider.CoreResult.Failure(com.vector.core.provider.ProviderError.UnsupportedOperation)
+    }
+
+    internal fun isCurrent(request: PublicDiscoveryRequest): Boolean = status.value.live && status.value.session == request.session &&
+        chatQuery.value.trim() == request.query && engine?.accounts?.accounts?.value?.any {
+            it.id == request.account && it.authentication == AccountAuthentication.Authorized && CoreCapability.PublicDiscovery in it.capabilities
+        } == true
     private val recentState = MutableStateFlow<List<String>>(emptyList())
     val recents = recentState.asStateFlow()
     val library = music.library

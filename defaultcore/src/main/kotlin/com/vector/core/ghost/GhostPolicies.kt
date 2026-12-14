@@ -11,7 +11,14 @@ import kotlinx.coroutines.sync.withLock
 enum class PrivacyCapability { Typing, Recording, UploadActivity, ReadReporting, LastSeenAndOnline, StoryViewReporting, MediaConsumptionReporting, MediaViewingActivity }
 enum class PrivacySupport { Supported, Unsupported, Unverified }
 enum class PrivacyReportDecision { Allow, Suppress, Block }
-enum class ReadReportOrigin { Automatic, Explicit }
+enum class ReadReportOrigin { Automatic, Explicit, AfterSending, AfterTyping }
+enum class GhostReadMode { AfterSending, AfterTyping, Manually;
+    fun allows(origin: ReadReportOrigin) = when (origin) {
+        ReadReportOrigin.AfterSending -> this != Manually
+        ReadReportOrigin.AfterTyping -> this == AfterTyping
+        else -> false
+    }
+}
 
 /** Null means inherit. A false override explicitly allows the activity. */
 data class GhostPolicy(
@@ -64,6 +71,8 @@ sealed interface GhostPolicyScope {
 data class GhostPolicyRecord(
     val policy: GhostPolicy = GhostPolicy(),
     val contacts: Map<String, GhostPolicy> = emptyMap(),
+    val master: Boolean? = null,
+    val readMode: GhostReadMode = GhostReadMode.AfterSending,
 ) {
     override fun toString() = "GhostPolicyRecord([redacted])"
 }
@@ -90,6 +99,8 @@ class GhostPolicies(private val store: GhostPolicyStore) {
     }
 
     suspend fun set(scope: GhostPolicyScope, policy: GhostPolicy) = update(scope) { it.copy(policy = policy) }
+    internal suspend fun setMaster(enabled: Boolean) = update(GhostPolicyScope.Global) { it.copy(master = enabled) }
+    internal suspend fun setReadMode(mode: GhostReadMode) = update(GhostPolicyScope.Global) { it.copy(readMode = mode) }
     internal suspend fun setFeature(scope: GhostPolicyScope, feature: PrivacyCapability, value: Boolean?) =
         update(scope) { it.copy(policy = it.policy.withValue(feature, value)) }
     internal suspend fun setContactFeature(contact: CoreUserId, feature: PrivacyCapability, value: Boolean?) =
@@ -127,7 +138,11 @@ class GhostPolicies(private val store: GhostPolicyStore) {
 
     private fun resolve(feature: PrivacyCapability, contact: CoreUserId?, inheritedContactOverride: Boolean?,
         accountRecord: GhostPolicyRecord?, providerRecord: GhostPolicyRecord?, globalRecord: GhostPolicyRecord?): Boolean {
+        if (globalRecord?.master == false) return false
         val override = contact?.let { accountRecord?.contacts?.get(it.remoteId)?.value(feature) }
+        if (globalRecord?.master == true) return override ?: inheritedContactOverride ?: globalRecord.policy.value(feature)
+            ?: accountRecord?.policy?.value(feature) ?: providerRecord?.policy?.value(feature)
+            ?: (feature in setOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity, PrivacyCapability.ReadReporting))
         return override ?: inheritedContactOverride
             ?: accountRecord?.policy?.value(feature)
             ?: providerRecord?.policy?.value(feature)
@@ -140,6 +155,7 @@ class GhostPolicies(private val store: GhostPolicyStore) {
     fun onlineRequest(account: AccountId, legacy: Set<Long>, supported: Set<PrivacyCapability>): OnlinePrivacyRequest {
         if (PrivacyCapability.LastSeenAndOnline !in supported) return OnlinePrivacyRequest()
         val current = records.value
+        if (current[GhostPolicyScope.Global]?.master == false) return OnlinePrivacyRequest()
         val accountRecord = current[GhostPolicyScope.Account(account)]
         val all = resolve(PrivacyCapability.LastSeenAndOnline, null, null, accountRecord,
             current[GhostPolicyScope.Provider(account.providerId)], current[GhostPolicyScope.Global])
@@ -169,8 +185,14 @@ class GhostPolicies(private val store: GhostPolicyStore) {
         contactOverride: Boolean? = null,
     ): Boolean {
         require(contact == null || contact.accountId == account)
-        if (origin == ReadReportOrigin.Explicit || PrivacyCapability.ReadReporting !in supported) return true
-        return allowsPrepared(account, contact, PrivacyCapability.ReadReporting, contactOverride)
+        if (origin == ReadReportOrigin.Explicit) return true
+        if (PrivacyCapability.ReadReporting !in supported) return origin == ReadReportOrigin.Automatic
+        val current = records.value
+        val accountRecord = current[GhostPolicyScope.Account(account)] ?: return false
+        val providerRecord = current[GhostPolicyScope.Provider(account.providerId)] ?: return false
+        val globalRecord = current[GhostPolicyScope.Global] ?: return false
+        val hidden = resolve(PrivacyCapability.ReadReporting, contact, contactOverride, accountRecord, providerRecord, globalRecord)
+        return if (origin == ReadReportOrigin.Automatic) !hidden else globalRecord.master == true && hidden && globalRecord.readMode.allows(origin)
     }
 
     private fun allowsPrepared(account: AccountId, contact: CoreUserId?, feature: PrivacyCapability, override: Boolean?): Boolean {
