@@ -103,7 +103,8 @@ class GhostPersistenceTest {
             val store = SecureGhostStore(context, alias, folder)
             val original = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowAll\"}", predicate = PrivacyPredicate.AllowAll))
             val proposed = statusExceptions(original, setOf(1234567890123))
-            val saved = GhostSaved(true, mapOf(1234567890123L to ContactPrivacy(status = true, readReporting = true, storyViews = true, mediaConsumption = false, mediaViewing = true)),
+            val saved = GhostSaved(true, mapOf(1234567890123L to ContactPrivacy(status = true, readReporting = true, storyViews = true, mediaConsumption = false, mediaViewing = true,
+                inheritedActivity = setOf(PrivacyCapability.Typing, PrivacyCapability.UploadActivity))),
                 PrivacyJournal(original, null, emptySet(), PrivacyAttempt(original, proposed, setOf(1234567890123))))
             store.saveSelection(TelegramIds.account(111), saved)
             assertEquals(saved, SecureGhostStore(context, alias, folder).loadSelection(TelegramIds.account(111)))

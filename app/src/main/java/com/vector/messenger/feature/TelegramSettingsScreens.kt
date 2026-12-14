@@ -57,7 +57,6 @@ internal val telegramSettingLinks = listOf(
 )
 
 @Composable internal fun TelegramPrivacyIndex(viewModel: PreferencesViewModel, onNavigate: (String) -> Unit, focus: String = "") {
-    val ghost by viewModel.ghostState.collectAsStateWithLifecycle()
     val list = rememberLazyListState()
     LaunchedEffect(focus) {
         if (focus == "tg_antidelete") list.scrollToItem(2)
@@ -67,10 +66,8 @@ internal val telegramSettingLinks = listOf(
         contentPadding = PaddingValues(bottom = 28.dp)) {
         item("default_privacy") { SettingsHeading("Default privacy") }
         item("ghost") {
-            CompactSettingsRow("Ghost Mode", icon = SettingsIcons.Ghost, checked = ghost.saved.enabled,
-                enabled = ghost.authenticated && ghost.initialized && !ghost.busy) { viewModel.ghostEnabled(!ghost.saved.enabled) }
-            CompactSettingsRow("Selected contacts", icon = SettingsIcons.User,
-                subtitle = "Typing, recording and Telegram exceptions") { onNavigate(SettingsRoutes.category("tg_ghost")) }
+            CompactSettingsRow("Ghost Mode", icon = SettingsIcons.Ghost,
+                subtitle = "Activity, visibility and contact exceptions") { onNavigate(SettingsRoutes.category("tg_ghost")) }
         }
         item("antidelete") { com.vector.messenger.feature.antidelete.AntiDeleteSettings(viewModel.antiDelete, inline = true) }
         val groups = listOf(
@@ -449,7 +446,7 @@ internal fun TelegramNotificationScopes(repo: TelegramSettingsRepository, state:
 
 @Composable
 internal fun TelegramNotificationSelector(selected: Int, onSelect: (Int) -> Unit) {
-    SettingsSegments("", listOf("Private", "Groups", "Channels"), selected, onSelect)
+    SettingsSegments("", listOf("Private", "Groups", "Channels"), selected, onSelect = onSelect)
 }
 
 @Composable

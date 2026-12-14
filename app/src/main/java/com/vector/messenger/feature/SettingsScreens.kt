@@ -37,15 +37,15 @@ import kotlin.math.roundToInt
 fun PrivacyScreen(contacts: List<Chat>, viewModel: PreferencesViewModel, focus: String = "", showMaster: Boolean = true) {
     val liveState by viewModel.ghostState.collectAsStateWithLifecycle()
     if (liveState.authenticated) {
-        SelectiveGhostScreen(liveState, viewModel::ghostEnabled, viewModel::selectGhost, viewModel::removeGhost,
-            viewModel::ghostPolicy, viewModel::refreshGhost, viewModel::applyGhostPrivacy, viewModel::keepCurrentPrivacy, focus, showMaster,
-            viewModel::ghostOnlineScope,viewModel::ghostOnlineContact,viewModel::restoreGhostPrivacy)
+        SelectiveGhostScreen(liveState, viewModel::ghostEnabled, viewModel::selectGhostContacts, viewModel::removeGhost,
+            viewModel::ghostContactPolicy, viewModel::refreshGhost, viewModel::applyGhostPrivacy, viewModel::keepCurrentPrivacy, focus,
+            viewModel::ghostOnlineScope, viewModel::ghostOnlineContact, viewModel::restoreGhostPrivacy, viewModel::ghostLocalPolicy)
         return
     }
     val preferences by viewModel.ghostPreferences.collectAsStateWithLifecycle()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp).testTag("privacy_scroll"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (!showMaster) {
-            SettingsNote("Sign in to choose Telegram contacts for Ghost Mode.")
+            SettingsNote("Sign in to set up Ghost Mode.")
             return@Column
         }
         Text("Ghost Mode", style = MaterialTheme.typography.headlineSmall)

@@ -125,13 +125,10 @@ private val settingsCatalog = buildList {
     group("storage",
         Triple("cache", "Storage usage", "app disk cache telegram media database size bytes"),
         Triple("video_autoplay", "Autoplay cached video circles", "video notes media"))
-    group("privacy",
-        Triple("ghost", "Ghost Mode", "suppress typing recording"),
-        Triple("verification", "Encryption verification", "call four emoji security key fingerprint"))
+    group("privacy", Triple("verification", "Encryption verification", "call four emoji security key fingerprint"))
     telegramSettingLinks.filterNot { it.route.startsWith("tg_notifications") }.forEach { link ->
         val destination = SettingsRoutes.target(link.route, link.route).first
-        val title = if (link.route == "tg_ghost") "Selected contacts" else link.title
-        add(SettingSearchResult(link.route, title, destination, "${link.words} ${link.group}"))
+        add(SettingSearchResult(link.route, link.title, destination, "${link.words} ${link.group}"))
     }
 }
 

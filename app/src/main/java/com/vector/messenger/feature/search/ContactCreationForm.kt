@@ -182,14 +182,7 @@ internal fun ContactCreationForm(
                 if (members.isNotEmpty()) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("group_member_chips")) {
                         items(members.values.toList(), key = { it.key }) { person ->
-                            Row(Modifier.widthIn(max = 172.dp).clip(DefaultDesign.controlShape).background(composerControlSurface())
-                                .padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                TelegramAvatar(person.name, person.photo, 26.dp, person.userId ?: 0L, true, allowGallery = false)
-                                Text(person.name, Modifier.weight(1f, fill = false).padding(start = 6.dp),
-                                    color = DefaultDesign.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                DefaultIconControl(Icons.Default.Close, "Remove ${person.name}", { toggleMember(person) },
-                                    enabled = editable, quiet = true)
-                            }
+                            SelectedContactChip(person.name, person.photo, person.userId ?: 0L, editable) { toggleMember(person) }
                         }
                     }
                 }
@@ -223,7 +216,7 @@ internal fun ContactCreationForm(
 }
 
 @Composable
-private fun MemberSelectionMark(selected: Boolean) {
+internal fun MemberSelectionMark(selected: Boolean) {
     val scale = animateFloatAsState(if (selected) 1f else .78f,
         VectorMotionSpec.feedback(LocalAppearance.current), label = "Member selection")
     val colors = DefaultDesign.colors
@@ -232,6 +225,19 @@ private fun MemberSelectionMark(selected: Boolean) {
         .border(1.dp, if (selected) colors.accent else colors.secondary, DefaultDesign.controlShape),
         contentAlignment = Alignment.Center) {
         if (selected) DesignIcon(Icons.Default.Check, null, Modifier.size(15.dp), tint = colors.onAccent)
+    }
+}
+
+@Composable
+internal fun SelectedContactChip(
+    name: String, photo: com.vector.core.profile.ProfilePhoto?, id: Long, enabled: Boolean, remove: () -> Unit,
+) {
+    Row(Modifier.widthIn(max = 172.dp).clip(DefaultDesign.controlShape).background(composerControlSurface())
+        .padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        TelegramAvatar(name, photo, 26.dp, id, true, allowGallery = false)
+        Text(name, Modifier.weight(1f, fill = false).padding(start = 6.dp),
+            color = DefaultDesign.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        DefaultIconControl(Icons.Default.Close, "Remove $name", remove, enabled = enabled, quiet = true)
     }
 }
 

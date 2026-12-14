@@ -114,6 +114,7 @@ internal fun encodeGhostSaved(saved: GhostSaved): JSONObject = JSONObject().put(
         .put("uploading", value.uploading ?: JSONObject.NULL)
         .put("readReporting", value.readReporting ?: JSONObject.NULL)
         .put("storyViews",value.storyViews ?: JSONObject.NULL).put("mediaConsumption",value.mediaConsumption ?: JSONObject.NULL).put("mediaViewing",value.mediaViewing ?: JSONObject.NULL)
+        .put("inheritedActivity", JSONArray(value.inheritedActivity.map { it.name }.sorted()))
         .put("legacyRecordingUploads", value.legacyRecordingUploads ?: JSONObject.NULL)) } })
     .put("baseline", saved.journal.baseline?.let(::encodePrivacyRules) ?: JSONObject.NULL)
     .put("applied", saved.journal.applied?.let(::encodePrivacyRules) ?: JSONObject.NULL)
@@ -134,8 +135,11 @@ internal fun decodeGhostSaved(json: JSONObject): GhostSaved {
     check(array.length() <= 1000)
     val contacts = (0 until array.length()).associate { index -> array.getJSONObject(index).let {
         val id = it.getLong("id"); require(id > 0)
+        val inherited = it.optJSONArray("inheritedActivity")
+        val inheritedActivity = listOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity)
+            .filterTo(mutableSetOf()) { feature -> (0 until (inherited?.length() ?: 0)).any { index -> inherited?.optString(index) == feature.name } }
         id to ContactPrivacy(it.optBoolean("typing", true), it.optBoolean("recording", true), it.optBoolean("status"),
-            it.optionalBoolean("uploading"), it.optionalBoolean("legacyRecordingUploads"), it.optionalBoolean("readReporting"),it.optionalBoolean("storyViews"),it.optionalBoolean("mediaConsumption"),it.optionalBoolean("mediaViewing"))
+            it.optionalBoolean("uploading"), it.optionalBoolean("legacyRecordingUploads"), it.optionalBoolean("readReporting"),it.optionalBoolean("storyViews"),it.optionalBoolean("mediaConsumption"),it.optionalBoolean("mediaViewing"), inheritedActivity)
     } }
     val pending = json.optJSONObject("pending")?.let { PrivacyAttempt(decodePrivacyRules(it.getJSONArray("before")), decodePrivacyRules(it.getJSONArray("after")), ids(it.optJSONArray("target")),it.optJSONObject("online")?.decodeOnline(),it.optBoolean("restoring")) }
     return GhostSaved(json.optBoolean("enabled"), contacts, PrivacyJournal(json.optJSONArray("baseline")?.let(::decodePrivacyRules),

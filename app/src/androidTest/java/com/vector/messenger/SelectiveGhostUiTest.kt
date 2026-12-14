@@ -1,72 +1,132 @@
 package com.vector.messenger
 
 import androidx.compose.runtime.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.vector.core.ghost.*
+import com.vector.core.identity.AccountId
+import com.vector.core.identity.ProviderId
 import com.vector.messenger.design.DefaultTheme
+import com.vector.messenger.feature.AppearanceSettings
+import com.vector.messenger.feature.AppTheme
+import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.SelectiveGhostScreen
-import org.junit.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
 
-/** Synthetic state only. Never changes a live Telegram account's privacy. */
+/** Isolated fixtures never change live provider privacy. */
 class SelectiveGhostUiTest {
     @get:Rule val compose = createComposeRule()
-    @Test fun contactSearchSelectionRemovalAndCombinedStatusControlAreFunctional() {
-        val saved = mutableStateOf(GhostSaved())
-        val contacts = listOf(GhostContact(10, "Fixture A", "fixture_a"), GhostContact(11, "Fixture B"))
-        var applied = false
-        compose.setContent { DefaultTheme {
-            SelectiveGhostScreen(GhostState(true, true, contacts = contacts, saved = saved.value, serverLoaded = true),
-                { saved.value = saved.value.copy(enabled = it) },
-                { saved.value = saved.value.copy(contacts = saved.value.contacts + (it to ContactPrivacy())) },
-                { saved.value = saved.value.copy(contacts = saved.value.contacts - it) },
-                { id, value -> saved.value = saved.value.copy(contacts = saved.value.contacts + (id to value)) }, {}, { applied = true }, {})
-        } }
-        compose.onNodeWithText("Enable local suppression").performClick().assertIsOn()
-        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasContentDescription("Search Telegram contacts"))
-        compose.onNodeWithContentDescription("Search Telegram contacts").performTextInput("fixture_a")
-        compose.onNodeWithContentDescription("Select Fixture B for Ghost Mode").assertDoesNotExist()
-        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasContentDescription("Select Fixture A for Ghost Mode"))
-        compose.onNodeWithContentDescription("Select Fixture A for Ghost Mode").performClick()
-        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText("Request Last Seen & Online exclusion · Fixture A"))
-        compose.onNodeWithText("Request Last Seen & Online exclusion · Fixture A").performClick().assertIsOn()
-        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText("Apply privacy changes"))
-        compose.onNodeWithText("Apply privacy changes").performClick()
-        compose.runOnIdle { Assert.assertTrue(applied); Assert.assertTrue(saved.value.contacts.getValue(10).status) }
-        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasContentDescription("Remove Fixture A from Ghost Mode"))
-        compose.onNodeWithContentDescription("Remove Fixture A from Ghost Mode").performClick()
-        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText("No contacts selected"))
-        compose.onNodeWithText("No contacts selected").assertIsDisplayed()
+
+    private val account = AccountId(ProviderId("fixture"), "1")
+    private val people = listOf(GhostContact(10, "Fixture A", "fixture_a"), GhostContact(11, "Fixture B", "fixture_b"))
+    private val initial = GhostState(authenticated = true, initialized = true, accountId = account, contacts = people,
+        privacyCapabilities = setOf(PrivacyCapability.Typing, PrivacyCapability.ReadReporting, PrivacyCapability.LastSeenAndOnline,
+            PrivacyCapability.StoryViewReporting, PrivacyCapability.MediaConsumptionReporting),
+        capabilitySupport = mapOf(PrivacyCapability.StoryViewReporting to PrivacySupport.Unverified,
+            PrivacyCapability.MediaConsumptionReporting to PrivacySupport.Unsupported))
+
+    private fun screen(state: MutableState<GhostState>, theme: AppTheme = AppTheme.Dark,
+        apply: () -> Unit = {}, keep: () -> Unit = {}, restore: () -> Unit = {},
+        selection: (Set<Long>) -> Unit = {}, contact: (Long, PrivacyCapability, Boolean?) -> Unit = { _, _, _ -> },
+        online: (Long, Boolean?) -> Unit = { _, _ -> }, local: (GhostPolicyScope, PrivacyCapability, Boolean?) -> Unit = { _, _, _ -> }) {
+        compose.setContent {
+            CompositionLocalProvider(LocalAppearance provides AppearanceSettings(theme = theme, reducedMotion = true)) {
+                DefaultTheme {
+                    SelectiveGhostScreen(state.value,
+                        enabled = { state.value = state.value.copy(saved = state.value.saved.copy(enabled = it)) },
+                        selectContacts = { ids ->
+                            selection(ids)
+                            state.value = state.value.copy(saved = state.value.saved.copy(contacts =
+                                state.value.saved.contacts + ids.associateWith { ContactPrivacy() }))
+                        },
+                        remove = { state.value = state.value.copy(saved = state.value.saved.copy(contacts = state.value.saved.contacts - it)) },
+                        contactPolicy = contact, refresh = {}, applyPrivacy = apply, keepCurrent = keep,
+                        onlineScope = { _, _ -> }, onlineContact = online, restore = restore, localPolicy = local)
+                }
+            }
+        }
     }
-    @Test fun conflictRequiresExplicitReviewAndBusyStateDisablesServerChanges() {
-        val state = mutableStateOf(GhostState(authenticated = true, initialized = true, conflict = true))
+
+    private fun scrollTo(text: String) {
+        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText(text))
+    }
+
+    @Test fun pickerSearchesRealContactRowsAndConfirmsBothSelectionsTogether() {
+        val state = mutableStateOf(initial)
+        var confirmed = emptySet<Long>()
+        screen(state, AppTheme.White, selection = { confirmed = it })
+        compose.onNodeWithText("Ghost Mode").performClick().assertIsOn()
+        scrollTo("Select contacts")
+        compose.onNodeWithText("Select contacts").performClick()
+        val search = compose.onNodeWithContentDescription("Search contacts")
+        search.performTextInput("fixture_a")
+        compose.onNodeWithText("Fixture B").assertDoesNotExist()
+        compose.onNodeWithText("Fixture A").performClick()
+        compose.onNodeWithTag("ghost_contact_chips").assertIsDisplayed()
+        search.performTextClearance()
+        compose.onNodeWithText("Fixture B").performClick()
+        compose.onNodeWithText("Confirm selection").performClick()
+        compose.runOnIdle { assertEquals(setOf(10L, 11L), confirmed) }
+        scrollTo("Fixture A")
+        compose.onNodeWithText("Fixture A").performClick()
+        compose.onNodeWithText("Remove exception").performClick()
+        compose.runOnIdle { assertEquals(setOf(11L), state.value.saved.contacts.keys) }
+    }
+
+    @Test fun contactOverridesDistinguishLocalStateAndPendingProviderRules() {
+        val state = mutableStateOf(initial.copy(saved = GhostSaved(enabled = true, contacts = mapOf(10L to ContactPrivacy())), serverLoaded = true))
+        val choices = mutableListOf<Triple<Long, PrivacyCapability, Boolean?>>()
+        val online = mutableListOf<Boolean?>()
+        screen(state, contact = { id, feature, value ->
+            choices += Triple(id, feature, value)
+            val policy = when (value) { null -> GhostPolicy(); else -> GhostPolicy(typing = value) }
+            val legacy = state.value.saved.contacts.getValue(id)
+            state.value = state.value.copy(contactPolicies = mapOf(id to policy),
+                saved = state.value.saved.copy(contacts = mapOf(id to legacy.copy(
+                    inheritedActivity = if (value == null) setOf(feature) else emptySet()))))
+        }, online = { _, value -> online += value })
+        scrollTo("Fixture A")
+        compose.onNodeWithText("Fixture A").performClick()
+        val policyList = compose.onNodeWithTag("ghost_contact_policies")
+        policyList.performScrollToNode(hasText("Typing"))
+        for (choice in listOf("Inherit", "Allow", "Hide")) {
+            compose.onNode(hasText(choice) and hasAnyAncestor(hasTestTag("ghost_policy_Typing")))
+                .performSemanticsAction(SemanticsActions.OnClick)
+        }
+        compose.runOnIdle {
+            assertEquals(listOf(null, false, true), choices.map { it.third })
+            assertTrue(choices.all { it.first == 10L && it.second == PrivacyCapability.Typing })
+            assertTrue(online.isEmpty())
+        }
+        policyList.performScrollToNode(hasText("Story views"))
+        compose.onNode(hasText("Remote behavior unverified") and hasAnyAncestor(hasTestTag("ghost_policy_StoryViewReporting"))).assertIsDisplayed()
+        compose.onNodeWithText("Media consumption").assertDoesNotExist()
+        compose.onNodeWithText("Done").performClick()
+        scrollTo("Apply privacy changes")
+        compose.onNodeWithText("Apply privacy changes").assertIsEnabled()
+    }
+
+    @Test fun providerConflictApplyAndRestoreRemainSeparate() {
+        val state = mutableStateOf(initial.copy(serverLoaded = true, conflict = true,
+            saved = GhostSaved(journal = PrivacyJournal(applied = emptyList()))))
         var kept = false
-        compose.setContent { DefaultTheme {
-            SelectiveGhostScreen(state.value, {}, {}, {}, { _, _ -> }, {}, {}, { kept = true })
-        } }
+        var restored = false
+        var applied = false
+        screen(state, keep = { kept = true }, restore = { restored = true }, apply = { applied = true })
+        scrollTo("Apply privacy changes")
         compose.onNodeWithText("Apply privacy changes").assertIsNotEnabled()
-        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText("Keep current server rules"))
+        scrollTo("Keep current server rules")
         compose.onNodeWithText("Keep current server rules").performClick()
-        compose.runOnIdle { Assert.assertTrue(kept); state.value = state.value.copy(busy = true) }
-        compose.onNodeWithText("Keep current server rules").assertIsNotEnabled()
-        compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText("Enable local suppression"))
-        compose.onNodeWithText("Enable local suppression").assertIsNotEnabled()
-    }
-    @Test fun requestedVisibilityIsNotDisplayedAsEnabledWithoutVerifiedRules() {
-        val saved = GhostSaved(contacts = mapOf(10L to ContactPrivacy(status = true)))
-        val state = mutableStateOf(GhostState(authenticated = true, initialized = true,
-            contacts = listOf(GhostContact(10, "Fixture A")), saved = saved, visibility = mapOf(10L to CapabilityStatus.Enabled)))
-        compose.setContent { DefaultTheme {
-            SelectiveGhostScreen(state.value, {}, {}, {}, { _, _ -> }, {}, {}, {})
-        } }
-        fun row(value: String) { compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText(value)); compose.onNodeWithText(value).assertIsDisplayed() }
-        row("Telegram exclusion · Unsupported")
-        compose.runOnIdle { state.value = state.value.copy(visibility = mapOf(10L to CapabilityStatus.Enabled), serverLoaded = true) }
-        row("Telegram exclusion · Enabled")
-        compose.runOnIdle { state.value = state.value.copy(busy = true, operation = GhostOperation.Applying) }
-        row("Telegram exclusion · Applying")
-        compose.runOnIdle { state.value = state.value.copy(busy = false, operation = GhostOperation.Idle, serverError = "Fixture failure") }
-        row("Telegram exclusion · Failed")
-        row("Hide all read receipts · Unsupported")
+        compose.runOnIdle { assertTrue(kept); state.value = state.value.copy(conflict = false, busy = true, operation = GhostOperation.Applying) }
+        compose.onNodeWithText("Apply privacy changes").assertIsNotEnabled()
+        compose.runOnIdle { state.value = state.value.copy(busy = false, operation = GhostOperation.Idle) }
+        scrollTo("Restore previous managed rules")
+        compose.onNodeWithText("Restore previous managed rules").performClick()
+        scrollTo("Apply privacy changes")
+        compose.onNodeWithText("Apply privacy changes").performClick()
+        compose.runOnIdle { assertTrue(restored); assertTrue(applied) }
     }
 }

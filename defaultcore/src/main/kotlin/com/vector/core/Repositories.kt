@@ -66,6 +66,7 @@ interface GhostRepository {
     val state: StateFlow<com.vector.core.ghost.GhostState> get() = DefaultGhostState.state
     fun enabled(value: Boolean) {}
     fun select(userId: Long) {}
+    fun selectContacts(userIds: Set<Long>) {}
     fun remove(userId: Long) {}
     fun policy(userId: Long, value: com.vector.core.ghost.ContactPrivacy) {}
     fun refresh() {}
@@ -73,6 +74,8 @@ interface GhostRepository {
     fun restorePrivacy() {}
     fun onlinePolicy(scope:com.vector.core.ghost.GhostPolicyScope,value:Boolean?) {}
     fun onlineContact(userId:Long,value:Boolean?) {}
+    fun localPolicy(scope: com.vector.core.ghost.GhostPolicyScope, feature: com.vector.core.ghost.PrivacyCapability, value: Boolean?) {}
+    fun contactPolicy(userId: Long, feature: com.vector.core.ghost.PrivacyCapability, value: Boolean?) {}
     fun useCurrentRules() {}
     fun sendAction(chatId: Long, action: com.vector.core.ghost.GhostActivity) {}
 }

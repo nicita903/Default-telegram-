@@ -177,6 +177,17 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val rules = currentRules
         val journal = state.saved.journal
         val identity = account
+        val accountScope = identity?.let { GhostPolicyScope.Account(it) }
+        val records = policies.settings.value
+        val scopePolicies = if (identity == null) emptyMap() else listOf(
+            GhostPolicyScope.Global, GhostPolicyScope.Provider(identity.providerId), GhostPolicyScope.Account(identity)
+        ).associateWith { records[it]?.policy ?: GhostPolicy() }
+        val contactPolicies = accountScope?.let { records[it]?.contacts }.orEmpty().mapNotNull { (id, policy) ->
+            id.toLongOrNull()?.let { it to policy }
+        }.toMap()
+        val accountSuppression = if (identity == null) emptySet() else client.privacyCapabilities.filterTo(mutableSetOf()) { feature ->
+            feature != PrivacyCapability.LastSeenAndOnline && policies.suppresses(identity, null, feature, client.privacyCapabilities)
+        }
         val requested=requested()
         val activity = if (!state.initialized || identity == null) emptyMap() else state.saved.contacts.keys.associateWith { id ->
             val contact = CoreUserId(identity, id.toString())
@@ -200,6 +211,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             rules!=null && client.statusRulesMatch(journal.applied ?: rules,rules,requested)
         mutable.value = state.copy(serverLoaded = rules != null, conflict = conflict, suppressedActivity = activity,
             requestedOnline=requested,confirmedRules=rules,accountId=identity,
+            scopePolicies = scopePolicies, contactPolicies = contactPolicies, accountSuppression = accountSuppression,
             onlineOverrides=policies.settings.value.mapValues {it.value.policy.online},onlineStatus=when {
                 !supported->CapabilityStatus.Unsupported
                 state.operation==GhostOperation.Applying->CapabilityStatus.Applying
@@ -252,13 +264,36 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     }
     override fun onlineContact(userId:Long,value:Boolean?)=operation {
         val identity=account ?: return@operation
-        if(PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities || userId !in mutable.value.saved.contacts)return@operation
+        val saved = mutable.value.saved
+        val contact = saved.contacts[userId] ?: return@operation
+        if(PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities)return@operation
+        if (value == null && contact.status) persist(saved.copy(contacts = saved.contacts + (userId to contact.copy(status = false))))
         policies.setContactOnline(CoreUserId(identity,userId.toString()),value);reconcileDisplay()
     }
-    override fun select(userId: Long) = operation {
-        if (mutable.value.contacts.none { it.id == userId } || mutable.value.saved.contacts.size >= 1000) return@operation
-        persist(mutable.value.saved.copy(contacts = mutable.value.saved.contacts +
-            (userId to (mutable.value.saved.contacts[userId] ?: ContactPrivacy(uploading = false)))))
+    override fun localPolicy(scope: GhostPolicyScope, feature: PrivacyCapability, value: Boolean?) = operation {
+        val identity = account ?: return@operation
+        if (feature == PrivacyCapability.LastSeenAndOnline || feature !in client.privacyCapabilities ||
+            client.capabilitySupport[feature] == PrivacySupport.Unsupported) return@operation
+        require(scope == GhostPolicyScope.Global || scope == GhostPolicyScope.Provider(identity.providerId) || scope == GhostPolicyScope.Account(identity))
+        policies.setFeature(scope, feature, value)
+    }
+    override fun contactPolicy(userId: Long, feature: PrivacyCapability, value: Boolean?) = operation {
+        val identity = account ?: return@operation
+        val saved = mutable.value.saved
+        val contact = saved.contacts[userId] ?: return@operation
+        if (feature == PrivacyCapability.LastSeenAndOnline || feature !in client.privacyCapabilities ||
+            client.capabilitySupport[feature] == PrivacySupport.Unsupported) return@operation
+        val scoped = mutable.value.contactPolicies[userId]?.value(feature) != null
+        if (!scoped || value == null) persist(saved.copy(contacts = saved.contacts + (userId to contact.withOverride(feature, value))))
+        if (scoped) policies.setContactFeature(CoreUserId(identity, userId.toString()), feature, value)
+    }
+    override fun select(userId: Long) = selectContacts(setOf(userId))
+    override fun selectContacts(userIds: Set<Long>) = operation {
+        val saved = mutable.value.saved
+        val additions = mutable.value.contacts.asSequence().map { it.id }
+            .filter { it in userIds && it !in saved.contacts }.take(1000 - saved.contacts.size)
+            .associateWith { ContactPrivacy(uploading = false) }
+        if (additions.isNotEmpty()) persist(saved.copy(contacts = saved.contacts + additions))
     }
     override fun remove(userId: Long) = operation {
         account?.let {policies.setContactOnline(CoreUserId(it,userId.toString()),null)}

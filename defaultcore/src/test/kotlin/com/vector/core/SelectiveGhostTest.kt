@@ -14,6 +14,48 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SelectiveGhostTest {
+    @Test fun batchSelectionAndInheritRespectScopedDefaultsWithoutChangingServerRules() = runTest {
+        val auth = Auth()
+        val client = Client(allow)
+        val store = Store()
+        val repository = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        repository.selectContacts(setOf(10, 11, 999)); runCurrent()
+        repository.enabled(true); runCurrent()
+        assertEquals(setOf(10L, 11L), repository.state.value.saved.contacts.keys)
+        val typing = PrivacyCapability.Typing
+        val scope = GhostPolicyScope.Provider(client.providerId)
+        repository.localPolicy(scope, typing, true); runCurrent()
+        repository.contactPolicy(10, typing, false); runCurrent()
+        assertTrue(client.actionPolicy(10, GhostActivity.Typing))
+        assertFalse(client.actionPolicy(11, GhostActivity.Typing))
+        repository.contactPolicy(10, typing, null); runCurrent()
+        assertFalse(client.actionPolicy(10, GhostActivity.Typing))
+        repository.localPolicy(scope, typing, null); runCurrent()
+        assertTrue(client.actionPolicy(10, GhostActivity.Typing))
+        assertFalse(client.actionPolicy(11, GhostActivity.Typing))
+        assertTrue(typing in store.saved.getValue(1).contacts.getValue(10).inheritedActivity)
+        assertEquals(0, client.setCalls)
+    }
+
+    @Test fun inheritClearsAnExistingScopedContactOverrideAndTheLegacyFallback() = runTest {
+        val auth = Auth()
+        val client = Client(allow)
+        val store = Store()
+        val policies = GhostPolicies(store)
+        val repository = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope, policies)
+        auth.ready(true); runCurrent()
+        repository.select(10); runCurrent()
+        repository.enabled(true); runCurrent()
+        val account = AccountId(client.providerId, "1")
+        val contact = CoreUserId(account, "10")
+        policies.setContact(contact, GhostPolicy(typing = false, recording = true)); runCurrent()
+        repository.contactPolicy(10, PrivacyCapability.Typing, null); runCurrent()
+        assertTrue(client.actionPolicy(10, GhostActivity.Typing))
+        assertFalse(client.actionPolicy(10, GhostActivity.RecordingVoice))
+        assertEquals(GhostPolicy(recording = true), repository.state.value.contactPolicies[10L])
+    }
+
     private val allow = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowAll\"}", predicate = PrivacyPredicate.AllowAll))
     private class Auth : AuthenticationRepository {
         override val state = MutableStateFlow(AuthState(AuthStep.Phone))

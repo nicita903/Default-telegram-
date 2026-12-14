@@ -22,7 +22,7 @@ data class GhostPolicy(
     val online: Boolean? = null,
     val storyViews:Boolean?=null, val mediaConsumption:Boolean?=null, val mediaViewing:Boolean?=null,
 ) {
-    internal fun value(feature: PrivacyCapability): Boolean? = when (feature) {
+    fun value(feature: PrivacyCapability): Boolean? = when (feature) {
         PrivacyCapability.Typing -> typing
         PrivacyCapability.Recording -> recording
         PrivacyCapability.UploadActivity -> uploading
@@ -31,6 +31,17 @@ data class GhostPolicy(
         PrivacyCapability.StoryViewReporting -> storyViews
         PrivacyCapability.MediaConsumptionReporting -> mediaConsumption
         PrivacyCapability.MediaViewingActivity -> mediaViewing
+    }
+
+    internal fun withValue(feature: PrivacyCapability, value: Boolean?) = when (feature) {
+        PrivacyCapability.Typing -> copy(typing = value)
+        PrivacyCapability.Recording -> copy(recording = value)
+        PrivacyCapability.UploadActivity -> copy(uploading = value)
+        PrivacyCapability.ReadReporting -> copy(readReporting = value)
+        PrivacyCapability.LastSeenAndOnline -> copy(online = value)
+        PrivacyCapability.StoryViewReporting -> copy(storyViews = value)
+        PrivacyCapability.MediaConsumptionReporting -> copy(mediaConsumption = value)
+        PrivacyCapability.MediaViewingActivity -> copy(mediaViewing = value)
     }
 }
 
@@ -79,6 +90,13 @@ class GhostPolicies(private val store: GhostPolicyStore) {
     }
 
     suspend fun set(scope: GhostPolicyScope, policy: GhostPolicy) = update(scope) { it.copy(policy = policy) }
+    internal suspend fun setFeature(scope: GhostPolicyScope, feature: PrivacyCapability, value: Boolean?) =
+        update(scope) { it.copy(policy = it.policy.withValue(feature, value)) }
+    internal suspend fun setContactFeature(contact: CoreUserId, feature: PrivacyCapability, value: Boolean?) =
+        update(GhostPolicyScope.Account(contact.accountId)) { record ->
+            val next = (record.contacts[contact.remoteId] ?: GhostPolicy()).withValue(feature, value)
+            record.copy(contacts = if (next == GhostPolicy()) record.contacts - contact.remoteId else record.contacts + (contact.remoteId to next))
+        }
     suspend fun setOnline(scope:GhostPolicyScope,value:Boolean?)=update(scope){it.copy(policy=it.policy.copy(online=value))}
     suspend fun setContactOnline(contact:CoreUserId,value:Boolean?)=update(GhostPolicyScope.Account(contact.accountId)) {record ->
         record.copy(contacts=record.contacts+(contact.remoteId to (record.contacts[contact.remoteId] ?: GhostPolicy()).copy(online=value)))

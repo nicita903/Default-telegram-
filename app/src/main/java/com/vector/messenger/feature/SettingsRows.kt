@@ -83,7 +83,7 @@ internal fun SettingsHeading(title: String) {
 }
 
 @Composable
-internal fun SettingsSegments(title: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+internal fun SettingsSegments(title: String, options: List<String>, selected: Int, enabled: Boolean = true, onSelect: (Int) -> Unit) {
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
     val highlighted = title.isNotEmpty() && LocalSettingsHighlight.current == title
@@ -102,11 +102,11 @@ internal fun SettingsSegments(title: String, options: List<String>, selected: In
                 val haptic = LocalHapticFeedback.current
                 val enabledHaptic = LocalAppearance.current.haptics
                 Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
-                    .selectable(index == selected, role = Role.RadioButton) {
+                    .selectable(index == selected, enabled = enabled, role = Role.RadioButton) {
                         if (enabledHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelect(index)
                     }.padding(horizontal = 8.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-                    Text(label, color = if (index == selected) colors.accent else colors.secondary,
+                    Text(label, color = if (enabled && index == selected) colors.accent else colors.secondary,
                         style = MaterialTheme.typography.labelMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }

@@ -10,7 +10,36 @@ data class GhostContact(val id: Long, val name: String, val username: String? = 
 }
 data class ContactPrivacy(val typing: Boolean = true, val recording: Boolean = true, val status: Boolean = false,
     val uploading: Boolean? = null, val legacyRecordingUploads: Boolean? = null, val readReporting: Boolean? = null,
-    val storyViews:Boolean?=null,val mediaConsumption:Boolean?=null,val mediaViewing:Boolean?=null)
+    val storyViews:Boolean?=null,val mediaConsumption:Boolean?=null,val mediaViewing:Boolean?=null,
+    val inheritedActivity: Set<PrivacyCapability> = emptySet()) {
+    fun overrideFor(feature: PrivacyCapability): Boolean? {
+        if (feature in inheritedActivity) return null
+        return when (feature) {
+            PrivacyCapability.Typing -> typing
+            PrivacyCapability.Recording -> recording
+            PrivacyCapability.UploadActivity -> uploading
+            PrivacyCapability.ReadReporting -> readReporting
+            PrivacyCapability.LastSeenAndOnline -> true.takeIf { status }
+            PrivacyCapability.StoryViewReporting -> storyViews
+            PrivacyCapability.MediaConsumptionReporting -> mediaConsumption
+            PrivacyCapability.MediaViewingActivity -> mediaViewing
+        }
+    }
+
+    internal fun withOverride(feature: PrivacyCapability, value: Boolean?): ContactPrivacy {
+        val next = when (feature) {
+            PrivacyCapability.Typing -> copy(typing = value ?: typing)
+            PrivacyCapability.Recording -> copy(recording = value ?: recording, legacyRecordingUploads = legacyRecordingUploads ?: recording)
+            PrivacyCapability.UploadActivity -> copy(uploading = value)
+            PrivacyCapability.ReadReporting -> return copy(readReporting = value)
+            PrivacyCapability.StoryViewReporting -> return copy(storyViews = value)
+            PrivacyCapability.MediaConsumptionReporting -> return copy(mediaConsumption = value)
+            PrivacyCapability.MediaViewingActivity -> return copy(mediaViewing = value)
+            PrivacyCapability.LastSeenAndOnline -> return copy(status = value == true)
+        }
+        return next.copy(inheritedActivity = if (value == null) inheritedActivity + feature else inheritedActivity - feature)
+    }
+}
 sealed interface PrivacyRule {
     data class DenyUsers(val ids: Set<Long>) : PrivacyRule { override fun toString() = "DenyUsers([redacted])" }
     data class AllowUsers(val ids: Set<Long>) : PrivacyRule { override fun toString() = "AllowUsers([redacted])" }
@@ -45,7 +74,10 @@ data class GhostState(val authenticated: Boolean = false, val initialized: Boole
     val requestedOnline:OnlinePrivacyRequest = OnlinePrivacyRequest(),
     val confirmedRules:List<PrivacyRule>?=null, val onlineStatus:CapabilityStatus=CapabilityStatus.Unsupported,
     val accountId:AccountId?=null,val onlineOverrides:Map<GhostPolicyScope,Boolean?> = emptyMap(),
-    val capabilitySupport:Map<PrivacyCapability,PrivacySupport> = emptyMap()) {
+    val capabilitySupport:Map<PrivacyCapability,PrivacySupport> = emptyMap(),
+    val scopePolicies: Map<GhostPolicyScope, GhostPolicy> = emptyMap(),
+    val contactPolicies: Map<Long, GhostPolicy> = emptyMap(),
+    val accountSuppression: Set<PrivacyCapability> = emptySet()) {
     override fun toString() = "GhostState(authenticated=$authenticated, initialized=$initialized, busy=$busy, confirmed=$confirmed, conflict=$conflict)"
 }
 fun GhostState.localFilter(userId: Long, recording: Boolean = false): CapabilityStatus =
@@ -109,10 +141,11 @@ interface GhostClient {
 internal fun GhostSaved.contactOverride(peerId: Long, action: GhostActivity): Boolean? {
     val selected = contacts[peerId]?.takeIf { enabled } ?: return null
     return when (action) {
-        GhostActivity.Typing -> selected.typing
-        GhostActivity.RecordingVoice, GhostActivity.RecordingVideo, GhostActivity.RecordingVideoNote -> selected.recording
-        GhostActivity.UploadingRecording -> selected.uploading ?: selected.legacyRecordingUploads ?: selected.recording
-        GhostActivity.Uploading -> selected.uploading
+        GhostActivity.Typing -> selected.overrideFor(PrivacyCapability.Typing)
+        GhostActivity.RecordingVoice, GhostActivity.RecordingVideo, GhostActivity.RecordingVideoNote -> selected.overrideFor(PrivacyCapability.Recording)
+        GhostActivity.UploadingRecording -> if (PrivacyCapability.UploadActivity in selected.inheritedActivity) null
+            else selected.uploading ?: selected.legacyRecordingUploads ?: selected.recording
+        GhostActivity.Uploading -> selected.overrideFor(PrivacyCapability.UploadActivity)
         GhostActivity.Cancel -> null
     }
 }
