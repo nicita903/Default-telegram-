@@ -112,10 +112,13 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
         }
         Text(item.media.name, maxLines = 2, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
         Text("${fileSize(file?.size ?: item.media.file.size)} · ${item.media.mime}", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
-        if (file?.active == true) {
-            LinearProgressIndicator(progress = { file.progress }, Modifier.fillMaxWidth().padding(top = 4.dp), color = DefaultDesign.colors.accent)
-            Text("${(file.progress * 100).toInt()}%", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
-        } else Text(if (file?.complete == true) "View" else "Tap to view / download", color = DefaultDesign.colors.accent, style = MaterialTheme.typography.labelSmall)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val downloading = file?.active == true
+            Text(if (downloading) "${(file.progress * 100).toInt()}%" else if (file?.complete == true) "View" else "Tap to view / download",
+                color = if (downloading) DefaultDesign.colors.secondary else DefaultDesign.colors.accent,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            if (downloading) LinearProgressIndicator(progress = { file.progress }, Modifier.weight(1f), color = DefaultDesign.colors.accent)
+        }
     }
 }
 

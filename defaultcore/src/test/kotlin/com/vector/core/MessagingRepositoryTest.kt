@@ -13,6 +13,48 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessagingRepositoryTest {
+    @Test fun arrivalsSampleTheViewportAndAcceptedSendsCarryTheirOwnTarget() = runTest {
+        val auth = Auth()
+        val client = Client().apply { pages[0] = listOf(message(10)) }
+        val repo = SessionChatRepository(auth, client, DemoChatRepository(), backgroundScope)
+        val arrivals = mutableListOf<MessageArrival>()
+        backgroundScope.launch { repo.arrivals.collect { arrivals += it } }
+        auth.ready(true); runCurrent()
+        client.event(ChatUpdate.Snapshot(chat().let { it.copy(chat = it.chat.copy(unread = 0)) })); runCurrent()
+        repo.openConversation(-100); runCurrent()
+        repo.reportViewport(-100, nearLatest = true, scrolling = false)
+        client.event(ChatUpdate.Upsert(message(20), isNew = true)); runCurrent()
+        repo.reportViewport(-100, nearLatest = false, scrolling = true)
+        client.event(ChatUpdate.Upsert(message(30), isNew = true)); runCurrent()
+        assertEquals(SendResult.Sent, repo.send(-100, "Synthetic send")); runCurrent()
+        assertEquals(listOf(20L, 30L, 1000L), arrivals.map { it.messageId })
+        assertTrue(arrivals[0].followLatest)
+        assertFalse(arrivals[1].followLatest)
+        assertTrue(arrivals[2].localSend)
+    }
+
+    @Test fun reopeningCachedChatUsesNewUnreadBoundaryThenClearsItWhenRead() = runTest {
+        val auth = Auth()
+        val client = Client().apply {
+            pages[0] = listOf(message(10), message(20), message(30))
+            pages[20] = listOf(message(20), message(30), message(40))
+        }
+        val repo = SessionChatRepository(auth, client, DemoChatRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        val record = chat()
+        client.event(ChatUpdate.Snapshot(record.copy(chat = record.chat.copy(unread = 0), lastMessageId = 40))); runCurrent()
+        repo.openConversation(-100); runCurrent()
+        repo.closeConversation(-100); runCurrent()
+        client.event(ChatUpdate.Unread(-100, 2, 20)); runCurrent()
+        repo.openConversation(-100); runCurrent()
+        assertEquals(30L, repo.history.value.initialMessageId)
+        repo.closeConversation(-100); runCurrent()
+        client.event(ChatUpdate.Unread(-100, 0, 40)); runCurrent()
+        repo.openConversation(-100); runCurrent()
+        assertNull(repo.history.value.initialMessageId)
+        assertNull(repo.history.value.unreadMessageId)
+    }
+
     private class Auth : AuthenticationRepository {
         override val state = MutableStateFlow(AuthState(AuthStep.Phone))
         override fun start() = Unit

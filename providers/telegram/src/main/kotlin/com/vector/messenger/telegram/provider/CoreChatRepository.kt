@@ -17,6 +17,9 @@ class CoreChatRepository(
     private val engine: MessagingEngine, private val scope: CoroutineScope,
 ) : ChatRepository by source {
     private val routingError = MutableStateFlow<String?>(null)
+    override val conversationAccount = combine(source.status.map { it.live }.distinctUntilChanged(), engine.accounts.accounts) { live, accounts ->
+        provider.currentAccount()?.takeIf { owner -> live && accounts.any { it.id == owner } }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
     override val reactionError = combine(source.reactionError, routingError) { original, core -> original ?: core }
         .stateIn(scope, SharingStarted.Eagerly, source.reactionError.value)
     override val chats = source.status.map { it.live }.distinctUntilChanged().flatMapLatest { live ->

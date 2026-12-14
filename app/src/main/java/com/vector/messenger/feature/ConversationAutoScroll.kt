@@ -1,206 +1,328 @@
 package com.vector.messenger.feature
 
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
-import com.vector.core.*
-import kotlinx.coroutines.*
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vector.core.HistoryState
+import com.vector.core.Message
+import com.vector.messenger.design.ChatMotion
+import com.vector.messenger.design.LocalConversationHeaderInset
+import com.vector.messenger.design.VectorMotionSpec
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 
-internal data class ConversationBookmark(val anchor: Long?, val offset: Int, val nearLatest: Boolean)
+internal data class ConversationBookmark(val anchor: Long, val offset: Int, val nearLatest: Boolean)
 internal class ConversationScroll {
     var pending by mutableIntStateOf(0)
     var restoring by mutableStateOf(true)
     var away by mutableStateOf(false)
-    var positionedIds by mutableStateOf<List<Long>>(emptyList())
     var latest: () -> Unit = {}
+    var jump: (Long) -> Unit = {}
     var visible: (List<Long>) -> Unit = {}
 }
 
-/** Reverse layout: index zero is newest, and pixel offsets/known row heights determine distance.
- * Arrival.followLatest is sampled by the repository BEFORE insertion; post-insert indices never
- * decide whether an incoming message is allowed to move the reader.
- */
+private enum class ScrollMode { FOLLOW_LATEST, PRESERVE_POSITION }
+
+private data class Jump(val messageId: Long? = null, val latestWindow: Boolean = true, val previousHead: Long? = null)
+
+/** Match measured keys, not an arbitrary frame delay. Older pages may be appended offscreen. */
+internal fun LazyListLayoutInfo.matchesMessages(newestFirst: List<Long>): Boolean {
+    var found = false
+    for (item in visibleItemsInfo) {
+        val id = item.key as? Long ?: continue
+        if (newestFirst.getOrNull(item.index) != id) return false
+        found = true
+    }
+    return found || newestFirst.isEmpty() && totalItemsCount <= 1
+}
+
 @Composable
-internal fun rememberConversationScroll(chatId: Long, session: Long, list: LazyListState, vm: ChatsViewModel,
-    messages: List<Message>, history: HistoryState, suspended: Boolean = false): ConversationScroll {
-    val control = remember(chatId, session) { ConversationScroll() }
-    val bookmark = remember(chatId, session) { vm.scrollBookmarks[session to chatId] }
-    val heights = remember(chatId, session) { mutableMapOf<Long, Int>() }
-    val threshold = with(LocalDensity.current) { 80.dp.toPx() }
-    val headerPixels = with(LocalDensity.current) { com.vector.messenger.design.LocalConversationHeaderInset.current.toPx() }
-    val scope = rememberCoroutineScope()
-    val currentMessages by rememberUpdatedState(messages)
-    val messageIds = remember(messages) { messages.map { it.id } }
-    val currentMessageIds by rememberUpdatedState(messageIds)
-    val currentOrder by rememberUpdatedState(remember(messages) { messages.asReversed() })
-    val currentHistory by rememberUpdatedState(history)
-    val appearance by rememberUpdatedState(LocalAppearance.current)
+internal fun rememberConversationScroll(
+    chatId: Long, session: Long, list: LazyListState, vm: ChatsViewModel,
+    messages: List<Message>, history: HistoryState, suspended: Boolean = false,
+): ConversationScroll {
+    val owner by vm.conversationAccount.collectAsStateWithLifecycle()
+    val account = owner
+    val control = remember(chatId, session, list, account) { ConversationScroll() }
+    val openingBookmark = remember(control) { vm.bookmark(account, session, chatId) }
+    val ids = remember(messages) { messages.asReversed().map { it.id } }
+    val currentIds by rememberUpdatedState(ids)
+    val page by rememberUpdatedState(history)
     val paused by rememberUpdatedState(suspended)
-    val pendingIds = remember(chatId, session) { linkedSetOf<Long>() }
-    var scrollJob by remember(chatId, session) { mutableStateOf<Job?>(null) }
-    var scrollRequested by remember(chatId, session) { mutableStateOf(false) }
-    var explicitRequest by remember(chatId, session) { mutableStateOf(false) }
-    var requestedMessage by remember(chatId, session) { mutableStateOf<Long?>(null) }
-    var resumeExplicit by remember(chatId, session) { mutableStateOf(false) }
-    var near by remember(chatId, session) { mutableStateOf(bookmark?.nearLatest ?: true) }
-    var following by remember(chatId, session) { mutableStateOf(bookmark?.nearLatest ?: true) }
-    var unreadReleased by remember(chatId, session) { mutableStateOf(false) }
-    fun protectedUnread() = (currentHistory.unreadMessageId != null && !unreadReleased) || pendingIds.isNotEmpty()
-    fun mayFollow(outgoing: Boolean, wasFollowing: Boolean) = ConversationScrollPolicy.follow(outgoing,
-        wasFollowing, protectedUnread(), control.restoring, list.isScrollInProgress, paused, currentHistory.atLatest)
-    fun startLatest(explicit: Boolean, messageId: Long? = null) {
-        if (paused) { if(explicit)resumeExplicit=true;return }
-        if (!explicit && list.isScrollInProgress) return
-        if (explicit) { unreadReleased = true; pendingIds.clear(); control.pending = 0; following = true }
-        if (explicit && currentHistory.chatId == chatId && !currentHistory.atLatest) vm.latest(chatId)
-        scrollRequested = true; explicitRequest = explicitRequest || explicit
-        requestedMessage = messageId
+    val appearance by rememberUpdatedState(LocalAppearance.current)
+    val header = LocalConversationHeaderInset.current
+    val headerPixels by rememberUpdatedState(with(LocalDensity.current) { header.roundToPx() })
+    val distanceForLatest by rememberUpdatedState(with(LocalDensity.current) { 80.dp.roundToPx() })
+    val signals = remember(control) { Channel<Unit>(Channel.CONFLATED) }
+    val pendingIds = remember(control) { linkedSetOf<Long>() }
+    var requestedJump by remember(control) { mutableStateOf<Jump?>(null) }
+    var pendingFollowId by remember(control) { mutableStateOf<Long?>(null) }
+    var mode by remember(control) { mutableStateOf(ScrollMode.PRESERVE_POSITION) }
+    var unresolvedBookmark by remember(control) { mutableStateOf(false) }
+    var programmatic by remember(control) { mutableStateOf(false) }
+    var dragged by remember(control) { mutableStateOf(false) }
+    var motion by remember(control) { mutableStateOf<Job?>(null) }
+
+    fun atBottom() = !list.canScrollBackward || list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= 1
+    fun userScrolling() = dragged || list.isScrollInProgress && !programmatic
+    fun saveBookmark(anchor: Long, offset: Int, latest: Boolean) {
+        if (!unresolvedBookmark) vm.saveBookmark(account, session, chatId, ConversationBookmark(anchor, offset, latest))
     }
-    control.latest = { startLatest(true) }
-    control.visible = { ids ->
-        if (pendingIds.removeAll(ids.toSet())) control.pending = pendingIds.size
-        // A genuinely visible live bottom releases a stale opening unread marker.
-        if (near && !control.restoring && currentHistory.atLatest && currentMessages.lastOrNull()?.id in ids) {
-            unreadReleased = true; following = true
-            vm.viewport(chatId, !paused && !list.isScrollInProgress && pendingIds.isEmpty(), list.isScrollInProgress)
-        }
+    fun request(jump: Jump) {
+        requestedJump = jump
+        pendingFollowId = null
+        unresolvedBookmark = false
+        signals.trySend(Unit)
     }
-    LaunchedEffect(suspended,chatId,session) {
-        if(suspended) { scrollJob?.cancel();scrollRequested=false;explicitRequest=false }
-        else if(resumeExplicit) {resumeExplicit=false;startLatest(true)}
-        vm.viewport(chatId,!suspended && near && !protectedUnread() && currentHistory.atLatest && !control.restoring,false)
+    fun addPending(id: Long, show: Boolean = true) {
+        pendingIds.add(id)
+        while (pendingIds.size > 1200) pendingIds.remove(pendingIds.first())
+        if (show) control.pending = pendingIds.size
     }
-    // Initial fresh chats are already index zero. On return restore by message ID, not an index
-    // potentially shifted by newer messages. History loading remains bounded by the existing window.
-    LaunchedEffect(chatId, session, messageIds, history.loading, history.hasMore, history.initializing, history.initialMessageId) {
-        if (!control.restoring) return@LaunchedEffect
-        if (messages.isEmpty() || (history.chatId != null && history.chatId != chatId) || history.initializing) return@LaunchedEffect
-        val index = bookmark?.anchor?.let { anchor -> messages.asReversed().indexOfFirst { it.id == anchor } } ?: -1
-        if (index >= 0) {
-            list.scrollToItem(index, bookmark?.offset ?: 0)
-            control.restoring = false
-        } else if (bookmark?.anchor != null && !bookmark.nearLatest && messages.minOf { it.id } > bookmark.anchor && history.hasMore && messages.size < com.vector.core.messaging.SessionChatRepository.WINDOW) {
-            if (!history.loading) vm.older(chatId)
-        } else {
-            val unreadIndex = history.initialMessageId?.let { id -> messages.asReversed().indexOfFirst { it.id == id } } ?: -1
-            if (unreadIndex >= 0) {
-                list.scrollToItem(unreadIndex)
-                val layout = list.layoutInfo
-                val row = layout.visibleItemsInfo.firstOrNull { it.key == history.initialMessageId }
-                if (row != null) {
-                    val offset = -(layout.viewportEndOffset - row.size - headerPixels.toInt()).coerceAtLeast(0)
-                    list.scrollToItem(unreadIndex, offset)
-                }
-            } else list.scrollToItem(0)
-            control.restoring = false
-        }
-    }
-    LaunchedEffect(list, chatId, session, threshold) {
-        snapshotFlow { Triple(list.layoutInfo, list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset, list.isScrollInProgress) }.collect { (layout, position, scrolling) ->
-            layout.visibleItemsInfo.forEach { item -> (item.key as? Long)?.let { heights[it] = item.size } }
-            while (heights.size > 160) heights.remove(heights.keys.first())
-            val ordered = currentOrder
-            var distance = position.second.toFloat()
-            if (position.first > 0) {
-                for (index in 0 until position.first) {
-                    val height = ordered.getOrNull(index)?.id?.let { heights[it] }
-                    if (height == null) { distance = Float.POSITIVE_INFINITY; break }
-                    distance += height
-                    if (distance > threshold) break
-                }
-            }
-            near = position.first == 0 && position.second <= 1
-            if (scrolling && scrollJob?.isActive != true) following = near
-            val realLatest = near && currentHistory.atLatest
-            control.away = !currentHistory.atLatest || (distance > threshold && !scrollRequested && scrollJob?.isActive != true)
-            vm.viewport(chatId, realLatest && !protectedUnread() && !control.restoring && !paused, scrolling)
-            if (realLatest && !protectedUnread() && !control.restoring && !paused) { pendingIds.clear(); control.pending = 0 }
-            if (!control.restoring && ordered.isNotEmpty() && control.positionedIds == currentMessageIds) {
-                val anchor = layout.visibleItemsInfo.firstOrNull { it.index == position.first }?.key as? Long
-                if (anchor != null) {
-                    vm.scrollBookmarks[session to chatId] = ConversationBookmark(anchor, position.second, realLatest)
-                    while (vm.scrollBookmarks.size > 16) vm.scrollBookmarks.remove(vm.scrollBookmarks.keys.first())
-                }
+
+    LifecycleStartEffect(control) {
+        onStopOrDispose {
+            val layout = list.layoutInfo
+            if (!control.restoring && layout.matchesMessages(currentIds)) {
+                val anchor = layout.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? Long
+                if (anchor != null) saveBookmark(anchor, list.firstVisibleItemScrollOffset, page.atLatest && atBottom())
             }
         }
     }
-    LaunchedEffect(chatId, session) {
+
+    control.latest = { request(Jump()) }
+    control.jump = { request(Jump(it, latestWindow = false)) }
+    control.visible = { visible ->
+        if (pendingIds.removeAll(visible.toSet())) control.pending = pendingIds.size
+    }
+
+    LaunchedEffect(control) {
+        list.interactionSource.interactions.collect { event ->
+            when (event) {
+                is DragInteraction.Start -> {
+                    dragged = true
+                    mode = ScrollMode.PRESERVE_POSITION
+                    pendingFollowId = null
+                    requestedJump = null
+                    unresolvedBookmark = false
+                    control.pending = pendingIds.size
+                    motion?.cancel()
+                    vm.viewport(chatId, false, true)
+                }
+                is DragInteraction.Stop, is DragInteraction.Cancel -> dragged = false
+            }
+            signals.trySend(Unit)
+        }
+    }
+    LaunchedEffect(suspended, control) {
+        if (suspended) {
+            if (pendingFollowId != null) mode = ScrollMode.PRESERVE_POSITION
+            pendingFollowId = null
+            control.pending = pendingIds.size
+            motion?.cancel()
+            vm.viewport(chatId, false, userScrolling())
+        }
+        signals.trySend(Unit)
+    }
+    LaunchedEffect(control) {
         vm.arrivals.collect { arrival ->
             if (arrival.chatId != chatId || arrival.session != session) return@collect
-            if (paused) {
-                if (!arrival.outgoing && pendingIds.add(arrival.messageId)) control.pending=(control.pending+1).coerceAtMost(Int.MAX_VALUE-1)
-                while(pendingIds.size>1200)pendingIds.remove(pendingIds.first())
-            }
-            else if (mayFollow(arrival.outgoing, arrival.followLatest || (arrival.localSend && following))) startLatest(false, arrival.messageId)
-            else if (!arrival.outgoing && pendingIds.add(arrival.messageId)) {
-                control.pending = (control.pending + 1).coerceAtMost(Int.MAX_VALUE - 1)
-                while (pendingIds.size > 1200) pendingIds.remove(pendingIds.first())
+            if (arrival.localSend) request(Jump(arrival.messageId, previousHead = currentIds.firstOrNull()))
+            else if (arrival.followLatest && mode == ScrollMode.FOLLOW_LATEST &&
+                !control.restoring && !paused && chatId !in vm.reactingChats.value && !userScrolling()) {
+                if (!arrival.outgoing) addPending(arrival.messageId, show = false)
+                pendingFollowId = arrival.messageId
+                signals.trySend(Unit)
+            } else if (!arrival.outgoing) {
+                addPending(arrival.messageId)
+                if (paused) mode = ScrollMode.PRESERVE_POSITION
             }
         }
     }
-    LaunchedEffect(chatId, session, vm) { vm.submitted.collect { if (it == chatId && mayFollow(true, following)) startLatest(false) } }
-    // LazyColumn keeps stable keys during insertion. Also restore a surviving neighboring key
-    // if a pending ID is replaced/deleted, without interpreting the update as live navigation.
-    var previousIds by remember(chatId, session) { mutableStateOf<List<Long>>(emptyList()) }
-    LaunchedEffect(messageIds, control.restoring) {
-        val old = previousIds; previousIds = messageIds
-        if (control.restoring) return@LaunchedEffect
-        val saved = vm.scrollBookmarks[session to chatId] ?: list.layoutInfo.visibleItemsInfo
-            .firstOrNull { it.key in old }?.let { ConversationBookmark(it.key as? Long, list.firstVisibleItemScrollOffset, near) }
-        if (!scrollRequested && scrollJob?.isActive != true && !list.isScrollInProgress && old.isNotEmpty()) {
-            val anchor = ConversationScrollPolicy.survivingAnchor(old.asReversed(), messageIds.asReversed(), saved?.anchor)
-            val index = anchor?.let { messageIds.asReversed().indexOf(it) } ?: -1
-            if (index >= 0) list.requestScrollToItem(index, saved?.offset ?: 0)
-        }
-        // Do not map the previous layout's indices onto the next message window for receipts.
-        withFrameNanos { }; withFrameNanos { }
-        control.positionedIds = messageIds
-        // Establish the opening anchor even if the user never scrolls. A snapshotFlow
-        // over layout alone need not emit again after restoration has settled.
-        val anchor = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == list.firstVisibleItemIndex }?.key as? Long
-        if (anchor != null && anchor in messageIds) {
-            vm.scrollBookmarks[session to chatId] = ConversationBookmark(anchor, list.firstVisibleItemScrollOffset,
-                list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset <= 1 && currentHistory.atLatest)
-        }
+    LaunchedEffect(control) {
+        vm.submitted.collect { if (it == chatId) request(Jump()) }
     }
-    // One cancellable scroll for coalesced arrivals. Property-only updates never set this flag.
-    LaunchedEffect(scrollRequested, requestedMessage, messages.firstOrNull()?.id, messages.lastOrNull()?.id, history.loading) {
-        if (paused || !scrollRequested || messages.isEmpty() || control.restoring || history.chatId == chatId && !history.atLatest) return@LaunchedEffect
-        if (requestedMessage != null && messages.none { it.id == requestedMessage }) return@LaunchedEffect
-        val explicit = explicitRequest
-        scrollRequested = false; explicitRequest = false
-        if (!explicit && list.isScrollInProgress) return@LaunchedEffect
-        scrollJob?.cancel()
-        scrollJob = scope.launch {
-            try {
-                // Arrival events precede LazyColumn measurement. Wait for the inserted row,
-                // rather than mistaking the previous layout's index zero for the new bottom.
-                withFrameNanos { }; withFrameNanos { }
-                if (list.firstVisibleItemIndex == 0 && list.firstVisibleItemScrollOffset == 0) return@launch
-                if (com.vector.messenger.design.VectorMotionSpec.strength(appearance) == 0f) list.scrollToItem(0)
-                else if (list.firstVisibleItemIndex > 8) list.animateScrollToItem(0)
-                else {
-                    val ordered = currentOrder
-                    var distance = list.firstVisibleItemScrollOffset.toFloat()
-                    var known = true
-                    for (index in 0 until list.firstVisibleItemIndex) {
-                        val height = ordered.getOrNull(index)?.id?.let { heights[it] }
-                        if (height == null) { known = false; break }
-                        distance += height
-                    }
-                    if (known) {
-                        list.animateScrollBy(-distance, com.vector.messenger.design.ChatMotion.scroll(appearance))
-                        // Settle any residual layout change without a final visible snap.
-                        list.animateScrollToItem(0)
-                    } else list.animateScrollToItem(0)
+    LaunchedEffect(control) {
+        var wasUserScrolling = false
+        snapshotFlow {
+            // Read layout and IDs together, including changes in padding/viewport without new rows.
+            val layout = list.layoutInfo
+            val order = currentIds
+            val currentPage = page
+            val scrolling = userScrolling()
+            val bottom = atBottom()
+            val offset = list.firstVisibleItemScrollOffset
+            val first = list.firstVisibleItemIndex
+            val anchor = layout.visibleItemsInfo.firstOrNull { it.index == first }?.key as? Long
+            val distance = layout.visibleItemsInfo.firstOrNull { it.index == 0 }?.let { maxOf(-it.offset, offset) }
+                ?: if (first == 0) offset else Int.MAX_VALUE
+            val coherent = layout.matchesMessages(order)
+            Viewport(order, currentPage, coherent, anchor, offset, distance, bottom, scrolling,
+                programmatic, paused, control.restoring)
+        }.collect { viewport ->
+            val latest = viewport.bottom && viewport.page.atLatest && !viewport.page.initializing
+            if (!viewport.restoring && viewport.coherent) {
+                if (viewport.scrolling) {
+                    wasUserScrolling = true
+                    unresolvedBookmark = false
+                    mode = ScrollMode.PRESERVE_POSITION
+                    pendingFollowId = null
+                } else if (wasUserScrolling) {
+                    wasUserScrolling = false
+                    if (latest && !viewport.paused) mode = ScrollMode.FOLLOW_LATEST
                 }
-                pendingIds.clear(); control.pending = 0
-            } catch (cancelled: CancellationException) { throw cancelled }
+                control.away = !viewport.page.atLatest || viewport.distance > distanceForLatest && pendingFollowId == null && !viewport.programmatic
+                // LazyColumn preserves an existing first-visible key itself. Keep the prior
+                // bookmark until the worker has handled a vanished key.
+                val old = vm.bookmark(account, session, chatId)
+                if (viewport.anchor != null && !viewport.scrolling && !viewport.programmatic && pendingFollowId == null &&
+                    !viewport.page.initializing && (old == null || old.anchor in viewport.order || latest)) {
+                    saveBookmark(viewport.anchor, viewport.offset, latest)
+                }
+            }
+            vm.viewport(chatId, mode == ScrollMode.FOLLOW_LATEST && viewport.page.atLatest && !viewport.page.initializing &&
+                !viewport.restoring && !viewport.scrolling && !viewport.paused, viewport.scrolling)
+            signals.trySend(Unit)
         }
     }
-    DisposableEffect(chatId, session) { onDispose { scrollJob?.cancel() } }
+
+    // One owner for initial positioning, a deleted-key fallback, explicit jumps and live follow.
+    // New data wakes the owner without cancelling an animation that is already running.
+    LaunchedEffect(control) {
+        var anchorRequested = false
+        var olderRequestedAt: Long? = null
+        var latestRequested = false
+        var previousOrder = emptyList<Long>()
+        for (signal in signals) {
+            val currentPage = page
+            val order = currentIds
+            if (currentPage.chatId != null && currentPage.chatId != chatId) continue
+            if (currentPage.initializing) {
+                if (!latestRequested) control.restoring = true
+                continue
+            }
+            if (paused || userScrolling()) continue
+
+            if (control.restoring) {
+                if (order.isEmpty() || currentPage.loading || !list.layoutInfo.matchesMessages(order)) continue
+                val initialId = currentPage.initialMessageId
+                val restore = openingBookmark?.takeIf { initialId == null && !it.nearLatest }
+                val index = (initialId ?: restore?.anchor)?.let(order::indexOf) ?: -1
+                if (index < 0 && restore != null && order.last() > restore.anchor && currentPage.error == null) {
+                    if (!anchorRequested) {
+                        anchorRequested = true
+                        vm.loadAnchor(chatId, restore.anchor)
+                        continue
+                    }
+                    unresolvedBookmark = true
+                }
+                programmatic = true
+                try {
+                    list.scrollToItem(index.coerceAtLeast(0), if (index >= 0) restore?.offset ?: 0 else 0)
+                    // A loaded anchor can still be clamped if there are too few older rows to fill
+                    // the viewport. Removing an unread separator on reopen can expose this case.
+                    if (restore != null && index >= 0 &&
+                        (list.firstVisibleItemIndex != index || list.firstVisibleItemScrollOffset != restore.offset) &&
+                        !list.canScrollForward && currentPage.hasMore && currentPage.error == null &&
+                        olderRequestedAt != order.last()) {
+                        olderRequestedAt = order.last()
+                        vm.older(chatId)
+                        continue
+                    }
+                    if (initialId != null && index >= 0) {
+                        val layout = list.layoutInfo
+                        val row = layout.visibleItemsInfo.firstOrNull { it.key == initialId }
+                        if (row != null) {
+                            val above = (layout.viewportEndOffset - row.size - headerPixels).coerceAtLeast(0)
+                            if (above > 0) list.scrollToItem(index, -above)
+                        }
+                    }
+                    previousOrder = currentIds
+                    mode = if (page.atLatest && atBottom()) ScrollMode.FOLLOW_LATEST else ScrollMode.PRESERVE_POSITION
+                    control.restoring = false
+                } finally {
+                    programmatic = false
+                }
+                continue
+            }
+
+            val jump = requestedJump
+            if (jump == null) latestRequested = false
+            if (jump?.latestWindow == true && !currentPage.atLatest) {
+                if (latestRequested && currentPage.error != null) {
+                    requestedJump = null
+                    latestRequested = false
+                } else if (!latestRequested) {
+                    latestRequested = true
+                    vm.latest(chatId)
+                }
+                continue
+            }
+            if (!list.layoutInfo.matchesMessages(order) || order.isEmpty()) continue
+            if (jump?.latestWindow == true && jump.messageId != null && jump.messageId !in order &&
+                !latestRequested && order.first() == jump.previousHead) continue
+
+            val saved = vm.bookmark(account, session, chatId)
+            val previous = previousOrder
+            previousOrder = order
+            val liveTarget = pendingFollowId
+            if (jump == null && liveTarget == null) {
+                if (mode == ScrollMode.PRESERVE_POSITION && !unresolvedBookmark && saved != null && saved.anchor !in order) {
+                    val neighbor = ConversationScrollPolicy.survivingAnchor(previous, order, saved.anchor)
+                    if (neighbor != null) list.requestScrollToItem(order.indexOf(neighbor), 0)
+                    val key = neighbor ?: list.layoutInfo.visibleItemsInfo.firstNotNullOfOrNull { it.key as? Long }
+                    if (key != null) saveBookmark(key, if (neighbor != null) 0 else list.firstVisibleItemScrollOffset, atBottom() && page.atLatest)
+                }
+                continue
+            }
+
+            // The repository publishes the arrival before Compose measures its row.
+            // Keep the request until this exact ID belongs to the measured window.
+            if (jump == null && liveTarget !in order) continue
+            pendingFollowId = null
+            requestedJump = null
+            latestRequested = false
+            motion = launch {
+                try {
+                    if (paused || userScrolling()) return@launch
+                    val index = if (jump?.latestWindow != false) 0 else
+                        jump.messageId?.let { currentIds.indexOf(it) }?.takeIf { it >= 0 } ?: return@launch
+                    if (jump?.latestWindow == false) mode = ScrollMode.PRESERVE_POSITION
+                    else if (jump != null) mode = ScrollMode.FOLLOW_LATEST
+                    if (index == 0 && atBottom()) return@launch
+                    programmatic = true
+                    if (VectorMotionSpec.strength(appearance) == 0f) list.scrollToItem(index)
+                    else {
+                        val target = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index && it.key == currentIds.getOrNull(index) }
+                        if (index == 0 && target != null && target.offset < 0) list.animateScrollBy(target.offset.toFloat(), ChatMotion.scroll(appearance))
+                        else list.animateScrollToItem(index)
+                    }
+                    if (index == 0 && page.atLatest && atBottom()) {
+                        mode = ScrollMode.FOLLOW_LATEST
+                        pendingIds.clear()
+                        control.pending = 0
+                    }
+                } finally {
+                    if (paused && jump != null && requestedJump == null && !dragged) requestedJump = jump
+                    programmatic = false
+                }
+            }
+            motion?.join()
+            motion = null
+        }
+    }
     return control
 }
+
+private data class Viewport(
+    val order: List<Long>, val page: HistoryState, val coherent: Boolean, val anchor: Long?, val offset: Int,
+    val distance: Int, val bottom: Boolean, val scrolling: Boolean, val programmatic: Boolean, val paused: Boolean, val restoring: Boolean,
+)

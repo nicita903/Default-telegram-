@@ -148,7 +148,6 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     var composerChromeHeight by remember(chatId, status.session) { mutableIntStateOf(0) }
     val headerInset = LocalConversationHeaderInset.current
     val visibleTop = with(LocalDensity.current) { headerInset.toPx() }
-    val autoScroll = rememberConversationScroll(chatId, status.session, listState, viewModel, messages, history, suspended=liftedMessage!=null || selection.active)
     val context = LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val attachmentKeyboard = LocalSoftwareKeyboardController.current
@@ -163,9 +162,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val recording = videoBusy || voiceState.chatId == chatId && voiceState.phase != com.vector.core.audio.RecordingPhase.Idle &&
         voiceState.phase != com.vector.core.audio.RecordingPhase.Failed && voiceState.phase != com.vector.core.audio.RecordingPhase.Uncertain
     LaunchedEffect(voiceViewModel, chatId, status.session) {
-        voiceViewModel?.accepted?.collect { accepted -> if (accepted.chatId == chatId) { viewModel.requestLatest(chatId); if (replyTo == accepted.replyTo) replyTo = null } }
+        voiceViewModel?.accepted?.collect { accepted -> if (accepted.chatId == chatId && replyTo == accepted.replyTo) replyTo = null }
     }
-    LaunchedEffect(videoNotes, chatId, status.session) { videoNotes?.accepted?.collect { (chat, reply) -> if (chat == chatId) { viewModel.requestLatest(chatId); if (replyTo == reply) replyTo = null } } }
+    LaunchedEffect(videoNotes, chatId, status.session) {
+        videoNotes?.accepted?.collect { (chat, reply) -> if (chat == chatId && replyTo == reply) replyTo = null }
+    }
     val videoMessages by rememberUpdatedState(newestFirst)
     var automaticVideo by remember(chatId, status.session) { mutableStateOf<Long?>(null) }
     LaunchedEffect(listState, chatId, status.session, visibleTop) {
@@ -214,6 +215,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         }
     }
     var linkActions by remember(chatId, status.session) { mutableStateOf<LinkActions?>(null) }
+    val reactingChats by viewModel.reactingChats.collectAsStateWithLifecycle()
+    val autoScroll = rememberConversationScroll(chatId, status.session, listState, viewModel, messages, history,
+        suspended = liftedMessage != null || selection.active || actionsFor != null || selectText != null ||
+            forwardIds != null || deleteTargets != null || linkActions != null || chatTool != null ||
+            mediaSelection != null || galleryOpen || previewOpen || chatId in reactingChats)
     fun openLink(link: ConversationLink, canExport: Boolean, confirmed: Boolean = false) {
         if (link.confirm && !confirmed) {
             linkActions = LinkActions(link, canExport, confirmation = true)
@@ -291,7 +297,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         onStopOrDispose { viewModel.leave(chatId) }
     }
     val visibilityMessages by rememberUpdatedState(newestFirst)
-    val visibilityIds by rememberUpdatedState(messageIds)
+    val visibilityIds by rememberUpdatedState(remember(messageIds) { messageIds.asReversed() })
     val visibilityIdSet by rememberUpdatedState(messageIdSet)
     val visibilityHistory by rememberUpdatedState(history)
     val visibilityLive by rememberUpdatedState(status.live)
@@ -302,7 +308,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 val current = visibilityMessages
                 val page = visibilityHistory
                 val layout = listState.layoutInfo
-                val ready = !autoScroll.restoring && autoScroll.positionedIds == visibilityIds && !page.initializing && (page.chatId == null || page.chatId == chatId)
+                val ready = !autoScroll.restoring && !page.initializing && (page.chatId == null || page.chatId == chatId) &&
+                    layout.matchesMessages(visibilityIds)
                 val bottom = composerHeight
                 val top = visibleTop.toInt()
                 val readableViewport = (layout.viewportEndOffset - layout.viewportStartOffset - top - bottom).coerceAtLeast(1)
@@ -626,10 +633,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             itemsIndexed(matches, key = { _, item -> item.id }, contentType = { _, _ -> "message_search" }) { _, found ->
                 Column(Modifier.fillMaxWidth().clickable {
                     chatTool = null
-                    val index = newestFirst.indexOfFirst { it.id == found.id }
-                    if (index >= 0) scope.launch {
-                        if (VectorMotionSpec.strength(appearance) == 0f) listState.scrollToItem(index) else listState.animateScrollToItem(index)
-                    }
+                    autoScroll.jump(found.id)
                 }.padding(vertical = 12.dp)) {
                     Text(found.text, color = colors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(found.time, color = colors.secondary, style = MaterialTheme.typography.labelSmall)
@@ -656,12 +660,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 MediaViewerActions(title = message?.senderName ?: chat?.title.orEmpty(),
                     detail = message?.date?.takeIf { it > 0 }?.let { java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(it * 1000)) } ?: message?.time.orEmpty(),
                     canExport = item.exportAllowed && permissions?.save == true,
-                    showInChat = { mediaSelection = null; scope.launch {
-                        val index = viewModel.messages.value.filter { it.chatId == item.chatId }.asReversed().indexOfFirst { it.id == item.messageId }
-                        if (index >= 0) {
-                            if (VectorMotionSpec.strength(appearance) == 0f) listState.scrollToItem(index) else listState.animateScrollToItem(index)
-                        }
-                    } },
+                    showInChat = { mediaSelection = null; autoScroll.jump(item.messageId) },
                     forward = if (permissions?.forward == true && message?.restricted != true) ({ mediaSelection = null; forwardIds = listOf(item.messageId) }) else null,
                     delete = if (permissions?.delete == true) ({ mediaSelection = null; deleteTargets = listOf(MessageDeleteTarget(item.messageId, false)) }) else null,
                     copyLink = if (permissions?.link == true && client != null) ({ scope.launch {

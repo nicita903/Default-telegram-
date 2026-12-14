@@ -69,10 +69,11 @@ internal fun DocumentMessage(item: MediaItem, viewModel: MediaViewModel?, delive
     }
     val canTap = interactive && delivery !in setOf(Delivery.Sending, Delivery.Failed) &&
         (transfer.canDownload || transfer.phase == DownloadPhase.Complete && item.exportAllowed)
-    Column(Modifier.widthIn(min = 175.dp, max = 260.dp).padding(bottom = 4.dp)) {
+    Column(Modifier.widthIn(min = 175.dp, max = 260.dp)) {
+        Box(Modifier.fillMaxWidth()) {
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
             .then(if (canTap) Modifier.clickable(onClickLabel = status) { onTransferAction(transfer) } else Modifier)
-            .padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically,
+            .padding(top = 3.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)) {
             DocumentBadge(format)
             Column(Modifier.weight(1f, fill = false)) {
@@ -81,15 +82,16 @@ internal fun DocumentMessage(item: MediaItem, viewModel: MediaViewModel?, delive
                 Text("$type · ${fileSize(transfer.bytes.takeIf { it > 0 } ?: item.media.file.size)}", color = colors.secondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
                 Text(status, color = if (delivery == Delivery.Failed) MaterialTheme.colorScheme.error else colors.accent,
-                    style = MaterialTheme.typography.labelSmall)
+                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
             }
         }
         if (percent != null) {
             val progress by animateFloatAsState(percent / 100f,
                 tween(if (visible) VectorMotionSpec.duration(110, LocalAppearance.current) else 0),
                 label = "File transfer")
-            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().align(Alignment.BottomCenter),
                 color = colors.accent)
+        }
         }
         if (interactive && delivery in setOf(Delivery.Sending, Delivery.Failed)) {
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

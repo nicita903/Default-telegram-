@@ -30,15 +30,18 @@ interface ChatRepository {
     fun togglePin(chatId: Long)
     val status: StateFlow<ChatStatus> get() = DefaultChatState.status
     val history: StateFlow<HistoryState> get() = DefaultChatState.history
+    val conversationAccount: StateFlow<com.vector.core.identity.AccountId?> get() = DefaultChatState.account
     val feedback: kotlinx.coroutines.flow.Flow<ChatFeedback> get() = kotlinx.coroutines.flow.emptyFlow()
     val arrivals: kotlinx.coroutines.flow.Flow<MessageArrival> get() = kotlinx.coroutines.flow.emptyFlow()
     fun reportViewport(chatId: Long, nearLatest: Boolean, scrolling: Boolean) {}
     val reactionError: StateFlow<String?> get() = DefaultChatState.reactionError
+    val reactingChats: StateFlow<Set<Long>> get() = DefaultChatState.reactingChats
     fun loadMoreChats(archived: Boolean = false) {}
     fun openConversation(chatId: Long) {}
     fun closeConversation(chatId: Long) {}
     fun loadOlder(chatId: Long) {}
     fun loadNewer(chatId: Long) {}
+    fun loadAnchor(chatId: Long, messageId: Long) {}
     fun viewMessages(chatId: Long, messageIds: List<Long>) {}
     fun retry(chatId: Long, messageId: Long) {}
     fun deleteLocalCopy(chatId: Long, messageId: Long) {}
@@ -56,8 +59,10 @@ data class HistoryState(val chatId: Long? = null, val loading: Boolean = false, 
     val initialUnreadCount: Int = 0, val hasNewer: Boolean = false, val errorCode: com.vector.core.provider.ProviderError? = null)
 private object DefaultChatState {
     val reactionError = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val reactingChats = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
     val status = kotlinx.coroutines.flow.MutableStateFlow(ChatStatus())
     val history = kotlinx.coroutines.flow.MutableStateFlow(HistoryState())
+    val account = kotlinx.coroutines.flow.MutableStateFlow<com.vector.core.identity.AccountId?>(null)
 }
 
 interface GhostRepository {

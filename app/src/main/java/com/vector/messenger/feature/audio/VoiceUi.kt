@@ -87,12 +87,16 @@ fun VoiceAttachment(item: MediaItem, media: MediaViewModel) {
                 onSeek = if (playback.item != null && duration > 0) ({ value -> audio?.seek(value) }) else null)
             DefaultAction("${playback.speed}×", { audio?.speed() }, enabled = playback.item != null, compact = true)
         }
-        Text("${durationText(playback.position)} / ${durationText(duration)}", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
-        val file = transfer.file
-        if (file?.active == true || file?.uploading == true) {
-            val fraction = if (file.uploading && file.size > 0) (file.uploaded.toDouble() / file.size).coerceIn(0.0, 1.0).toFloat() else file.progress
-            Text("${if (file.uploading) "Uploading" else "Downloading"} ${(fraction * 100).toInt()}%", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
-            LinearProgressIndicator(progress = { fraction }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${durationText(playback.position)} / ${durationText(duration)}", color = DefaultDesign.colors.secondary,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            val file = transfer.file
+            if (file?.active == true || file?.uploading == true) {
+                val fraction = if (file.uploading && file.size > 0) (file.uploaded.toDouble() / file.size).coerceIn(0.0, 1.0).toFloat() else file.progress
+                Text("${if (file.uploading) "Uploading" else "Downloading"} ${(fraction * 100).toInt()}%", color = DefaultDesign.colors.secondary,
+                    style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                LinearProgressIndicator(progress = { fraction }, Modifier.weight(1f), color = DefaultDesign.colors.accent)
+            }
         }
         playback.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }

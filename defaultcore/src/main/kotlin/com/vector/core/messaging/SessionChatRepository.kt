@@ -17,6 +17,8 @@ class SessionChatRepository(
     private val statusState = MutableStateFlow(ChatStatus())
     private val historyState = MutableStateFlow(HistoryState())
     private val reactionErrorState = MutableStateFlow<String?>(null)
+    private val reactingChatsState = MutableStateFlow<Set<Long>>(emptySet())
+    override val reactingChats = reactingChatsState.asStateFlow()
     override val reactionError = reactionErrorState.asStateFlow()
     override val chats = chatState.asStateFlow()
     override val messages = messageState.asStateFlow()
@@ -69,7 +71,6 @@ class SessionChatRepository(
     private val deleting = mutableSetOf<Long>()
     private var active: Long? = null
     private var retainedChat: Long? = null
-    private var forceLatestChat: Long? = null
     private var atLatest = true
     private var live = false
     private var epoch = 0L
@@ -77,8 +78,9 @@ class SessionChatRepository(
     init {
         scope.launch {
             authentication.state.map { it.step == AuthStep.Ready }.distinctUntilChanged().collectLatest { ready ->
-                epoch++; live = ready; forceLatestChat = null; active = null; retainedChat = null; atLatest = true; seenArrivals.clear(); viewportNearLatest = true; viewportScrolling = false; historyGeneration++
+                epoch++; live = ready; active = null; retainedChat = null; atLatest = true; seenArrivals.clear(); viewportNearLatest = true; viewportScrolling = false; historyGeneration++
                 records.clear(); projections.clear(); access.clear(); window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); reactionRequests.clear(); reactionErrorState.value = null
+                reactingChatsState.value = emptySet()
                 orderDirty = true; ordered = emptyList()
                 sends.clear(); retries.clear(); photoCancellations.clear(); deleting.clear(); avatarRequests.clear(); listJobs.clear(); publish = null; historyJob = null
                 messageState.value = if (ready) emptyList() else demo.messages.value
@@ -224,8 +226,7 @@ class SessionChatRepository(
                         feedback(update.message, ChatFeedbackKind.Incoming)
                     seenArrivals += update.message.id
                     while (seenArrivals.size > WINDOW * 3) seenArrivals.remove(seenArrivals.first())
-                    arrivalEvents.tryEmit(MessageArrival(epoch, update.message.chatId, update.message.id, update.message.outgoing,
-                        follow, update.message.outgoing && update.message.delivery == Delivery.Sending))
+                    arrivalEvents.tryEmit(MessageArrival(epoch, update.message.chatId, update.message.id, update.message.outgoing, follow))
                 }
             }
             }
@@ -308,7 +309,9 @@ class SessionChatRepository(
         } ?: return
         listJobs[archived]?.start()
     }
-    override fun openConversation(chatId: Long) {
+    override fun openConversation(chatId: Long) = openConversation(chatId, latest = false)
+
+    private fun openConversation(chatId: Long, latest: Boolean) {
         if (!live || active == chatId) return
         val restore = retainedChat == chatId
         val old = active; active = chatId; retainedChat = chatId
@@ -320,7 +323,7 @@ class SessionChatRepository(
             window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); messageState.value = emptyList()
             historyState.value = HistoryState(chatId, loading = true, initializing = true)
         } else {
-            historyState.update { it.copy(loading = false) }
+            historyState.update { it.copy(loading = false, initialMessageId = null, unreadMessageId = null, initialUnreadCount = 0) }
             if (window.isNotEmpty()) diagnostic(SessionEvent.CachedMessagesAvailable)
         }
         sessionScope?.launch {
@@ -339,10 +342,9 @@ class SessionChatRepository(
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Keep the last confirmed permission; TDLib rechecks on send. */ }
         }
-        if (window.isEmpty()) {
-            val latest = forceLatestChat == chatId
-            forceLatestChat = null
-            loadInitial(chatId, latest)
+        val hasUnread = (records[chatId]?.chat?.unread ?: 0) > 0
+        if (window.isEmpty() || hasUnread || latest || history.value.initializing) {
+            loadInitial(chatId, latest, replaceWindow = restore)
         }
     }
     override fun closeConversation(chatId: Long) {
@@ -351,7 +353,7 @@ class SessionChatRepository(
         automaticReadJob?.cancel()
         automaticReadJob = null
         // Stop visibility/read reporting, not the bounded same-account message cache.
-        historyState.update { it.copy(loading = false) }
+        historyState.update { it.copy(loading = false, initialMessageId = null, unreadMessageId = null, initialUnreadCount = 0) }
         sessionScope?.launch { try { client.closeChat(chatId) } catch (cancelled: CancellationException) { throw cancelled } catch (_: Exception) {} }
     }
     /** Await the existing job, never fetch a second page or cache. Cancellation of this
@@ -421,7 +423,7 @@ class SessionChatRepository(
         catch (failure: Exception) { messagingSendFailure(failure) }
         finally { if (session == epoch) sends.remove(destination) }
     }
-    private fun loadInitial(chatId: Long, latest: Boolean) {
+    private fun loadInitial(chatId: Long, latest: Boolean, replaceWindow: Boolean = false) {
         if (records[chatId]?.let { access[it.peerId to it.supergroup]?.restricted } == true) {
             historyState.value = HistoryState(chatId, hasMore = false, error = "Content unavailable in this client.")
             return
@@ -464,7 +466,13 @@ class SessionChatRepository(
                     (record?.lastMessageId ?: 0L).let { it > 0 && opening.containsKey(it) }
                 // Do not stitch distant live arrivals onto an older unread page. Only
                 // overlays for IDs present in that page participate in its publication.
-                if (!atLatest) window.keys.retainAll(opening.keys)
+                if (!atLatest || replaceWindow) {
+                    if (latest) {
+                        // Local accepts and live arrivals can land after the fetch started.
+                        val newestFetched = opening.keys.maxOrNull() ?: 0L
+                        window.keys.removeAll { it !in opening && (it <= newestFetched || (versions[it] ?: 0) <= startedAt) }
+                    } else window.keys.retainAll(opening.keys)
+                }
                 // A fetched page may predate a deletion/content update delivered while awaiting it.
                 opening.values.forEach {if((versions[it.id] ?: 0)<=startedAt)put(it,event=false)}
                 publishMessages()
@@ -504,6 +512,34 @@ class SessionChatRepository(
             catch (failure: Exception) { if (generation == historyGeneration) historyState.update { it.copy(loading = false, error = "Unable to load newer messages. Tap to retry.", errorCode = (failure as? MessagingException)?.error ?: ProviderError.ProviderFailure) } }
         }
     }
+
+    override fun loadAnchor(chatId: Long, messageId: Long) {
+        if (!live || active != chatId || historyJob?.isActive == true || messageId in window) return
+        val generation = historyGeneration
+        val revisionAtStart = revision
+        val latestId = records[chatId]?.lastMessageId?.takeIf { it > 0 } ?: window.lastEntry()?.key
+        historyJob = sessionScope?.launch {
+            historyState.update { it.copy(loading = true) }
+            try {
+                val page = client.historyAround(chatId, messageId, PAGE / 2, PAGE)
+                ensureActive()
+                if (active != chatId || generation != historyGeneration) return@launch
+                if (page.none { it.id == messageId } || (versions[messageId] ?: 0) > revisionAtStart) return@launch
+                window.clear()
+                atLatest = page.any { it.id == latestId }
+                page.forEach { if ((versions[it.id] ?: 0) <= revisionAtStart) put(it, event = false) }
+                publishMessages()
+                historyState.update { it.copy(hasMore = true, hasNewer = !atLatest, atLatest = atLatest) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the readable opening window if a saved anchor is unavailable.
+            } finally {
+                if (active == chatId && generation == historyGeneration) historyState.update { it.copy(loading = false) }
+            }
+        }
+    }
+
     override fun loadOlder(chatId: Long) {
         if (!live || active != chatId || historyJob?.isActive == true || !history.value.hasMore) return
         if (window.isEmpty()) { loadInitial(chatId, latest = false); return }
@@ -548,7 +584,7 @@ class SessionChatRepository(
             val message = client.sendExpression(chatId, content, replyTo)
             currentCoroutineContext().ensureActive()
             if (!live || session != epoch) SendResult.Uncertain
-            else { put(message); publishMessages(); accepted(message); SendResult.Sent }
+            else { put(message); publishMessages(); accepted(message); submitted(message); SendResult.Sent }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { messagingSendFailure(failure) } finally { if (session == epoch) sends.remove(chatId) }
     }
@@ -566,7 +602,7 @@ class SessionChatRepository(
             val message = client.sendText(chatId, text, replyTo)
             currentCoroutineContext().ensureActive()
             if (!live || session != epoch) SendResult.Uncertain
-            else { put(message); publishMessages(); accepted(message); SendResult.Sent }
+            else { put(message); publishMessages(); accepted(message); submitted(message); SendResult.Sent }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { messagingSendFailure(failure) }
         finally { if (session == epoch) sends.remove(chatId) }
@@ -593,6 +629,7 @@ class SessionChatRepository(
                 if (!live || session != epoch) return result(SendResult.Uncertain, accepted)
                 sent.forEach { put(it) }; publishMessages()
                 if (accepted == 0) sent.firstOrNull()?.let { this.accepted(it) }
+                sent.lastOrNull { it.delivery != Delivery.Failed }?.let(::submitted)
                 accepted += batch.size
             }
             result(SendResult.Sent, accepted)
@@ -653,7 +690,7 @@ class SessionChatRepository(
             val message = client.sendVideoNote(chatId, clip, replyTo)
             currentCoroutineContext().ensureActive()
             if (!live || session != epoch) result(SendResult.Uncertain)
-            else { put(message); publishMessages(); accepted(message); outgoingEvents.tryEmit(message)
+            else { put(message); publishMessages(); accepted(message); submitted(message); outgoingEvents.tryEmit(message)
                 com.vector.core.media.VideoNoteSubmission(SendResult.Sent, message.id, message.media?.file?.id ?: 0) }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { result(messagingSendFailure(failure)) }
@@ -670,7 +707,7 @@ class SessionChatRepository(
             val message = client.sendVoice(chatId, clip, replyTo)
             currentCoroutineContext().ensureActive()
             if (!live || session != epoch) SendResult.Uncertain
-            else { put(message); publishMessages(); accepted(message); SendResult.Sent }
+            else { put(message); publishMessages(); accepted(message); submitted(message); SendResult.Sent }
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (failure: Exception) { messagingSendFailure(failure) }
         finally { if (session == epoch) sends.remove(chatId) }
@@ -777,17 +814,35 @@ class SessionChatRepository(
             catch (_: Exception) { avatarRequests.remove(photo.fileId) }
         }
     }
-    override fun latest(chatId: Long) { if (live) { closeConversation(chatId); retainedChat = null; forceLatestChat = chatId; openConversation(chatId) } }
+    private fun submitted(message: Message) {
+        if (message.chatId == active && message.delivery != Delivery.Failed) {
+            arrivalEvents.tryEmit(MessageArrival(epoch, message.chatId, message.id, outgoing = true,
+                followLatest = false, localSend = true))
+        }
+    }
+
+    override fun latest(chatId: Long) {
+        if (!live) return
+        if (active != chatId) {
+            openConversation(chatId, latest = true)
+            return
+        }
+        historyGeneration++
+        historyJob?.cancel()
+        loadInitial(chatId, latest = true, replaceWindow = true)
+    }
     override fun markRead(chatId: Long) { if (!live) demo.markRead(chatId) }
     override fun toggleReaction(chatId: Long, messageId: Long, reaction: String) {
         if (!live) { demo.toggleReaction(chatId, messageId, reaction); return }
         val message = window[messageId]?.takeIf { it.chatId == chatId } ?: return
         if (message.localCopy || message.restricted || message.isService || message.delivery in listOf(Delivery.Sending, Delivery.Failed)) return
         val key = chatId to messageId
+        val reactionScope = sessionScope ?: return
         if (!reactionRequests.add(key)) return
+        reactingChatsState.update { it + chatId }
         reactionErrorState.value = null
         val session = epoch
-        sessionScope?.launch {
+        reactionScope.launch {
             try {
                 val version = versions[messageId]
                 val confirmed = client.toggleReaction(chatId, messageId, reaction)
@@ -798,7 +853,12 @@ class SessionChatRepository(
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (session == epoch) reactionErrorState.value = "This reaction is unavailable or could not be updated." }
-            finally { if (session == epoch) reactionRequests.remove(key) }
+            finally {
+                if (session == epoch) {
+                    reactionRequests.remove(key)
+                    if (reactionRequests.none { it.first == chatId }) reactingChatsState.update { it - chatId }
+                }
+            }
         }
     }
     override fun toggleArchive(chatId: Long) = action(chatId, { demo.toggleArchive(it) }) { record -> client.archive(chatId, !record.chat.archived) }

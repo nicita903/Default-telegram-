@@ -24,7 +24,8 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     private val activity: com.vector.messenger.telegram.TelegramConversationActivity? = null, private val ghost: GhostRepository? = null,
     val expressions: com.vector.messenger.telegram.TdlibExpressionClient? = null,
     val antiDelete: com.vector.messenger.feature.antidelete.AntiDeleteStore? = null,
-    val contactLibrary: com.vector.messenger.telegram.ContactLibraryRepository? = null) : ViewModel() {
+    val contactLibrary: com.vector.messenger.telegram.ContactLibraryRepository? = null,
+    private val bookmarks: ConversationBookmarks? = null) : ViewModel() {
     internal val messageStatusTransitions = MessageStatusTransitions()
     private val selectionHeaderState=MutableStateFlow<ConversationSelectionHeader?>(null)
     val selectionHeader=selectionHeaderState.asStateFlow()
@@ -33,10 +34,23 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     fun exitMessageSelection(chatId:Long){selectionExitEvents.tryEmit(chatId)}
     internal fun selectionHeader(chatId:Long,session:Long,count:Int){selectionHeaderState.value=if(count>0)ConversationSelectionHeader(chatId,session,count) else selectionHeaderState.value?.takeUnless {it.chatId==chatId && it.session==session}}
     val arrivals = repository.arrivals
+    val reactingChats = repository.reactingChats
     private val submittedEvents = MutableSharedFlow<Long>(extraBufferCapacity = 32)
     val submitted = submittedEvents.asSharedFlow()
-    fun requestLatest(chatId: Long) { submittedEvents.tryEmit(chatId) }
+    private fun requestLatest(chatId: Long) { if (!status.value.live) submittedEvents.tryEmit(chatId) }
+    val conversationAccount = repository.conversationAccount
     internal val scrollBookmarks = linkedMapOf<Pair<Long, Long>, ConversationBookmark>()
+    internal fun bookmark(account: com.vector.core.identity.AccountId?, session: Long, chat: Long) =
+        if (account == null) scrollBookmarks[session to chat] else bookmarks?.read(account, chat)
+    internal fun saveBookmark(account: com.vector.core.identity.AccountId?, session: Long, chat: Long, value: ConversationBookmark) {
+        if (account != null) {
+            bookmarks?.save(account, chat, value)
+        } else {
+            scrollBookmarks[session to chat] = value
+            while (scrollBookmarks.size > 16) scrollBookmarks.remove(scrollBookmarks.keys.first())
+        }
+    }
+    internal fun loadAnchor(chat: Long, id: Long) = repository.loadAnchor(chat, id)
     fun viewport(chatId: Long, nearLatest: Boolean, scrolling: Boolean) = repository.reportViewport(chatId, nearLatest, scrolling)
     fun subtitle(chatId: Long, peer: Long?, kind: ChatKind) = activity?.observe(chatId, peer, kind) ?: flowOf(ConversationSubtitle())
     fun observePresence(peer: Long?) { activity?.ensure(peer) }
