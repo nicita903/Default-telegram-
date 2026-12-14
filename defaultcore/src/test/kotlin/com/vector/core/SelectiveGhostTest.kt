@@ -57,6 +57,55 @@ class SelectiveGhostTest {
     }
 
     private val allow = listOf(PrivacyRule.Other("{\"@type\":\"userPrivacySettingRuleAllowAll\"}", predicate = PrivacyPredicate.AllowAll))
+
+    @Test fun outgoingDecisionsUseMemoryAndIdenticalEditsSkipStorageWrites() = runTest {
+        val auth = Auth(); val client = Client(allow); val store = Store()
+        val repo = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        repo.localPolicy(GhostPolicyScope.Global, PrivacyCapability.Typing, true); runCurrent()
+        val reads = store.scopeReads
+        val writes = store.scopeWrites
+        val account = AccountId(client.providerId, "1")
+        repeat(1_000) {
+            assertFalse(client.actionPolicy(10, GhostActivity.Typing))
+            assertTrue(client.readPolicy(account, 10))
+        }
+        repo.localPolicy(GhostPolicyScope.Global, PrivacyCapability.Typing, true); runCurrent()
+        assertEquals(reads, store.scopeReads)
+        assertEquals(writes, store.scopeWrites)
+    }
+
+    @Test fun changingOnlineExceptionsAndRefreshingDoNotRepeatSuccessfulOfflineHint() = runTest {
+        val auth = Auth(); val client = Client(allow); val store = Store()
+        val repo = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        repo.select(10); runCurrent()
+        repo.onlinePolicy(GhostPolicyScope.Global, true); runCurrent()
+        repo.onlineContact(10, true); runCurrent()
+        repo.refresh(); runCurrent()
+        assertEquals(1, client.quietCalls)
+        auth.ready(false); runCurrent(); auth.ready(true); runCurrent()
+        assertEquals(2, client.quietCalls)
+    }
+
+    @Test fun removingAnExceptionAlsoClearsItsScopedActivityPolicy() = runTest {
+        val auth = Auth(); val client = Client(allow); val store = Store(); val policies = GhostPolicies(store)
+        val repo = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope, policies)
+        auth.ready(true); runCurrent(); repo.select(10); runCurrent()
+        policies.setContact(CoreUserId(AccountId(client.providerId, "1"), "10"), GhostPolicy(typing = true)); runCurrent()
+        assertFalse(client.actionPolicy(10, GhostActivity.Typing))
+        repo.remove(10); runCurrent()
+        assertTrue(client.actionPolicy(10, GhostActivity.Typing))
+        assertFalse(repo.state.value.contactPolicies.containsKey(10L))
+    }
+
+    @Test fun providersWithoutOnlinePrivacySkipRuleReadsAtStartupAndRefresh() = runTest {
+        val auth = Auth(); val client = Client(allow).apply { onlineSupported = false }
+        val repo = SelectiveGhostRepository(auth, client, Store(), DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent(); repo.refresh(); runCurrent()
+        assertTrue(repo.state.value.initialized)
+        assertEquals(0, client.ruleReads)
+    }
     private class Auth : AuthenticationRepository {
         override val state = MutableStateFlow(AuthState(AuthStep.Phone))
         override fun start() = Unit
@@ -76,8 +125,10 @@ class SelectiveGhostTest {
         var saving:((GhostSaved)->Unit)?=null
         override suspend fun loadSelection(accountId: AccountId): GhostSaved { check(!fail); return saved[accountId.accountKey.toLong()] ?: GhostSaved() }
         override suspend fun saveSelection(accountId: AccountId, value: GhostSaved) { check(!fail); saved[accountId.accountKey.toLong()] = value;saving?.invoke(value) }
-        override suspend fun load(scope: GhostPolicyScope) = scoped[scope] ?: GhostPolicyRecord()
-        override suspend fun save(scope: GhostPolicyScope, record: GhostPolicyRecord) { scoped[scope] = record; scopeCommitGate?.await() }
+        var scopeReads = 0
+        var scopeWrites = 0
+        override suspend fun load(scope: GhostPolicyScope): GhostPolicyRecord { scopeReads++; return scoped[scope] ?: GhostPolicyRecord() }
+        override suspend fun save(scope: GhostPolicyScope, record: GhostPolicyRecord) { scopeWrites++; scoped[scope] = record; scopeCommitGate?.await() }
     }
     private class Client(initial: List<PrivacyRule>) : GhostClient {
         override val providerId = ProviderId("fixture")
@@ -115,7 +166,9 @@ class SelectiveGhostTest {
             contactsGate?.await()
             return listOf(GhostContact(10, "Fixture A"), GhostContact(11, "Fixture B"))
         }
+        var ruleReads = 0
         override suspend fun rules(): List<PrivacyRule> {
+            ruleReads++
             val snapshot = ruleSets.getValue(account)
             rulesGate?.await(); check(!failRules)
             return snapshot

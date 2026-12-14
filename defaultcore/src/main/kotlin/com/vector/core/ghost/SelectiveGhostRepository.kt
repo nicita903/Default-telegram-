@@ -28,7 +28,8 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     private val requests = Mutex()
     private val reportLock=Mutex()
     private var suppressedReports:Set<String> = emptySet()
-    private var quietRequest:OnlinePrivacyRequest?=null
+    private var quietAttempted = false
+    private var quietFailed = false
     private var quietJob:Job?=null
     private fun requested():OnlinePrivacyRequest = account?.let {policies.onlineRequest(it,mutable.value.saved.desiredStatus(),client.privacyCapabilities)} ?: OnlinePrivacyRequest()
     private fun journalRequest(journal:PrivacyJournal)=journal.online ?: OnlinePrivacyRequest(restrictedUsers=journal.target)
@@ -94,7 +95,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                 generation++; account = null; currentRules = null; contactVersions.clear(); contactCache.clear(); contactPublication = null; contactRevision = 0
                 rulesRevision = 0
                 suppressedReports=emptySet()
-                quietJob?.cancel();quietJob=null;quietRequest=null
+                quietJob?.cancel(); quietJob = null; quietAttempted = false; quietFailed = false
                 mutable.value = GhostState(authenticated = ready, busy = ready, operation = if (ready) GhostOperation.Loading else GhostOperation.Idle,
                     privacyCapabilities = client.privacyCapabilities,capabilitySupport=client.capabilitySupport)
                 if (!ready) return@collectLatest
@@ -105,8 +106,9 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                             client.events.collect { event -> when (event) {
                                 is GhostEvent.Rules -> {
                                     rulesRevision++
+                                    val changed = currentRules != event.rules
                                     currentRules = event.rules
-                                    if (!mutable.value.busy) reconcileDisplay()
+                                    if (changed && !mutable.value.busy) reconcileDisplay()
                                 }
                                 is GhostEvent.Contact -> {
                                     contactRevision++; contactVersions[event.contact.id] = contactRevision
@@ -122,7 +124,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                             } }
                         }
                         initialize()
-                        launch { policies.settings.collect { reconcileDisplay() } }
+                        launch { policies.settings.collect { if (!mutable.value.busy) reconcileDisplay() } }
                         awaitCancellation()
                     } finally { sessionScope = null }
                 }
@@ -145,7 +147,10 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             try { val contacts = clientContacts(); mutable.update { it.copy(contacts = contacts, contactsLoaded = true) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutable.update { it.copy(error = "Unable to load Telegram contacts. Refresh to retry.") } }
-            try { readRules(); reconcilePending(id); reconcileDisplay() }
+            try {
+                if (PrivacyCapability.LastSeenAndOnline in client.privacyCapabilities) { readRules(); reconcilePending(id) }
+                reconcileDisplay()
+            }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutable.update { it.copy(error = "Unable to read Telegram privacy rules. Local controls remain separate.", serverError = "Failed to refresh Telegram privacy.", confirmed = false) } }
         } catch (cancelled: CancellationException) { throw cancelled }
@@ -228,24 +233,36 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                     VisibilityDecision.Unknown -> CapabilityStatus.Unsupported
                 }
             })
-        if(identity!=null && supported && state.initialized && requested.managed && requested!=quietRequest) {
-            quietRequest=requested;quietJob?.cancel()
+        if (identity != null && supported && state.initialized && requested.managed && !quietAttempted) {
+            val started = generation
+            quietAttempted = true
             quietJob=sessionScope?.launch {
                 try {client.quietOnline(identity)} catch(cancelled:CancellationException){throw cancelled}
-                catch(_:Exception){if(account==identity)mutable.update {it.copy(error="Unable to confirm this client's offline hint. Server privacy remains separately verified.")}}
+                catch (_: Exception) {
+                    if (account == identity && generation == started && requested().managed) {
+                        quietFailed = true
+                        mutable.update { it.copy(error = "Unable to confirm this client's offline hint. Server privacy remains separately verified.") }
+                    }
+                }
             }
-        } else if(!requested.managed)quietRequest=null
+        } else if (!requested.managed && quietAttempted) {
+            quietJob?.cancel(); quietJob = null; quietAttempted = false; quietFailed = false
+        }
     }
     private suspend fun persist(saved: GhostSaved) {
         val id = account ?: return
+        if (saved == mutable.value.saved) return
         store.saveSelection(id, saved); currentCoroutineContext().ensureActive()
-        mutable.update { it.copy(saved = saved) }; reconcileDisplay()
+        mutable.update { it.copy(saved = saved) }
     }
     private fun operation(requireInitialized: Boolean = true, kind: GhostOperation = GhostOperation.Saving, block: suspend () -> Unit) {
         if (!mutable.value.authenticated || mutable.value.busy || (requireInitialized && !mutable.value.initialized) || !requests.tryLock()) return
         val currentScope = sessionScope
         if (currentScope == null) { requests.unlock(); return }
-        mutable.update { it.copy(busy = true, operation = kind, error = null) }
+        mutable.update { it.copy(busy = true, operation = kind, error = null,
+            confirmed = kind != GhostOperation.Applying && it.confirmed,
+            onlineStatus = if (kind == GhostOperation.Applying && PrivacyCapability.LastSeenAndOnline in client.privacyCapabilities)
+                CapabilityStatus.Applying else it.onlineStatus) }
         val operationGeneration=generation
         currentScope.launch(start=CoroutineStart.UNDISPATCHED) {
             try { block() }
@@ -260,7 +277,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val identity=account ?: return@operation
         if(PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities)return@operation
         require(when(scope){GhostPolicyScope.Global->true;is GhostPolicyScope.Provider->scope.id==identity.providerId;is GhostPolicyScope.Account->scope.id==identity})
-        policies.setOnline(scope,value);reconcileDisplay()
+        policies.setOnline(scope,value)
     }
     override fun onlineContact(userId:Long,value:Boolean?)=operation {
         val identity=account ?: return@operation
@@ -268,7 +285,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val contact = saved.contacts[userId] ?: return@operation
         if(PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities)return@operation
         if (value == null && contact.status) persist(saved.copy(contacts = saved.contacts + (userId to contact.copy(status = false))))
-        policies.setContactOnline(CoreUserId(identity,userId.toString()),value);reconcileDisplay()
+        policies.setContactOnline(CoreUserId(identity,userId.toString()),value)
     }
     override fun localPolicy(scope: GhostPolicyScope, feature: PrivacyCapability, value: Boolean?) = operation {
         val identity = account ?: return@operation
@@ -283,7 +300,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val contact = saved.contacts[userId] ?: return@operation
         if (feature == PrivacyCapability.LastSeenAndOnline || feature !in client.privacyCapabilities ||
             client.capabilitySupport[feature] == PrivacySupport.Unsupported) return@operation
-        val scoped = mutable.value.contactPolicies[userId]?.value(feature) != null
+        val scoped = policies.settings.value[GhostPolicyScope.Account(identity)]?.contacts?.get(userId.toString())?.value(feature) != null
         if (!scoped || value == null) persist(saved.copy(contacts = saved.contacts + (userId to contact.withOverride(feature, value))))
         if (scoped) policies.setContactFeature(CoreUserId(identity, userId.toString()), feature, value)
     }
@@ -296,7 +313,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         if (additions.isNotEmpty()) persist(saved.copy(contacts = saved.contacts + additions))
     }
     override fun remove(userId: Long) = operation {
-        account?.let {policies.setContactOnline(CoreUserId(it,userId.toString()),null)}
+        account?.let { policies.setContact(CoreUserId(it, userId.toString()), null) }
         persist(mutable.value.saved.copy(contacts = mutable.value.saved.contacts - userId))
     }
     override fun policy(userId: Long, value: ContactPrivacy) = operation {
@@ -305,14 +322,14 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         persist(mutable.value.saved.copy(contacts = mutable.value.saved.contacts + (userId to value)))
     }
     override fun refresh() = operation(requireInitialized = false, kind = GhostOperation.Loading) {
-        quietRequest=null // An explicit refresh may retry a failed local offline hint.
+        if (quietFailed) { quietAttempted = false; quietFailed = false }
         if (!mutable.value.initialized) initialize()
         else {
             // Contact refresh failure must not prevent a separate server-privacy refresh.
             try { val contacts = clientContacts(); mutable.update { it.copy(contacts = contacts, contactsLoaded = true) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutable.update { it.copy(error = "Failed to refresh contacts; privacy rules are checked separately.") } }
-            readRules(); reconcilePending(account!!); reconcileDisplay()
+            if (PrivacyCapability.LastSeenAndOnline in client.privacyCapabilities) { readRules(); reconcilePending(account!!) }
         }
     }
     private suspend fun reconcilePending(id: AccountId) {
@@ -362,7 +379,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         }
         val applied = currentRules ?: observed
         val next = if (!desired.managed) PrivacyJournal() else PrivacyJournal(baseline, applied, desired.restrictedUsers,online=desired)
-        persist(mutable.value.saved.copy(journal = next)); reconcileDisplay()
+        persist(mutable.value.saved.copy(journal = next))
     }
     override fun useCurrentRules() = operation(kind = GhostOperation.Loading) {
         // Explicit conflict recovery keeps all current server rules. It never guesses ownership of exceptions.

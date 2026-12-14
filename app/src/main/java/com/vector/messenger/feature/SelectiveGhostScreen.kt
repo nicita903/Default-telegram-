@@ -93,7 +93,8 @@ internal fun SelectiveGhostScreen(
     val haptic = LocalHapticFeedback.current
     val editable = state.initialized && !state.busy
     val contacts = remember(state.contacts) { state.contacts.associateBy { it.id } }
-    val selectedIds = remember(state.saved.contacts) { state.saved.contacts.keys.toList() }
+    val selectedKeys = state.saved.contacts.keys
+    val selectedIds = remember(selectedKeys) { selectedKeys.toList() }
     val account = state.accountId
     val scopes = remember(account) { account?.let {
         listOf(GhostPolicyScope.Global, GhostPolicyScope.Provider(it.providerId), GhostPolicyScope.Account(it))
@@ -104,6 +105,9 @@ internal fun SelectiveGhostScreen(
     var pickerOpen by remember(account) { mutableStateOf(false) }
     var contactOpen by remember(account) { mutableStateOf(false) }
     var contactId by remember(account) { mutableStateOf<Long?>(null) }
+    val pickerMotion = key(account) { rememberMenuMotion(pickerOpen) }
+    val contactMotion = key(account) { rememberMenuMotion(contactOpen) }
+    val overlayVisible = pickerOpen || contactOpen || pickerMotion.visible || contactMotion.visible
     val list = rememberLazyListState()
     var entered by remember { mutableStateOf(false) }
     val motion = rememberMenuMotion(entered)
@@ -206,7 +210,7 @@ internal fun SelectiveGhostScreen(
             Column(Modifier.ghostReveal(motion, 9)) {
                 SettingsHeading("Contact exceptions")
                 ComposerControl(VectorIcons.PersonPlus, "Select contacts", { feedback(); pickerOpen = true },
-                    enabled = editable && selectedIds.size < 1000, label = "Select contacts", shape = DefaultDesign.controlShape,
+                    enabled = editable && !overlayVisible && selectedIds.size < 1000, label = "Select contacts", shape = DefaultDesign.controlShape,
                     modifier = Modifier.fillMaxWidth().height(52.dp))
                 if (selectedIds.isEmpty()) SettingsNote("No contacts selected")
             }
@@ -214,7 +218,7 @@ internal fun SelectiveGhostScreen(
         items(selectedIds, key = { "exception:$it" }) { id ->
             val contact = contacts[id]
             ContactDirectoryRow(contact?.name ?: "Unavailable contact", contact?.photo, id, true,
-                status = contact?.username?.let { "@$it" } ?: "Edit privacy policies", compact = true, enabled = editable,
+                status = contact?.username?.let { "@$it" } ?: "Edit privacy policies", compact = true, enabled = editable && !overlayVisible,
                 trailing = { DesignIcon(SettingsIcons.Controls, null, Modifier.size(20.dp), tint = DefaultDesign.colors.secondary) }) {
                 feedback()
                 contactId = id
@@ -226,13 +230,14 @@ internal fun SelectiveGhostScreen(
         }
     }
 
-    GhostContactPicker(pickerOpen, state, { pickerOpen = false }) { ids ->
-        selectContacts(ids)
-        pickerOpen = false
+    key(account) {
+        GhostContactPicker(pickerOpen, pickerMotion, state.contacts, selectedKeys, editable, { pickerOpen = false }) { ids ->
+            selectContacts(ids)
+            pickerOpen = false
+        }
     }
 
     val id = contactId
-    val contactMotion = rememberMenuMotion(contactOpen)
     if (id != null && (contactOpen || contactMotion.visible)) GhostOverlay(contactMotion, "Contact exception", contactOpen, { contactOpen = false }) {
         val contact = contacts[id]
         val name = contact?.name ?: "Unavailable contact"
@@ -291,21 +296,21 @@ private fun GhostOverrideRow(title: String, value: Boolean?, enabled: Boolean, s
 }
 
 @Composable
-private fun GhostContactPicker(open: Boolean, state: GhostState, close: () -> Unit, confirm: (Set<Long>) -> Unit) {
-    val motion = rememberMenuMotion(open)
+private fun GhostContactPicker(open: Boolean, motion: MenuMotion, contacts: List<GhostContact>, excluded: Set<Long>,
+    canEdit: Boolean, close: () -> Unit, confirm: (Set<Long>) -> Unit) {
     if (!open && !motion.visible) return
     var query by remember { mutableStateOf("") }
     var chosen by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val haptic = LocalHapticFeedback.current
     val haptics = LocalAppearance.current.haptics
-    val eligible = remember(state.contacts, state.saved.contacts) { state.contacts.filter { it.id !in state.saved.contacts } }
-    val shown = remember(eligible, query) {
-        val term = query.trim().removePrefix("@")
-        eligible.filter { it.name.contains(term, true) || it.username?.contains(term, true) == true }
+    val eligible = remember(contacts, excluded) { contacts.filter { it.id !in excluded } }
+    val term = query.trim().removePrefix("@")
+    val shown = remember(eligible, term) {
+        if (term.isEmpty()) eligible else eligible.filter { it.name.contains(term, true) || it.username?.contains(term, true) == true }
     }
-    val selected = remember(eligible, chosen) { eligible.filter { it.id in chosen } }
-    val availableSlots = (1000 - state.saved.contacts.size).coerceAtLeast(0)
-    val editable = open && state.initialized && !state.busy
+    val selected = remember(eligible, chosen) { if (chosen.isEmpty()) emptyList() else eligible.filter { it.id in chosen } }
+    val availableSlots = (1000 - excluded.size).coerceAtLeast(0)
+    val editable = open && canEdit
     fun feedback() { if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
     fun toggle(id: Long) {
         feedback()

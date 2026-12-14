@@ -98,9 +98,8 @@ class GhostPolicies(private val store: GhostPolicyStore) {
             record.copy(contacts = if (next == GhostPolicy()) record.contacts - contact.remoteId else record.contacts + (contact.remoteId to next))
         }
     suspend fun setOnline(scope:GhostPolicyScope,value:Boolean?)=update(scope){it.copy(policy=it.policy.copy(online=value))}
-    suspend fun setContactOnline(contact:CoreUserId,value:Boolean?)=update(GhostPolicyScope.Account(contact.accountId)) {record ->
-        record.copy(contacts=record.contacts+(contact.remoteId to (record.contacts[contact.remoteId] ?: GhostPolicy()).copy(online=value)))
-    }
+    suspend fun setContactOnline(contact: CoreUserId, value: Boolean?) =
+        setContactFeature(contact, PrivacyCapability.LastSeenAndOnline, value)
 
     suspend fun setContact(contact: CoreUserId, policy: GhostPolicy?) = update(GhostPolicyScope.Account(contact.accountId)) { record ->
         val contacts = if (policy == null) record.contacts - contact.remoteId else record.contacts + (contact.remoteId to policy)
@@ -110,7 +109,7 @@ class GhostPolicies(private val store: GhostPolicyStore) {
     private suspend fun update(scope: GhostPolicyScope, change: (GhostPolicyRecord) -> GhostPolicyRecord) = lock.withLock {
         val current = records.value[scope] ?: store.load(scope)
         val next = change(current)
-        store.save(scope, next)
+        if (next != current) store.save(scope, next)
         records.value = records.value + (scope to next)
     }
 
@@ -122,12 +121,17 @@ class GhostPolicies(private val store: GhostPolicyStore) {
         require(contact == null || contact.accountId == account)
         if (feature !in supported) return false
         val current = records.value
-        val accountRecord = current[GhostPolicyScope.Account(account)]
+        return resolve(feature, contact, inheritedContactOverride, current[GhostPolicyScope.Account(account)],
+            current[GhostPolicyScope.Provider(account.providerId)], current[GhostPolicyScope.Global])
+    }
+
+    private fun resolve(feature: PrivacyCapability, contact: CoreUserId?, inheritedContactOverride: Boolean?,
+        accountRecord: GhostPolicyRecord?, providerRecord: GhostPolicyRecord?, globalRecord: GhostPolicyRecord?): Boolean {
         val override = contact?.let { accountRecord?.contacts?.get(it.remoteId)?.value(feature) }
         return override ?: inheritedContactOverride
             ?: accountRecord?.policy?.value(feature)
-            ?: current[GhostPolicyScope.Provider(account.providerId)]?.policy?.value(feature)
-            ?: current[GhostPolicyScope.Global]?.policy?.value(feature)
+            ?: providerRecord?.policy?.value(feature)
+            ?: globalRecord?.policy?.value(feature)
             ?: false
     }
 
@@ -135,8 +139,11 @@ class GhostPolicies(private val store: GhostPolicyStore) {
      * managed restrictions, never publish everyone over the user's existing privacy rules. */
     fun onlineRequest(account: AccountId, legacy: Set<Long>, supported: Set<PrivacyCapability>): OnlinePrivacyRequest {
         if (PrivacyCapability.LastSeenAndOnline !in supported) return OnlinePrivacyRequest()
-        val all=suppresses(account,null,PrivacyCapability.LastSeenAndOnline,supported)
-        val contacts=records.value[GhostPolicyScope.Account(account)]?.contacts.orEmpty()
+        val current = records.value
+        val accountRecord = current[GhostPolicyScope.Account(account)]
+        val all = resolve(PrivacyCapability.LastSeenAndOnline, null, null, accountRecord,
+            current[GhostPolicyScope.Provider(account.providerId)], current[GhostPolicyScope.Global])
+        val contacts = accountRecord?.contacts.orEmpty()
         val ids=legacy + contacts.keys.mapNotNull {it.toLongOrNull()?.takeIf {id -> id>0}}
         val restricted=linkedSetOf<Long>();val allowed=linkedSetOf<Long>()
         for(id in ids) {
@@ -154,8 +161,7 @@ class GhostPolicies(private val store: GhostPolicyStore) {
     ): Boolean {
         val feature = activity.capability ?: return true
         if (feature !in supported) return true
-        if (scopes(account).any { it !in records.value }) return false
-        return !suppresses(account, contact, feature, supported, legacyContactOverride)
+        return allowsPrepared(account, contact, feature, legacyContactOverride)
     }
 
     fun allowsReadReporting(
@@ -164,7 +170,15 @@ class GhostPolicies(private val store: GhostPolicyStore) {
     ): Boolean {
         require(contact == null || contact.accountId == account)
         if (origin == ReadReportOrigin.Explicit || PrivacyCapability.ReadReporting !in supported) return true
-        if (scopes(account).any { it !in records.value }) return false
-        return !suppresses(account, contact, PrivacyCapability.ReadReporting, supported, contactOverride)
+        return allowsPrepared(account, contact, PrivacyCapability.ReadReporting, contactOverride)
+    }
+
+    private fun allowsPrepared(account: AccountId, contact: CoreUserId?, feature: PrivacyCapability, override: Boolean?): Boolean {
+        require(contact == null || contact.accountId == account)
+        val current = records.value
+        val accountRecord = current[GhostPolicyScope.Account(account)] ?: return false
+        val providerRecord = current[GhostPolicyScope.Provider(account.providerId)] ?: return false
+        val globalRecord = current[GhostPolicyScope.Global] ?: return false
+        return !resolve(feature, contact, override, accountRecord, providerRecord, globalRecord)
     }
 }
