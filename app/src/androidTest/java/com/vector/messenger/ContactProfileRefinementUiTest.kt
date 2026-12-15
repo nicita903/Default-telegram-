@@ -75,7 +75,7 @@ class ContactProfileRefinementUiTest {
         assertEquals(pinnedTop, tabs.fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
-    @Test fun labeledActionsAndViewAllWork() {
+    @Test fun labeledActionsAndOverviewTitlesWork() {
         open()
         compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithText("Mute").assertHasClickAction()
@@ -83,8 +83,9 @@ class ContactProfileRefinementUiTest {
         compose.onNodeWithContentDescription("Unmute notifications").assertExists()
         compose.onNodeWithContentDescription("Copy username").assertHasClickAction()
         val overview = compose.onNodeWithTag("contact_profile_page_All")
-        overview.performScrollToNode(hasText("View All →"))
-        compose.onAllNodesWithText("View All →").onFirst().performClick()
+        overview.performScrollToNode(hasText("MEDIA"))
+        compose.onNodeWithText("View All →").assertDoesNotExist()
+        compose.onNodeWithText("MEDIA").assertHasClickAction().performClick()
         compose.onNodeWithText("Media").assertIsSelected()
     }
 
@@ -126,9 +127,28 @@ class ContactProfileRefinementUiTest {
         compose.runOnIdle { assertEquals(6, scrolls[SharedCategory.Media.ordinal].layoutInfo.totalItemsCount) }
     }
 
+    @Test fun circleTitleOpensGridAndSpreadingFingersEnlargesCircles() {
+        open()
+        val overview = compose.onNodeWithTag("contact_profile_page_All")
+        overview.performScrollToNode(hasText("VIDEO CIRCLES"))
+        compose.onNodeWithText("VIDEO CIRCLES").performClick()
+        compose.onNodeWithText("Circles").assertIsSelected()
+        compose.onNodeWithTag("contact_profile_page_Circles").performTouchInput {
+            down(0, Offset(width * .35f, center.y))
+            down(1, Offset(width * .65f, center.y))
+            updatePointerTo(0, Offset(width * .2f, center.y))
+            updatePointerTo(1, Offset(width * .8f, center.y))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle { assertEquals(16, scrolls[SharedCategory.Circles.ordinal].layoutInfo.totalItemsCount) }
+    }
+
     @Test fun directoryDetailsAreNotShownInChat() {
         details.value = details.value.copy(birthday = "9 May", registration = "March 2020")
         open()
+        compose.onNodeWithText("Posts").assertDoesNotExist()
         compose.onNodeWithText("User ID").assertDoesNotExist()
         compose.onNodeWithText("9 May").assertDoesNotExist()
         compose.onNodeWithText("March 2020").assertDoesNotExist()

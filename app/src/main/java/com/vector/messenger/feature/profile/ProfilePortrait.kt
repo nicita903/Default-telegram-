@@ -226,7 +226,7 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, 
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (photo == null) TelegramAvatar(portrait.name, null, 60.dp, portrait.owner.id, portrait.owner.user)
                 Column {
-                    Text(portrait.name, color = colors.text, style = MaterialTheme.typography.headlineSmall,
+                    Text(portrait.name, modifier = LocalProfileNameModifier.current, color = colors.text, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     subtitle()
                 }

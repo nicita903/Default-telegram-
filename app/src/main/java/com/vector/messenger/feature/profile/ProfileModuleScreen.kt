@@ -225,7 +225,7 @@ internal fun PersonalPostsGrid(identityKey: String, posts: List<TelegramPost>, s
     }
     var columns by rememberSaveable(identityKey) { mutableIntStateOf(2) }
     val zoom = if (showPosts && posts.isNotEmpty()) {
-        Modifier.photoGridZoom(columns, minimum = 1) { columns = it }
+        Modifier.photoGridZoom(columns, minimum = 1) { next, _, _ -> columns = next }
     } else Modifier
     LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().background(profileCanvas())
         .then(zoom).testTag("personal_profile_grid"),

@@ -148,6 +148,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val messageSelection by chats.selectionHeader.collectAsStateWithLifecycle()
     var directoryProfile by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
     var contactProfileChat by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
+    var nameOrigin by remember(chatStatus.session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val searched by chats.searchedChat.collectAsStateWithLifecycle()
     val contact = allChats.find { it.id == entry?.arguments?.getLong("chatId") }
         ?: searched?.takeIf { it.first == chatStatus.session && it.second.id == entry?.arguments?.getLong("chatId") }?.second
@@ -269,7 +270,9 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 topBar = {
                     val internalBack = settingsOpen || profileOpen || nav.previousBackStackEntry != null
                     Column {
+                        var titleBounds by remember(contact?.id) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
                         DefaultHeader(
+                            conversationNameModifier = Modifier.onGloballyPositioned { titleBounds = it.nameScreenBounds() },
                             title = if (profileOpen && route == Routes.ProfileEdit) "EDIT PROFILE"
                                 else if (profileOpen && route == Routes.NewPost) "NEW POST"
                                 else if (profileOpen && route == Routes.Post) "POST"
@@ -295,7 +298,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             avatarPhoto = if (conversation) contact?.photo else null,
                             avatarId = if (conversation) contact?.let { it.userId ?: it.id } ?: 0 else 0,
                             avatarUser = conversation && contact?.userId != null,
-                            onContact = if (conversation && chatStatus.live && contact != null) ({ contactProfileChat = contact.id }) else null,
+                            onContact = if (conversation && chatStatus.live && contact != null) ({ nameOrigin = titleBounds; contactProfileChat = contact.id }) else null,
                             // Root controls stay on the edges; nested screens retain their Back action.
                             leading = {
                                 if (internalBack || searchVisible || conversation) {
@@ -342,7 +345,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact)
                                         contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
                                     com.vector.messenger.feature.ConversationOptions(
-                                        contact, chats, onProfile = { contactProfileChat = contact.id },
+                                        contact, chats, onProfile = { nameOrigin = null; contactProfileChat = contact.id },
                                         ghostMenu = { working ->
                                             val userId = contact.userId
                                             if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact &&
@@ -450,7 +453,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
             }
             (directoryProfile ?: contactProfileChat)?.let { id ->
                 val fromDirectory = directoryProfile != null
-                fun dismissProfile() { directoryProfile = null; contactProfileChat = null }
+                fun dismissProfile() { directoryProfile = null; contactProfileChat = null; nameOrigin = null }
                 fun message() {
                     dismissProfile()
                     if (fromDirectory) {
@@ -460,7 +463,8 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 }
                 key(id, fromDirectory) {
                     ContactProfileScreen(id, onClose = ::dismissProfile, onMessage = ::message,
-                        directory = fromDirectory, conversation = allChats.find { it.id == id }, chatModel = chats,
+                        directory = fromDirectory, conversation = contact?.takeIf { it.id == id } ?: allChats.find { it.id == id },
+                        nameOrigin = if (fromDirectory) null else nameOrigin, chatModel = chats,
                         onSearch = { message(); chats.showChatTool(id, "search") },
                         onDiscussion = { discussion -> dismissProfile(); startConversation(discussion) })
                 }

@@ -75,8 +75,8 @@ internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.u
             detail.birthday?.let { ContactInfoRow(MaterialSymbols.Info, it, label = "Date of birth") }
             ContactInfoRow(MaterialSymbols.AccountCircle, detail.user.toString(), "user ID", "User ID")
             ContactInfoRow(VectorIcons.Clock, detail.registration ?: "Unavailable", label = "Registered")
+            DirectoryStories(detail.chat)
         }
-        if (detail?.user != null) DirectoryStories(detail.chat, includeStories = directory)
         if (error != null) {
             Text(error, style = MaterialTheme.typography.bodySmall, color = secondary)
             DefaultAction("Retry profile", onRefresh, compact = true)
