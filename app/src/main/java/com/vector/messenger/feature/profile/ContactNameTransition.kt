@@ -2,7 +2,11 @@ package com.vector.messenger.feature.profile
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import com.vector.messenger.design.TravelEase
+import com.vector.messenger.design.FlightEase
+import com.vector.messenger.design.nameTravel
+import com.vector.messenger.design.flightPhase
+import com.vector.messenger.design.flightArc
+import androidx.compose.ui.unit.dp
 import com.vector.messenger.design.LocalAvatarMotion
 import androidx.compose.ui.graphics.graphicsLayer
 import com.vector.messenger.design.LocalHeaderAvatar
@@ -37,7 +41,7 @@ internal fun LayoutCoordinates.nameScreenBounds(): Rect? {
 // card text above its clipped parents until it reaches its measured resting position.
 @Composable
 internal fun ContactNameTransition(origin: Rect?, closing: Boolean, onClosed: () -> Unit, content: @Composable () -> Unit) {
-    val duration = VectorMotionSpec.duration(if (closing) 330 else 440, LocalAppearance.current)
+    val duration = VectorMotionSpec.duration(if (closing) 315 else 415, LocalAppearance.current)
     val close by rememberUpdatedState(onClosed)
     if (duration == 0) {
         LaunchedEffect(closing) { if (closing) close() }
@@ -47,7 +51,7 @@ internal fun ContactNameTransition(origin: Rect?, closing: Boolean, onClosed: ()
     if (origin == null) {
         val reveal = remember { Animatable(0f) }
         val entrance = remember { ProfileEntrance(null) { reveal.value } }
-        LaunchedEffect(duration) { reveal.animateTo(1f, tween(duration, easing = TravelEase)) }
+        LaunchedEffect(duration) { reveal.animateTo(1f, tween(duration, easing = FlightEase)) }
         CompositionLocalProvider(LocalProfileEntrance provides entrance, content = content)
         return
     }
@@ -70,8 +74,8 @@ internal fun ContactNameTransition(origin: Rect?, closing: Boolean, onClosed: ()
             fadeOnly = finished && (start == null || start.top < origin.top)
             finished = false
             motion?.profileMoving = !fadeOnly
-            val remaining = (duration * progress.value).toInt()
-            progress.animateTo(0f, tween(if (fadeOnly) remaining / 2 else remaining, easing = TravelEase))
+            val remaining = (duration * kotlin.math.sqrt(progress.value.coerceIn(0f, 1f))).toInt()
+            progress.animateTo(0f, tween(if (fadeOnly) remaining / 2 else remaining, easing = FlightEase))
             close()
             return@LaunchedEffect
         }
@@ -81,7 +85,7 @@ internal fun ContactNameTransition(origin: Rect?, closing: Boolean, onClosed: ()
         }
         if (ready == true) {
             motion?.profileMoving = true
-            progress.animateTo(1f, tween(duration, easing = TravelEase))
+            progress.animateTo(1f, tween(duration, easing = FlightEase))
         } else progress.snapTo(1f)
         finished = true
     }
@@ -90,7 +94,7 @@ internal fun ContactNameTransition(origin: Rect?, closing: Boolean, onClosed: ()
         .drawWithContent {
             if (root != null && target != null) {
                 layer.record { this@drawWithContent.drawContent() }
-            } else drawContent()
+            }
         }
     Box(Modifier.fillMaxSize()
         .graphicsLayer { alpha = if (fadeOnly) progress.value else 1f }
@@ -102,8 +106,9 @@ internal fun ContactNameTransition(origin: Rect?, closing: Boolean, onClosed: ()
             if (finished || fadeOnly) return@drawWithContent
             val t = progress.value
             val initial = minOf(origin.height / end.height, origin.width / end.width, 1f)
-            val factor = initial + (1f - initial) * t
-            val x = origin.center.x + (end.center.x - origin.center.x) * (t + .24f * t * (1f - t))
+            // The text leads horizontally and grows only once it clears the header.
+            val factor = initial + (1f - initial) * flightPhase(t, .08f, .96f)
+            val x = origin.center.x + (end.center.x - origin.center.x) * nameTravel(t)
             val y = origin.center.y + (end.center.y - origin.center.y) * t
             withTransform({
                 translate(x - top.x - end.width * factor / 2f, y - top.y - end.height * factor / 2f)
@@ -121,10 +126,12 @@ internal fun ContactNameTransition(origin: Rect?, closing: Boolean, onClosed: ()
                     alpha = 0f
                 } else {
                     val t = progress.value
-                    val center = frame.bounds.center + (end.center - frame.bounds.center) * t
+                    val delta = end.center - frame.bounds.center
+                    val arc = minOf(8.dp.toPx(), kotlin.math.abs(delta.y) * .06f)
+                    val center = frame.bounds.center + delta * t + Offset(arc * flightArc(t), 0f)
                     translationX = center.x - top.x - size.width / 2f
                     translationY = center.y - top.y - size.height / 2f
-                    scaleX = (frame.bounds.width + (end.width - frame.bounds.width) * t) / size.width
+                    scaleX = (frame.bounds.width + (end.width - frame.bounds.width) * flightPhase(t, .04f, .94f)) / size.width
                     scaleY = scaleX
                     alpha = if (t >= 1f) 0f else 1f
                 }
