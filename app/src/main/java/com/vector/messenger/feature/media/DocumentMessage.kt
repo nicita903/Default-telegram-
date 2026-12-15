@@ -23,10 +23,12 @@ import com.vector.core.media.MediaItem
 import com.vector.messenger.design.*
 import com.vector.messenger.feature.LocalAppearance
 
+private val documentPreviewSize = 42.dp
+
 @Composable
 internal fun DocumentBadge(format: DocumentFormat, small: Boolean = false) {
     val colors = DefaultDesign.colors
-    Box(Modifier.size(if (small) 30.dp else 42.dp).clip(RoundedCornerShape(8.dp))
+    Box(Modifier.size(if (small) 30.dp else documentPreviewSize).clip(RoundedCornerShape(8.dp))
         .background(colors.accent.copy(alpha = .14f)), contentAlignment = Alignment.Center) {
         Text(format.badge, color = colors.accent, style = MaterialTheme.typography.labelSmall)
     }
@@ -142,9 +144,12 @@ private fun DocumentPreview(item: MediaItem, model: MediaViewModel?, visible: Bo
         }
         val bitmap = image?.bitmap
         if (bitmap == null) DocumentBadge(format)
-        else Box(Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        else Box(Modifier.size(documentPreviewSize).clip(RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            val fade = remember { androidx.compose.animation.core.Animatable(0f) }
+            val duration = VectorMotionSpec.duration(140, LocalAppearance.current)
+            LaunchedEffect(duration) { fade.animateTo(1f, tween(duration)) }
             androidx.compose.foundation.Image(bitmap.asImageBitmap(), null, Modifier.fillMaxSize(),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                alpha = fade.value, contentScale = androidx.compose.ui.layout.ContentScale.Crop)
             if (video) DesignIcon(VectorIcons.Play, "Video file", Modifier.size(22.dp)
                 .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = .46f), androidx.compose.foundation.shape.CircleShape),
                 tint = androidx.compose.ui.graphics.Color.White)

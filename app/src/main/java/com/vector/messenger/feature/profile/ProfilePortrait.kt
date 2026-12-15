@@ -20,7 +20,6 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.ScaleFactor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -59,7 +58,7 @@ internal fun ProfilePortraitLayout(
     portrait: Portrait, modifier: Modifier = Modifier,
     back: (() -> Unit)? = null, menu: (() -> Unit)? = null,
     compactSubtitle: @Composable () -> Unit = {},
-    header: @Composable (Dp) -> Unit, categories: @Composable () -> Unit = {},
+    hasPages: Boolean = true, header: @Composable (Dp, () -> Float) -> Unit, categories: @Composable () -> Unit = {},
     pages: @Composable () -> Unit,
 ) {
     val canvas = profileCanvas()
@@ -74,7 +73,7 @@ internal fun ProfilePortraitLayout(
         val expanded = if (portrait.photo == null) 0.dp else banner - bar
         val density = LocalDensity.current
         val extra = if (portrait.photo == null) 0f else with(density) {
-            (minOf(maxWidth * 1.35f, maxHeight - 108.dp) - banner).toPx().coerceAtLeast(0f)
+            (minOf(maxWidth, maxHeight - 108.dp) - banner).toPx().coerceAtLeast(0f)
         }
         SideEffect { scroll.allowExpansion(extra) }
         val pull by remember(scroll) { derivedStateOf { (-scroll.hidden).coerceAtLeast(0f) } }
@@ -104,10 +103,19 @@ internal fun ProfilePortraitLayout(
         val titleProgress = remember(scroll, titleStart, titleTravel) {
             { ((scroll.hidden - titleStart) / titleTravel).coerceIn(0f, 1f) }
         }
+        val rounding = remember(scroll, range, extra) {
+            {
+                val hidden = scroll.hidden
+                when {
+                    hidden < 0f && extra > 0f -> 1f + hidden / extra
+                    else -> 1f - (hidden / (range * .2f)).coerceIn(0f, 1f)
+                }.coerceIn(0f, 1f)
+            }
+        }
         if (portrait.photo != null) {
             val effects = remember { arrayOfNulls<BlurEffect>(17) }
             val fraction = if (extra == 0f) 0f else (pull / extra).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(banner + 28.dp + with(density) { pull.toDp() }).clipToBounds().testTag("profile_portrait").background(Color(0xFF182639))) {
+            Box(Modifier.fillMaxWidth().height(banner + 28.dp * (1f - fraction) + with(density) { pull.toDp() }).clipToBounds().testTag("profile_portrait")) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     val p = progress()
                     transformOrigin = TransformOrigin(.5f, 0f)
@@ -132,7 +140,7 @@ internal fun ProfilePortraitLayout(
                 } finally { touching = false }
             }
         }, scroll,
-            header = { header(expanded) }, categories = categories, pages = pages)
+            hasPages = hasPages, header = { header(expanded, rounding) }, categories = categories, pages = pages)
         val compact by remember(titleProgress) { derivedStateOf { titleProgress() > 0f } }
         Row(Modifier.fillMaxWidth().height(bar).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
@@ -181,14 +189,9 @@ private fun PortraitImage(portrait: Portrait, fraction: Float) {
         }
         val loaded = image
         if (loaded != null) {
-            Image(loaded.bitmap.asImageBitmap(), null, Modifier.fillMaxSize().padding(bottom = 28.dp * fraction),
+            Image(loaded.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(),
                 alignment = BiasAlignment(0f, -.34f * (1f - fraction)),
-                contentScale = ContentScale { source, dest ->
-                    val crop = ContentScale.Crop.computeScaleFactor(source, dest).scaleX
-                    val fit = ContentScale.Fit.computeScaleFactor(source, dest).scaleX
-                    val scale = crop + (fit - crop) * fraction
-                    ScaleFactor(scale, scale)
-                })
+                contentScale = ContentScale.Crop)
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 ChatAvatar(portrait.name, 112.dp, owner.id)
@@ -198,7 +201,7 @@ private fun PortraitImage(portrait: Portrait, fraction: Float) {
 }
 
 @Composable
-internal fun ProfileHero(portrait: Portrait, height: Dp, subtitle: @Composable () -> Unit,
+internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, subtitle: @Composable () -> Unit,
     actions: @Composable () -> Unit, details: @Composable ColumnScope.() -> Unit) {
     val vm = LocalAvatarViewModel.current
     val photo = portrait.photo
@@ -211,7 +214,11 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, subtitle: @Composable (
         }
         val colors = DefaultDesign.colors
         Column(Modifier.fillMaxWidth().testTag("profile_card")
-            .background(profileCanvas(), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp))
+            .graphicsLayer {
+                val radius = 28.dp * rounding()
+                shape = RoundedCornerShape(topStart = radius, topEnd = radius)
+                clip = true
+            }.background(profileCanvas())
             .padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (photo != null) Spacer(Modifier.align(Alignment.CenterHorizontally).size(36.dp, 4.dp)
                 .background(colors.secondary.copy(alpha = .5f), RoundedCornerShape(2.dp)))

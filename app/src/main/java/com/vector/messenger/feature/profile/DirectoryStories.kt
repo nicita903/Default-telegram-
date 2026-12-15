@@ -28,11 +28,11 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun DirectoryStories(chat: Long) {
+internal fun DirectoryStories(chat: Long, includeStories: Boolean) {
     val vm = LocalContactProfileViewModel.current ?: return
     val stories = LocalProfileModuleViewModel.current?.stories ?: return
     key(chat) {
-        DirectoryStrip(chat, true, vm, stories)
+        if (includeStories) DirectoryStrip(chat, true, vm, stories)
         DirectoryStrip(chat, false, vm, stories)
     }
 }

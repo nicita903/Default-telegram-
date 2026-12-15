@@ -41,22 +41,22 @@ class ContactProfileViewModel @Inject constructor(private val repository: Contac
             if (owner != 0L && owner != id) close()
         }
     } }
-    fun open(chat: Long) {
+    fun open(chat: Long, directory: Boolean = false) {
         if (state.value.chat == chat) return
         close()
         owner = account.state.value.profile?.id?.takeIf { account.state.value.authenticated } ?: return
         mutable.value = ContactProfileState(chat = chat)
         refresh()
-        listOf(SharedCategory.Media, SharedCategory.Circles, SharedCategory.Music, SharedCategory.Files, SharedCategory.Links, SharedCategory.Voice).forEach { load(it, preview = true) }
+        if (!directory) listOf(SharedCategory.Media, SharedCategory.Circles, SharedCategory.Music, SharedCategory.Files, SharedCategory.Links, SharedCategory.Voice).forEach { load(it, preview = true) }
         changes = viewModelScope.launch { repository.updates.collect { update ->
             when (update.optString("@type")) {
-                "updateDeleteMessages" -> if (update.optLong("chat_id") == chat) {
+                "updateDeleteMessages" -> if (!directory && update.optLong("chat_id") == chat) {
                     val ids = update.optJSONArray("message_ids") ?: return@collect
                     val deleted = (0 until ids.length()).map { ids.optLong(it) }.toSet(); removed.addAll(deleted)
                     mutable.update { value -> value.copy(pages = value.pages.mapValues { (_, page) -> page.copy(entries = page.entries.filterNot { it.message.id in deleted }) }) }
                 }
-                "updateMessageContent" -> if (update.optLong("chat_id") == chat) reloadMessage(update.optLong("message_id"))
-                "updateNewMessage" -> update.optJSONObject("message")?.takeIf { it.optLong("chat_id") == chat }?.let { reloadMessage(it.optLong("id")) }
+                "updateMessageContent" -> if (!directory && update.optLong("chat_id") == chat) reloadMessage(update.optLong("message_id"))
+                "updateNewMessage" -> if (!directory) update.optJSONObject("message")?.takeIf { it.optLong("chat_id") == chat }?.let { reloadMessage(it.optLong("id")) }
                 "updateUser", "updateUserFullInfo" -> {
                     val user = update.optJSONObject("user")?.optLong("id") ?: update.optLong("user_id")
                     if (user == state.value.details?.user) mutable.update { value ->

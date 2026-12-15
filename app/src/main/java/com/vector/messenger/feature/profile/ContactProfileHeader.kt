@@ -34,11 +34,11 @@ import com.vector.messenger.telegram.SharedCategory
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.ui.unit.Dp, detail: ContactDetails?, presence: State<ConversationSubtitle>,
+internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.ui.unit.Dp, rounding: () -> Float, detail: ContactDetails?, presence: State<ConversationSubtitle>,
     loading: Boolean, busy: Boolean, error: String?, onBack: () -> Unit,
     onMute: () -> Unit, onRefresh: () -> Unit, onJoin: (() -> Unit)? = null, directory: Boolean = false) {
     val secondary = DefaultDesign.colors.secondary
-    ProfileHero(portrait, height, subtitle = {
+    ProfileHero(portrait, height, rounding, subtitle = {
         if (detail?.user != null) ContactPresence(presence, secondary)
         if (detail?.kind == com.vector.core.ChatKind.Channel) Text(
             channelSubscribers(detail.channel?.subscriberCount) ?: "Channel",
@@ -47,7 +47,7 @@ internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.u
     }, actions = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             val channel = detail?.kind == com.vector.core.ChatKind.Channel
-            ProfileTile(VectorIcons.Chat, if (channel) "View channel" else "Message", onBack,
+            if (directory || channel) ProfileTile(VectorIcons.Chat, if (channel) "View channel" else "Message", onBack,
                 Modifier.weight(1f), primary = true)
             if (detail?.canCall == true && detail.user != null) {
                 VoiceCallAction(detail.user) { click, enabled, _ ->
@@ -75,8 +75,8 @@ internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.u
             detail.birthday?.let { ContactInfoRow(MaterialSymbols.Info, it, label = "Date of birth") }
             ContactInfoRow(MaterialSymbols.AccountCircle, detail.user.toString(), "user ID", "User ID")
             ContactInfoRow(VectorIcons.Clock, detail.registration ?: "Unavailable", label = "Registered")
-            DirectoryStories(detail.chat)
         }
+        if (detail?.user != null) DirectoryStories(detail.chat, includeStories = directory)
         if (error != null) {
             Text(error, style = MaterialTheme.typography.bodySmall, color = secondary)
             DefaultAction("Retry profile", onRefresh, compact = true)

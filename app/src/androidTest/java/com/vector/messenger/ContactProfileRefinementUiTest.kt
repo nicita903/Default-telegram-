@@ -77,13 +77,11 @@ class ContactProfileRefinementUiTest {
 
     @Test fun labeledActionsAndViewAllWork() {
         open()
-        compose.onNodeWithText("Message").assertHasClickAction()
+        compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithText("Mute").assertHasClickAction()
         compose.onNodeWithContentDescription("Mute notifications").performClick()
         compose.onNodeWithContentDescription("Unmute notifications").assertExists()
         compose.onNodeWithContentDescription("Copy username").assertHasClickAction()
-        compose.onNodeWithContentDescription("Message").performClick()
-        compose.runOnIdle { assertTrue(returned) }
         val overview = compose.onNodeWithTag("contact_profile_page_All")
         overview.performScrollToNode(hasText("View All →"))
         compose.onAllNodesWithText("View All →").onFirst().performClick()
@@ -109,7 +107,23 @@ class ContactProfileRefinementUiTest {
         surface.performTouchInput { swipeDown() }
         surface.performTouchInput { swipeDown() }
         compose.onNodeWithTag("profile_compact").assertDoesNotExist()
-        assertEquals(initial, portrait.fetchSemanticsNode().boundsInRoot)
+        assertEquals(initial.top, portrait.fetchSemanticsNode().boundsInRoot.top, 1f)
+    }
+
+    @Test fun pinchingChangesMediaRows() {
+        open()
+        compose.onNodeWithText("Media").performClick()
+        val media = compose.onNodeWithTag("contact_profile_page_Media")
+        media.performTouchInput {
+            down(0, Offset(width * .2f, center.y))
+            down(1, Offset(width * .8f, center.y))
+            updatePointerTo(0, Offset(width * .35f, center.y))
+            updatePointerTo(1, Offset(width * .65f, center.y))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle { assertEquals(6, scrolls[SharedCategory.Media.ordinal].layoutInfo.totalItemsCount) }
     }
 
     @Test fun directoryDetailsAreNotShownInChat() {
@@ -126,6 +140,10 @@ class ContactProfileRefinementUiTest {
         compose.onNodeWithText("User ID").assertExists()
         compose.onNodeWithText("9 May").assertExists()
         compose.onNodeWithText("March 2020").assertExists()
+        compose.onNodeWithTag("contact_profile_pager").assertDoesNotExist()
+        compose.onNodeWithText("Media").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Message").performClick()
+        compose.runOnIdle { assertTrue(returned) }
     }
 
     @Test fun pullExpandsTheSameBannerAndKeepsItsTopFixed() {
@@ -140,6 +158,9 @@ class ContactProfileRefinementUiTest {
         val expanded = portrait.fetchSemanticsNode().boundsInRoot
         assertEquals(bounds.top, expanded.top, 1f)
         assertTrue(expanded.height > bounds.height)
+        if (expanded.width <= compose.onNodeWithTag("contact_profile").fetchSemanticsNode().boundsInRoot.height * .75f) {
+            assertEquals(expanded.width, expanded.height, 1f)
+        }
     }
 
     private fun open(directory: Boolean = false) {

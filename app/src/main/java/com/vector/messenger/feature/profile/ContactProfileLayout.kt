@@ -50,8 +50,14 @@ internal class ContactHeaderScroll(initialHidden: Float = 0f) {
  * shared header scrolls out; each pager child still owns its own vertical list position.
  */
 @Composable
-internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeaderScroll, header: @Composable () -> Unit,
+internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeaderScroll, hasPages: Boolean, header: @Composable () -> Unit,
     categories: @Composable () -> Unit, pages: @Composable () -> Unit) {
+    var viewport by remember { mutableIntStateOf(0) }
+    var measured by remember { mutableIntStateOf(0) }
+    if (measured > 0 && viewport > 0) {
+        val limit = if (hasPages) measured else (measured - viewport).coerceAtLeast(0)
+        SideEffect { headerScroll.resize(limit) }
+    }
     val scrollable = rememberScrollableState(headerScroll::consume)
     val nested = remember(headerScroll) {
         object : NestedScrollConnection {
@@ -63,10 +69,10 @@ internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeade
         }
     }
     Layout(
-        modifier = modifier.fillMaxSize().clipToBounds().nestedScroll(nested)
+        modifier = modifier.fillMaxSize().onSizeChanged { viewport = it.height }.clipToBounds().nestedScroll(nested)
             .scrollable(scrollable, Orientation.Vertical),
         content = {
-            Box(Modifier.fillMaxWidth().onSizeChanged { headerScroll.resize(it.height) }
+            Box(Modifier.fillMaxWidth().onSizeChanged { measured = it.height }
                 .testTag("contact_profile_header")) { header() }
             Box(Modifier.fillMaxWidth()) { categories() }
             Box(Modifier.fillMaxSize().background(profileCanvas())) { pages() }

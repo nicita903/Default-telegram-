@@ -67,7 +67,7 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
     val initial = remember(media) { media.state.value.let { it.session to it.authenticated } }
     val session by remember(media) { media.state.map { it.session to it.authenticated }.distinctUntilChanged() }
         .collectAsStateWithLifecycle(initial)
-    DisposableEffect(chat, vm) { vm.open(chat); onDispose { vm.close() } }
+    DisposableEffect(chat, vm, directory) { vm.open(chat, directory); onDispose { vm.close() } }
     LaunchedEffect(session) { if (!session.second || session.first != initial.first) onClose() }
     val colors = DefaultDesign.colors
     val canvas = colors.canvas.compositeOver(colors.base.copy(alpha = 1f))
@@ -106,8 +106,8 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
     var leaveChannel by remember { mutableStateOf(false) }
     var selected by rememberSaveable(chat) { mutableStateOf<Long?>(null) }
     var viewerCategory by rememberSaveable(chat) { mutableStateOf(SharedCategory.Media.name) }
-    LaunchedEffect(pager.settledPage, state.chat) {
-        if (state.chat == chat) {
+    LaunchedEffect(pager.settledPage, state.chat, directory) {
+        if (!directory && state.chat == chat) {
             val category = SharedCategory.entries[pager.settledPage]
             if (category != SharedCategory.All && state.pages[category]?.loaded != true) load(category, false)
         }
@@ -126,18 +126,19 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
                 if (detail?.user != null) ContactPresence(presence,
                     if (portrait.photo != null) Color.White else DefaultDesign.colors.secondary)
             },
-            header = {
-                ContactProfileHeader(portrait, it, detail, presence, state.loading, state.busy, state.error,
+            hasPages = !directory,
+            header = { height, rounding ->
+                ContactProfileHeader(portrait, height, rounding, detail, presence, state.loading, state.busy, state.error,
                     onMessage, onMute, onRefresh, onMembership?.let { action -> { action(true) } }, directory)
             },
-            categories = { ContactCategories(pager, canvas, ::category) },
+            categories = { if (!directory) ContactCategories(pager, canvas, ::category) },
             pages = {
-                ContactSharedContent(pager, scrolls, state.pages, detail?.protectedContent ?: true, media,
+                if (!directory) ContactSharedContent(pager, scrolls, state.pages, detail?.protectedContent ?: true, media,
                     ::category, { entry, category -> viewerCategory = category.name; selected = entry.message.id }, load)
             })
         val clipboard = LocalClipboardManager.current
         val quick = buildList {
-            add(ChatMenuEntry("Message", VectorIcons.Chat, onMessage))
+            if (directory) add(ChatMenuEntry("Message", VectorIcons.Chat, onMessage))
             add(ChatMenuEntry("Search", MaterialSymbols.Search, onSearch))
             detail?.username?.takeIf { it.isNotBlank() }?.let { username ->
                 add(ChatMenuEntry("Share", VectorIcons.Share) { shareUrl(context, "https://t.me/$username") })
@@ -206,8 +207,18 @@ private fun ContactSharedContent(pager: PagerState, lists: List<LazyListState>, 
                 }
             }
         }
+        var columns by rememberSaveable { mutableIntStateOf(3) }
+        val zoom = if (active == SharedCategory.Media && page.entries.isNotEmpty()) {
+            Modifier.photoGridZoom(columns, minimum = 2) { next ->
+                val first = (list.firstVisibleItemIndex * columns).coerceAtMost(page.entries.lastIndex)
+                val offset = (list.firstVisibleItemScrollOffset.toFloat() * columns / next).toInt()
+                columns = next
+                list.requestScrollToItem(first / next, offset)
+            }
+        } else Modifier
         LazyColumn(state = list, contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize().testTag("contact_profile_page_${active.name}")) {
+            verticalArrangement = Arrangement.spacedBy(if (active == SharedCategory.Circles) 3.dp else 12.dp),
+            modifier = Modifier.fillMaxSize().then(zoom).testTag("contact_profile_page_${active.name}")) {
             if (active == SharedCategory.All) {
                 listOf(SharedCategory.Media, SharedCategory.Circles, SharedCategory.Music, SharedCategory.Files, SharedCategory.Links, SharedCategory.Voice).forEach { section ->
                     val preview = pages[section] ?: ContactCategoryState()
@@ -218,7 +229,7 @@ private fun ContactSharedContent(pager: PagerState, lists: List<LazyListState>, 
                                 if (preview.more || preview.entries.size > 4) DefaultAction("View All →", { category(section) }, compact = true)
                             }
                         }
-                        sharedEntries(preview.entries.take(4), section, 2, protected, media) { openEntry(it, section) }
+                        sharedEntries(preview.entries.take(4), section, if (section == SharedCategory.Circles) 4 else 2, protected, media) { openEntry(it, section) }
                     }
                     if (preview.error != null) item(key = "error:${section.name}", contentType = "error") {
                         Text("${section.label}: ${preview.error}", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
@@ -230,7 +241,7 @@ private fun ContactSharedContent(pager: PagerState, lists: List<LazyListState>, 
                     Text("No shared content", color = DefaultDesign.colors.secondary)
                 }
             } else {
-                sharedEntries(page.entries, active, if (active == SharedCategory.Circles) 2 else 3, protected, media) { openEntry(it, active) }
+                sharedEntries(page.entries, active, if (active == SharedCategory.Circles) 4 else columns, protected, media) { openEntry(it, active) }
                 item(key = "pagination", contentType = "pagination") {
                     if (page.loading) Text("Loading…", color = DefaultDesign.colors.secondary)
                     else if (page.error != null) { Text(page.error, color = DefaultDesign.colors.secondary); DefaultAction("Retry", { load(active, false) }, compact = true) }
@@ -251,8 +262,11 @@ private fun LazyListScope.sharedEntries(entries: List<SharedEntry>, category: Sh
     protectedContent: Boolean, media: MediaViewModel, open: (SharedEntry) -> Unit) {
     if (category in listOf(SharedCategory.Media, SharedCategory.Circles, SharedCategory.GIFs)) {
         items(entries.chunked(columns), key = { row -> "row:${category.name}:${row.first().message.id}" }, contentType = { "shared_grid" }) { row ->
-            Row(Modifier.fillMaxWidth().background(DefaultDesign.colors.panel, RoundedCornerShape(18.dp)).padding(5.dp),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            val circles = category == SharedCategory.Circles
+            val surface = if (circles) Modifier else Modifier.background(DefaultDesign.colors.panel,
+                RoundedCornerShape(18.dp)).padding(5.dp)
+            Row(Modifier.fillMaxWidth().then(surface),
+                horizontalArrangement = Arrangement.spacedBy(if (circles) 3.dp else 5.dp)) {
                 row.forEach { entry -> key(entry.message.id) {
                     Box(Modifier.weight(1f)) { SharedThumbnail(entry, protectedContent, media, category == SharedCategory.Circles) { open(entry) } }
                 } }
