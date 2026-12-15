@@ -62,7 +62,7 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
             finally { working = false; confirm = null }
         }
     }
-    DefaultActionOverlay(visible, chat.title, { if (!working) dismiss() }, preview, origin, released, conversationPanel = conversation) {
+    DefaultActionOverlay(visible, chat.title, { if (!working) dismiss() }, preview, origin, released, showTitle = !conversation) {
         val context = data
         val canMute = context != null && vm.contactLibrary != null && chat.id != context.owner
         if (conversation) {

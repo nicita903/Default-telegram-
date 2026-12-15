@@ -10,6 +10,7 @@ import androidx.compose.ui.unit.dp
 import com.vector.messenger.design.DefaultHeader
 import com.vector.messenger.feature.GhostShortcut
 import com.vector.messenger.feature.GhostMenuRow
+import com.vector.messenger.feature.GhostQuickSettings
 import com.vector.messenger.feature.ChatMenuEntry
 import com.vector.messenger.feature.ConversationQuickActions
 import com.vector.messenger.design.MaterialSymbols
@@ -82,6 +83,35 @@ class SelectiveGhostUiTest {
         assertTrue(second.top >= first.bottom)
         labels.forEach { compose.onNodeWithText(it).assertIsDisplayed().performClick() }
         compose.runOnIdle { assertEquals(labels, tapped) }
+    }
+
+    @Test fun quickSettingsExpandWithoutTogglingAndUseGlobalPolicyValues() {
+        val state = initial.copy(globalEnabled = true, configuredSuppression = setOf(PrivacyCapability.ReadReporting))
+        var change: Pair<PrivacyCapability, Boolean>? = null
+        var mode: GhostReadMode? = null
+        compose.setContent {
+            DefaultTheme {
+                androidx.compose.foundation.layout.Column {
+                    GhostMenuRow(true, true, { fail("Unexpected toggle") }, { fail("Unexpected navigation") }) {
+                        GhostQuickSettings(state, true, { feature, hide -> change = feature to hide }, { mode = it })
+                    }
+                }
+            }
+        }
+        val expand = compose.onNodeWithTag("ghost_quick_expand")
+        compose.onNodeWithText("Hide typing").assertDoesNotExist()
+        expand.performClick()
+        compose.onNodeWithText("Hide recording").assertDoesNotExist()
+        compose.onNodeWithText("Hide typing").assertIsOff().performClick()
+        compose.onNodeWithText("Hide read receipts").assertIsOn()
+        compose.onNodeWithText("Manually").performClick()
+        compose.runOnIdle {
+            assertEquals(PrivacyCapability.Typing to true, change)
+            assertEquals(GhostReadMode.Manually, mode)
+        }
+        expand.performClick()
+        compose.onNodeWithText("Hide typing").assertDoesNotExist()
+        compose.onNodeWithText("All chats").assertIsOn()
     }
 
     @Test fun menuRowShowsScopeAndKeepsLongPressSeparate() {

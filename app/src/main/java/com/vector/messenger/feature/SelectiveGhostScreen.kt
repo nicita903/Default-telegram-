@@ -31,9 +31,11 @@ import com.vector.messenger.navigation.rememberMenuMotion
 import kotlinx.coroutines.delay
 
 private val activityFeatures = listOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity)
-private val sections = listOf(
+private val quickSections = listOf(
     "Activity" to activityFeatures,
     "Messages" to listOf(PrivacyCapability.LastSeenAndOnline, PrivacyCapability.ReadReporting),
+)
+private val sections = quickSections + listOf(
     "Media" to listOf(
     PrivacyCapability.StoryViewReporting, PrivacyCapability.MediaConsumptionReporting, PrivacyCapability.MediaViewingActivity))
 
@@ -78,6 +80,58 @@ private fun GhostState.serverStatus() = when {
     confirmed && requestedOnline.managed -> "Confirmed by provider"
     confirmed -> "Provider rules checked"
     else -> "Pending · apply requested changes"
+}
+
+@Composable
+internal fun GhostConversationControls(
+    state: GhostState, preferences: PreferencesViewModel, working: Boolean, openSettings: () -> Unit,
+) {
+    val active = state.globalEnabled == true
+    val editable = state.initialized && !state.busy && !working
+    key(state.accountId) {
+        GhostMenuRow(
+            active = active, editable = editable,
+            toggle = { preferences.ghostEnabled(!active) },
+            settings = { if (!working) openSettings() },
+        ) {
+            GhostQuickSettings(state, editable && active, change = { feature, hide ->
+                if (feature == PrivacyCapability.LastSeenAndOnline)
+                    preferences.ghostOnlineScope(GhostPolicyScope.Global, hide)
+                else preferences.ghostLocalPolicy(GhostPolicyScope.Global, feature, hide)
+            }, readMode = preferences::ghostReadMode)
+            MenuAction("All Ghost Mode settings", SettingsIcons.Controls, enabled = !working, action = openSettings)
+        }
+    }
+}
+
+@Composable
+internal fun GhostQuickSettings(
+    state: GhostState, enabled: Boolean, change: (PrivacyCapability, Boolean) -> Unit,
+    readMode: (GhostReadMode) -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        for ((_, capabilities) in quickSections) {
+            for (feature in capabilities.filter(state::supports)) {
+                val online = feature == PrivacyCapability.LastSeenAndOnline
+                val hidden = feature in state.configuredSuppression
+                val subtitle = when {
+                    online -> state.serverStatus()
+                    state.capabilitySupport[feature] == PrivacySupport.Unverified -> "Local filter · remote behavior unverified"
+                    else -> null
+                }
+                CompactSettingsRow(feature.label, icon = feature.icon, checked = hidden,
+                    enabled = enabled, materialSwitch = true, subtitle = subtitle, subtitleLines = 2) {
+                    change(feature, !hidden)
+                }
+                if (feature == PrivacyCapability.ReadReporting && hidden) {
+                    SettingsSegments("Mark as read", listOf("After sending", "After typing", "Manually"),
+                        state.readMode.ordinal, enabled = enabled) {
+                        if (it != state.readMode.ordinal) readMode(GhostReadMode.entries[it])
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

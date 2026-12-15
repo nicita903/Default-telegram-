@@ -352,17 +352,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     ghostMenu = { working, dismiss ->
                                         val privacy by preferences.ghostState.collectAsStateWithLifecycle()
                                         if (privacy.authenticated) {
-                                            GhostMenuRow(
-                                                active = privacy.globalEnabled == true,
-                                                editable = privacy.initialized && !privacy.busy && !working,
-                                                toggle = { preferences.ghostEnabled(privacy.globalEnabled != true) },
-                                                settings = {
-                                                    if (!working) {
-                                                        dismiss()
-                                                        openSettings(SettingsRoutes.category("tg_ghost"), fromMenu = false)
-                                                    }
-                                                },
-                                            )
+                                            GhostConversationControls(privacy, preferences, working) {
+                                                dismiss()
+                                                openSettings(SettingsRoutes.category("tg_ghost"), fromMenu = false)
+                                            }
                                         }
                                     },
                                 )

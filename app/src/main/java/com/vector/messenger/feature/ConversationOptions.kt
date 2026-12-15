@@ -1,6 +1,7 @@
 package com.vector.messenger.feature
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,31 +47,47 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
 
 @Composable
-internal fun GhostMenuRow(active: Boolean, editable: Boolean, toggle: () -> Unit, settings: () -> Unit) {
+internal fun GhostMenuRow(
+    active: Boolean, editable: Boolean, toggle: () -> Unit, settings: () -> Unit,
+    quickSettings: (@Composable () -> Unit)? = null,
+) {
     val colors = DefaultDesign.colors
-    Row(
-        Modifier.fillMaxWidth().semantics { toggleableState = ToggleableState(active) }
-            .combinedClickable(
-                interactionSource = remember { MutableInteractionSource() }, indication = null,
-                role = Role.Switch,
-                onClick = { if (editable) toggle() },
-                onLongClickLabel = "Open Ghost Mode settings",
-                onLongClick = settings,
-                hapticFeedbackEnabled = LocalAppearance.current.haptics,
-            ).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        GhostGlyph(active)
-        Column(Modifier.weight(1f)) {
-            Text("Ghost Mode", color = colors.text, style = MaterialTheme.typography.titleMedium)
-            Text("All chats", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
+    var expanded by remember { mutableStateOf(false) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).semantics { toggleableState = ToggleableState(active) }
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() }, indication = null,
+                    role = Role.Switch,
+                    onClick = { if (editable) toggle() },
+                    onLongClickLabel = "Open Ghost Mode settings",
+                    onLongClick = settings,
+                    hapticFeedbackEnabled = LocalAppearance.current.haptics,
+                ).padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            GhostGlyph(active)
+            Column(Modifier.weight(1f)) {
+                Text("Ghost Mode", color = colors.text, style = MaterialTheme.typography.titleMedium)
+                Text("All chats", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
+            }
+            Switch(
+                checked = active, onCheckedChange = null, enabled = editable,
+                colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.onAccent),
+            )
         }
-        Switch(
-            checked = active, onCheckedChange = null, enabled = editable,
-            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.onAccent),
-        )
+        if (quickSettings != null) {
+            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("ghost_quick_expand")) {
+                Icon(
+                    if (expanded) MaterialSymbols.KeyboardArrowUp else MaterialSymbols.KeyboardArrowDown,
+                    if (expanded) "Collapse Ghost Mode settings" else "Expand Ghost Mode settings",
+                    tint = colors.secondary,
+                )
+            }
+        }
     }
+    if (expanded) quickSettings?.invoke()
     ConversationDivider()
 }
 
