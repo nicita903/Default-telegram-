@@ -75,10 +75,10 @@ class ContactProfileRefinementUiTest {
         assertEquals(pinnedTop, tabs.fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
-    @Test fun iconOnlyActionsAndViewAllWork() {
+    @Test fun labeledActionsAndViewAllWork() {
         open()
-        compose.onNodeWithText("Message").assertDoesNotExist()
-        compose.onNodeWithText("Mute").assertDoesNotExist()
+        compose.onNodeWithText("Message").assertHasClickAction()
+        compose.onNodeWithText("Mute").assertHasClickAction()
         compose.onNodeWithContentDescription("Mute notifications").performClick()
         compose.onNodeWithContentDescription("Unmute notifications").assertExists()
         compose.onNodeWithContentDescription("Copy username").assertHasClickAction()
@@ -88,6 +88,28 @@ class ContactProfileRefinementUiTest {
         overview.performScrollToNode(hasText("View All →"))
         compose.onAllNodesWithText("View All →").onFirst().performClick()
         compose.onNodeWithText("Media").assertIsSelected()
+    }
+
+    @Test fun portraitStaysAnchoredWhileTheSheetCollapsesAndExpands() {
+        details.value = details.value.copy(photo = com.vector.core.profile.ProfilePhoto(42))
+        open()
+        val portrait = compose.onNodeWithTag("profile_portrait")
+        val initial = portrait.fetchSemanticsNode().boundsInRoot
+        val surface = compose.onNodeWithTag("contact_profile")
+        val screen = surface.fetchSemanticsNode().boundsInRoot
+        val card = compose.onNodeWithTag("profile_card").fetchSemanticsNode().boundsInRoot
+        val visibleHeight = card.top - screen.top
+        assertTrue(visibleHeight > 0f && visibleHeight < screen.height * .45f)
+        assertTrue(compose.onNodeWithText("Fixture Contact").fetchSemanticsNode().boundsInRoot.top >= card.top)
+        compose.onNodeWithTag("profile_compact").assertDoesNotExist()
+        surface.performTouchInput { swipeUp() }
+        compose.onNodeWithTag("profile_compact").assertIsDisplayed()
+        assertEquals(initial, portrait.fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithContentDescription("Contact actions").assertIsDisplayed()
+        surface.performTouchInput { swipeDown() }
+        surface.performTouchInput { swipeDown() }
+        compose.onNodeWithTag("profile_compact").assertDoesNotExist()
+        assertEquals(initial, portrait.fetchSemanticsNode().boundsInRoot)
     }
 
     private fun open() {
