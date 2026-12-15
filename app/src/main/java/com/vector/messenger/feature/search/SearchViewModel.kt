@@ -10,6 +10,7 @@ import com.vector.core.provider.CoreCapability
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import com.vector.messenger.feature.music.*
@@ -51,7 +52,20 @@ class SearchViewModel @Inject constructor(
         .mapLatest { (lib, value) -> withContext(Dispatchers.Default) { musicResults(lib, value) to musicGroups(lib, value) } }
     fun query(scope: SearchScope): StateFlow<String> = saved.getStateFlow(scope.queryKey, "")
     fun query(scope: SearchScope, value: String) { saved[scope.queryKey] = value }
-    fun rememberQuery(value: String) { if (value.isNotBlank()) recentState.value = (listOf(value.trim()) + recentState.value).distinct().take(8) }
+    init {
+        viewModelScope.launch {
+            var previous = status.value.session
+            status.map { it.session }.distinctUntilChanged().collect { session ->
+                if (previous != session) {
+                    previous = session
+                    clearRecent()
+                    SearchScope.entries.forEach { query(it, "") }
+                }
+            }
+        }
+    }
+    fun rememberQuery(value: String) { recentState.update { recentQueries(it, value) } }
+    fun removeRecent(value: String) { recentState.update { history -> history - value } }
     fun clearRecent() { recentState.value = emptyList() }
     fun refreshMusic() = music.refresh()
 }

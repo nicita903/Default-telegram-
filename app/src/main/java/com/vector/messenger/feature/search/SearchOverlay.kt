@@ -2,10 +2,15 @@ package com.vector.messenger.feature.search
 
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,30 +48,30 @@ internal fun SearchOverlay(
     spatial: MenuMotion = rememberMenuMotion(open, verticalSearch = true), onMusic: () -> Unit = {},
     onCreated: (com.vector.core.Chat, String?) -> Unit = { chat, _ -> onOpen(chat.id) },
     pull: PullSearchState? = null,
+    onMessage: (com.vector.core.Chat, Long) -> Unit = { chat, _ -> onOpen(chat.id) },
 ) {
     val chats = rememberLazyListState()
-    val music = rememberLazyListState()
-    var expanded by rememberSaveable { mutableStateOf(false) }
-    val holder = rememberSaveableStateHolder()
     var creationForm by remember { mutableStateOf<ContactFormOrigin?>(null) }
     var formVisible by remember { mutableStateOf(false) }
     if (!open && (!spatial.searchActivated || !spatial.visible && !spatial.moving)) return
 
     val appearance = LocalAppearance.current
     val strength = VectorMotionSpec.strength(appearance)
-    val modeOffset = with(LocalDensity.current) { (8.dp.toPx() * strength).toInt() }
+    val density = LocalDensity.current
+    val keyboard = WindowInsets.ime.getBottom(density) > WindowInsets.navigationBars.getBottom(density)
+    val query by viewModel.chatQuery.collectAsStateWithLifecycle()
+    val compact = keyboard || query.isNotBlank()
     val haptic = LocalHapticFeedback.current
     val status by viewModel.status.collectAsStateWithLifecycle()
+    var category by rememberSaveable(status.session, scope) {
+        mutableStateOf(if (scope == SearchScope.Music) GlobalCategory.Music else GlobalCategory.All)
+    }
     val canCreate = status.live && viewModel.telegramContacts?.available == true
     LaunchedEffect(open, scope, status.session) {
-        if (!open) { formVisible = false; expanded = false }
+        if (!open) formVisible = false
     }
     fun feedback() {
         if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
-    fun select(target: SearchScope) {
-        feedback()
-        onScope(if (target == scope) SearchScope.Chats else target)
     }
     fun dismiss() {
         feedback()
@@ -83,39 +88,34 @@ internal fun SearchOverlay(
                 SearchField(viewModel, scope, inputEnabled, spatial, null, Modifier.fillMaxWidth().padding(horizontal = 20.dp))
             } else Spacer(Modifier.height(52.dp))
 
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ComposerControl(MaterialSymbols.Add, "New chat", { feedback(); expanded = !expanded }, inputEnabled,
-                    selectedSurface = expanded, label = "New chat", shape = DefaultDesign.controlShape,
-                    modifier = Modifier.weight(1f).height(50.dp)
-                        .menuItemReveal(spatial, strength, 50, 184, horizontal = 0, vertical = 7, scaleFrom = .96f)
-                        .semantics { selected = expanded }.testTag("search_new_chat"))
-                ComposerControl(VectorIcons.Music, "Music", { select(SearchScope.Music) }, inputEnabled,
-                    selectedSurface = scope == SearchScope.Music, label = "Music", shape = DefaultDesign.controlShape,
-                    modifier = Modifier.weight(1f).height(50.dp)
-                        .menuItemReveal(spatial, strength, 62, 196, horizontal = 0, vertical = 7, scaleFrom = .96f)
-                        .semantics { selected = scope == SearchScope.Music }.testTag("search_music"))
-            }
-
-            ContactCreationActions(expanded && canCreate, inputEnabled) { origin ->
+            ContactCreationActions(!compact && canCreate, inputEnabled, spatial, pull?.sharedIcon == true) { origin ->
                 feedback()
                 creationForm = origin
                 formVisible = true
             }
-
-            AnimatedContent(scope, Modifier.weight(1f).fillMaxWidth().clipToBounds()
-                .menuItemReveal(spatial, strength, 100, 260, horizontal = 0, vertical = 12).testTag("search_workspace"),
-                transitionSpec = {
-                    (fadeIn(VectorMotionSpec.transition(appearance)) + slideInVertically(VectorMotionSpec.transition(appearance)) {
-                        modeOffset
-                    }) togetherWith ExitTransition.None
-                }, label = "Search mode") { mode ->
-                holder.SaveableStateProvider(mode.name) {
-                    SearchWorkspace(viewModel, mode, onOpen, listState = when (mode) {
-                        SearchScope.Chats -> chats
-                        SearchScope.Music -> music
-                    }, onMusic = onMusic, publicEnabled = open && mode == scope,
-                        onDiscovered = { onCreated(it, null) })
+            Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()
+                .menuItemReveal(spatial, strength, 100, 260, horizontal = 0, vertical = 12).testTag("search_workspace")) {
+                GlobalCategories(category) { category = it }
+                // Keep the layer stable across keystrokes, even when the network is slow.
+                val reveal = remember { Animatable(1f) }
+                val resultsMode = category.takeIf { query.isNotBlank() }
+                var previousMode by remember { mutableStateOf(resultsMode) }
+                LaunchedEffect(resultsMode, strength) {
+                    if (previousMode != resultsMode && strength > 0f) {
+                        previousMode = resultsMode
+                        reveal.snapTo(0f)
+                        reveal.animateTo(1f, tween(VectorMotionSpec.duration(220, appearance), easing = TravelEase))
+                    } else {
+                        previousMode = resultsMode
+                        reveal.snapTo(1f)
+                    }
+                }
+                Box(Modifier.fillMaxSize().graphicsLayer {
+                    alpha = .55f + .45f * reveal.value
+                    translationY = 9.dp.toPx() * strength * (1f - reveal.value)
+                }) {
+                    SearchWorkspace(viewModel, query.trim(), category, chats, open && inputEnabled,
+                        onOpen, onMusic, { onCreated(it, null) }, onMessage)
                 }
             }
 
@@ -137,7 +137,7 @@ internal fun SearchOverlay(
                 }
             }
 
-            Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 28.dp)
+            if (!keyboard) Box(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 28.dp)
                 .searchExitGesture(gestureEnabled, appearance.pullDistance, spatial, onThreshold = ::feedback, onDismiss = onClose),
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(52.dp).testTag("search_exit")
@@ -155,7 +155,9 @@ internal fun SearchField(
     viewModel: SearchViewModel, scope: SearchScope, enabled: Boolean, motion: MenuMotion,
     pull: PullSearchState?, modifier: Modifier = Modifier,
 ) {
-    val query by viewModel.query(scope).collectAsStateWithLifecycle()
+    val query by viewModel.chatQuery.collectAsStateWithLifecycle()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
     val appearance = LocalAppearance.current
     val pulse = remember { Animatable(1f) }
     val startCount = remember { pull?.armCount }
@@ -197,10 +199,16 @@ internal fun SearchField(
                     scaleY = scaleX
                 }
             }
-            DefaultInput(query, { viewModel.query(scope, it) },
-                if (scope == SearchScope.Music) "Search music" else "Search anything…",
+            DefaultInput(query, { viewModel.query(SearchScope.Chats, it) },
+                "Search everything",
                 field.height(DefaultDesign.inputHeight).clip(DefaultDesign.controlShape).testTag(if (enabled) "search_input" else "search_pull_icon"),
                 enabled = enabled, framed = false,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = {
+                    viewModel.rememberQuery(query)
+                    keyboard?.hide()
+                    focus.clearFocus()
+                }),
                 leadingContent = {
                     DesignIcon(MaterialSymbols.Search, null, Modifier.fillMaxSize().graphicsLayer {
                         val collapsed = 1f - expansion()
@@ -211,7 +219,7 @@ internal fun SearchField(
                     }, tint = DefaultDesign.colors.secondary)
                 },
                 trailing = if (enabled && query.isNotEmpty()) ({
-                    DefaultIconControl(MaterialSymbols.Close, "Clear search", { viewModel.query(scope, "") },
+                    DefaultIconControl(MaterialSymbols.Close, "Clear search", { viewModel.query(SearchScope.Chats, "") },
                         Modifier.graphicsLayer { alpha = ((expansion() - .68f) / .32f).coerceIn(0f, 1f) }, quiet = true)
                 }) else null,
                 surface = composerControlSurface(), shape = DefaultDesign.controlShape,

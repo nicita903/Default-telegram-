@@ -143,6 +143,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val appearance = LocalAppearance.current
     fun openSearch(fromPull: Boolean = false) {
         if (!fromPull) searchPull.sharedIcon = false
+        if (!searchOpen) search.query(SearchScope.Chats, "")
         searchMotion.armSearch()
         searchScopeName = SearchScope.Chats.name
         searchOpen = true
@@ -508,6 +509,11 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         SearchOverlay(searchVisible, searchVisible && !menu && !floatingInterface,
             search, searchScope, { searchScopeName = it.name }, ::closeSearch,
             onOpen = ::startConversation,
+            onMessage = { chat, id ->
+                chats.rememberSearchedChat(chat)
+                chats.showSearchHit(chat.id, id)
+                startConversation(chat.id)
+            },
             onCreated = { chat, notice ->
                 chats.rememberSearchedChat(chat)
                 startConversation(chat.id)

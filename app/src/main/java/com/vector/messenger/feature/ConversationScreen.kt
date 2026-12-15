@@ -325,7 +325,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     }
     LaunchedEffect(toolRequest) {
         val request = toolRequest?.takeIf { it.chatId == chatId } ?: return@LaunchedEffect
-        if (request.name == "media") mediaSelection = mediaItems.lastOrNull { it.media.kind != MediaKind.Document }?.messageId
+        if (request.name == "searchHit") {
+            if (request.session == status.session) request.anchor?.let { id ->
+                if (status.live) autoScroll.jumpToRemote(id) else autoScroll.jump(id)
+            }
+        } else if (request.name == "media") mediaSelection = mediaItems.lastOrNull { it.media.kind != MediaKind.Document }?.messageId
         else if(request.name=="select") {
             val id=(listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? Long)?.takeIf {byId[it]?.isService==false} ?: messages.lastOrNull {!it.isService}?.id
             if(id!=null)enterSelection(id)
