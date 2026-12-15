@@ -37,6 +37,7 @@ import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
+    @javax.inject.Inject lateinit var messagingProviders: com.vector.core.provider.ProviderRegistry
     private var frameMetrics: com.vector.messenger.performance.WindowFrameMetrics? = null
     override fun onDestroy() { frameMetrics?.close(); frameMetrics = null; super.onDestroy() }
     @javax.inject.Inject lateinit var sounds: com.vector.messenger.sound.DefaultSounds
@@ -167,6 +168,7 @@ class MainActivity : ComponentActivity() {
                 com.vector.messenger.feature.music.NowPlayingHost()
                 androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { music.refresh() }
                 androidx.compose.runtime.LaunchedEffect(Unit) { if (intent.getBooleanExtra("open_music_player", false)) music.openPlayer() }
+                com.vector.messenger.signal.SignalSession(messagingProviders)
                 if (accountOpen) AuthenticationDialog(account, profile, onClose = { accountOpen = false })
                 com.vector.messenger.feature.avatar.AvatarHost(avatars, chats)
                 }

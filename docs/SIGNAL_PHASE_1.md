@@ -1,5 +1,7 @@
 # Native Signal feasibility in DEFAULT
 
+Historical Phase 1 snapshot. See [Phase 2](SIGNAL_PHASE_2.md) for the current flag, dependencies and validation limits.
+
 ## Build boundary
 
 Run `./gradlew -Pdefault.enableSignal=true :providers:signal:test` (Windows PowerShell uses
