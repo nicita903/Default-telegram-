@@ -6,3 +6,7 @@ dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_P
 rootProject.name = "Vector"
 include(":app", ":default", ":defaultcore", ":providers:telegram")
 include(":macrobenchmark")
+// Development only. Including the module does not register a session or package it in DEFAULT.
+if (providers.gradleProperty("default.enableSignal").orNull == "true") {
+    include(":providers:signal")
+}

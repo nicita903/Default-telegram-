@@ -116,6 +116,7 @@ fun DefaultInput(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     leadingContent: (@Composable () -> Unit)? = null,
     enabled: Boolean = true,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
     textOpacity: () -> Float = { 1f },
 ) {
     val colors = DefaultDesign.colors
@@ -123,7 +124,7 @@ fun DefaultInput(
     val frame by animateColorAsState(if (focused) colors.accent else colors.line, VectorMotionSpec.feedback(LocalAppearance.current), label = "Input focus")
     BasicTextField(
         value, onValueChange, singleLine = singleLine, maxLines = maxLines,
-        keyboardOptions = keyboardOptions, enabled = enabled,
+        keyboardOptions = keyboardOptions, keyboardActions = keyboardActions, enabled = enabled,
         textStyle = MaterialTheme.typography.bodyLarge.merge(TextStyle(color = colors.text)),
         cursorBrush = SolidColor(colors.accent),
         modifier = modifier.onFocusChanged { focused = it.isFocused }.semantics { contentDescription = placeholder },

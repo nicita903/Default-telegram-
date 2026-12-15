@@ -549,7 +549,7 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, 
                 Column {
                     Text(portrait.name, modifier = LocalProfileNameModifier.current, color = colors.text, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    subtitle()
+                    Box(LocalProfileEntrance.current?.controls() ?: Modifier) { subtitle() }
                 }
             }
             actions()

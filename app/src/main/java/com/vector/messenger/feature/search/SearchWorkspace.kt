@@ -4,248 +4,296 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.LazyListState
-import com.vector.messenger.design.DesignIcon as Icon
+import androidx.compose.foundation.lazy.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.vector.core.ChatKind
-import com.vector.core.Message
 import com.vector.core.Chat
+import com.vector.core.ChatKind
+import com.vector.core.Delivery
+import com.vector.core.Message
 import com.vector.core.messaging.*
+import com.vector.core.music.filterMusic
 import com.vector.core.provider.CoreResult
 import com.vector.core.provider.ProviderError
-import com.vector.messenger.telegram.provider.TelegramChatData
 import com.vector.messenger.design.*
-import com.vector.messenger.feature.LocalAppearance
-import com.vector.messenger.navigation.gesture.excludeModuleGestures
-
-private val ChatSearchChoices = ChatSearchFilter.entries.map { it.name }
-
-internal fun matchesSearchMessage(message: Message, query: String): Boolean {
-    val term = query.trim()
-    return term.isNotEmpty() && (message.text.contains(term, true) ||
-        message.media?.name?.contains(term, true) == true || message.attachment?.name?.contains(term, true) == true ||
-        message.linkPreview?.url?.contains(term, true) == true)
-}
+import com.vector.messenger.design.DesignIcon as Icon
+import com.vector.messenger.feature.media.LocalMediaViewModel
+import com.vector.messenger.feature.music.LocalMusicViewModel
+import com.vector.messenger.telegram.provider.TelegramChatData
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.*
 
 @Composable
-internal fun SearchWorkspace(viewModel: SearchViewModel, scope: SearchScope, onOpen: (Long) -> Unit,
-    listState: LazyListState, onMusic: () -> Unit, publicEnabled: Boolean = true,
-    onDiscovered: (Chat) -> Unit = { onOpen(it.id) }) {
-    val query by viewModel.query(scope).collectAsStateWithLifecycle()
-    var previousQuery by rememberSaveable { mutableStateOf(query) }
-    if (previousQuery != query) {
-        SideEffect {
-            listState.requestScrollToItem(0)
-            previousQuery = query
-        }
-    }
-    Column(Modifier.fillMaxSize()) {
-        when (scope) {
-            SearchScope.Chats -> ChatSearchResults(viewModel, query, listState, onOpen, publicEnabled, onDiscovered)
-            SearchScope.Music -> MusicSearchResults(viewModel, query, listState, onMusic)
-        }
-    }
-}
-
-@Composable
-private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listState: LazyListState, onOpen: (Long) -> Unit,
-    publicEnabled: Boolean, onDiscovered: (Chat) -> Unit) {
-    val chats by viewModel.chats.collectAsStateWithLifecycle()
-    val messages by viewModel.messages.collectAsStateWithLifecycle()
-    val recents by viewModel.recents.collectAsStateWithLifecycle()
-    var savedCategory by rememberSaveable { mutableStateOf("All") }
-    val category = when (savedCategory) {
-        "Conversations" -> "Groups"
-        in ChatSearchChoices -> savedCategory
-        else -> "All"
-    }
-    val filter = ChatSearchFilter.valueOf(category)
-    val haptic = LocalHapticFeedback.current
-    val haptics = LocalAppearance.current.haptics
+internal fun SearchWorkspace(
+    viewModel: SearchViewModel, term: String, category: GlobalCategory, listState: LazyListState,
+    enabled: Boolean, onOpen: (Long) -> Unit, onMusic: () -> Unit, onDiscovered: (Chat) -> Unit,
+    onMessage: (Chat, Long) -> Unit,
+) {
     val status by viewModel.status.collectAsStateWithLifecycle()
-    val owner by viewModel.discoveryAccount.collectAsStateWithLifecycle(null)
-    val term = query.trim()
-    val request = owner?.takeIf { status.live && publicEnabled && category != "Messages" && term.isNotEmpty() }
-        ?.let { PublicDiscoveryRequest(it, status.session, term) }
-    val latestRequest by rememberUpdatedState(request)
-    val discovery by remember(viewModel) { viewModel.publicMatches(snapshotFlow { latestRequest }) }
-        .collectAsStateWithLifecycle(PublicDiscoveryState())
-    val current = discovery.takeIf { request != null && it.request == request }
-    val remote = (current?.result as? CoreResult.Success)?.value.orEmpty()
-    val matches = remember(chats, term, filter, remote) {
-        val local = chats.filter { it.title.contains(term.removePrefix("@"), true) && filter.shows(it.kind) }
-        val localById = chats.associateBy(Chat::id)
-        val public = remote.mapNotNull { item ->
-            val chat = (item.chat.providerData as? TelegramChatData)?.value ?: return@mapNotNull null
-            (localById[chat.id] ?: chat).takeIf { filter.shows(it.kind) }?.let { it.id to (it to item) }
-        }.toMap()
-        mergePublicDiscoveryRows(local, public.values.map { it.first }, Chat::id) to public
-    }
-    val (matchingChats, publicById) = matches
-    val matchingMessages = remember(messages, query, category) {
-        if (category == "All" || category == "Messages") messages.filter { matchesSearchMessage(it, query) }
-        else emptyList()
-    }
-    SearchChoices(ChatSearchChoices, category, equalWidth = true) {
-        if (category != it) {
-            if (haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            listState.requestScrollToItem(0)
-            savedCategory = it
-        }
-    }
-    LazyColumn(Modifier.fillMaxSize().testTag("search_results"), state = listState, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        if (query.isBlank()) {
-            if (recents.isNotEmpty()) {
-                item {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Recent searches", Modifier.weight(1f), color = DefaultDesign.colors.secondary,
-                            style = MaterialTheme.typography.labelLarge)
-                        Text("Clear", Modifier.clickable(role = Role.Button, onClickLabel = "Clear recent searches",
-                            onClick = viewModel::clearRecent).padding(12.dp),
-                            color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelLarge)
-                    }
+    LaunchedEffect(term, category, status.session) { listState.scrollToItem(0) }
+    if (term.isEmpty()) {
+        val recent by viewModel.recents.collectAsStateWithLifecycle()
+        LazyColumn(Modifier.fillMaxSize().testTag("search_results"), state = listState,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
+            item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Recent searches", Modifier.weight(1f), color = DefaultDesign.colors.text,
+                        style = MaterialTheme.typography.titleSmall)
+                    if (recent.isNotEmpty()) Text("Clear", Modifier.clickable(role = Role.Button,
+                        onClickLabel = "Clear recent searches", onClick = viewModel::clearRecent).padding(12.dp),
+                        color = DefaultDesign.colors.accent, style = MaterialTheme.typography.labelLarge)
                 }
-                items(recents, key = { "recent:$it" }, contentType = { "recent_search" }) { recent ->
-                    SearchResultRow(recent, "", MaterialSymbols.Search) {
-                        listState.requestScrollToItem(0)
-                        viewModel.query(SearchScope.Chats, recent)
+            }
+            if (recent.isEmpty()) item { SearchCaption("No recent searches") }
+            items(recent, key = { it }) { value ->
+                Row(Modifier.fillMaxWidth().animateItem(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f).heightIn(min = 52.dp).clickable {
+                        viewModel.rememberQuery(value)
+                        viewModel.query(SearchScope.Chats, value)
+                    }, verticalAlignment = Alignment.CenterVertically) {
+                        Icon(MaterialSymbols.Schedule, null, Modifier.size(20.dp), tint = DefaultDesign.colors.secondary)
+                        Text(value, Modifier.padding(start = 16.dp), color = DefaultDesign.colors.text,
+                            style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    DefaultIconControl(MaterialSymbols.Close, "Remove $value", { viewModel.removeRecent(value) }, quiet = true)
                 }
             }
         }
-        items(matchingChats, key = { "chat:${it.id}" }, contentType = { "search_chat" }) { chat ->
-            val hit = publicById[chat.id]?.second
+        return
+    }
+    key(status.session, term, category) {
+        GlobalResults(viewModel, term, category, listState, enabled, onOpen, onMusic, onDiscovered, onMessage)
+    }
+}
+
+@Composable
+private fun GlobalResults(
+    vm: SearchViewModel, term: String, category: GlobalCategory, listState: LazyListState,
+    enabled: Boolean, onOpen: (Long) -> Unit, onMusic: () -> Unit, onDiscovered: (Chat) -> Unit,
+    onMessage: (Chat, Long) -> Unit,
+) {
+    val chats by vm.chats.collectAsStateWithLifecycle()
+    val messages by vm.messages.collectAsStateWithLifecycle()
+    val status by vm.status.collectAsStateWithLifecycle()
+    val session = status.session
+    val owner by vm.discoveryAccount.collectAsStateWithLifecycle(null)
+    val source = vm.telegramContacts
+    val publicRequest = owner?.takeIf { enabled && status.live && category.searchesChats }
+        ?.let { PublicDiscoveryRequest(it, session, term) }
+    val discovery by remember(publicRequest) { vm.publicMatches(flowOf(publicRequest)) }
+        .collectAsStateWithLifecycle(PublicDiscoveryState())
+    val current = discovery.takeIf { publicRequest != null && it.request == publicRequest }
+    val remote = (current?.result as? CoreResult.Success)?.value.orEmpty()
+    val byId = remember(chats) { chats.associateBy(Chat::id) }
+    val public = remember(remote, byId) {
+        remote.mapNotNull { item ->
+            val chat = (item.chat.providerData as? TelegramChatData)?.value ?: return@mapNotNull null
+            (byId[chat.id] ?: chat).takeIf { category.accepts(it.kind) }?.let { it.id to (it to item) }
+        }.toMap()
+    }
+    val matchingChats = remember(chats, public) {
+        val name = term.removePrefix("@")
+        val local = if (!category.searchesChats || name.isBlank()) emptyList() else
+            chats.filter { category.accepts(it.kind) && it.title.contains(name, true) }
+        mergePublicDiscoveryRows(local, public.values.map { it.first }, Chat::id)
+    }
+    val wantMusic = category == GlobalCategory.All || category == GlobalCategory.Music
+    val player = LocalMusicViewModel.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { vm.refreshMusic() }
+    val library = if (wantMusic) vm.library.collectAsStateWithLifecycle().value else MusicLibrary()
+    val media = LocalMediaViewModel.current
+    val downloads by remember(media, category) {
+        if (!category.searchesMessages) return@remember flowOf(emptyList<com.vector.core.media.MediaItem>())
+        media?.state?.map { state ->
+            if (state.authenticated) state.downloads.map { it.item } else emptyList()
+        }?.distinctUntilChanged() ?: flowOf(emptyList())
+    }.collectAsStateWithLifecycle(emptyList())
+    val songs by produceState<List<LocalSong>>(emptyList(), library, wantMusic) {
+        if (wantMusic) value = withContext(Dispatchers.Default) {
+            val matchingLists = library.playlists.filter { it.name.contains(term, true) }.flatMap { it.keys }.toSet()
+            (filterMusic(library.songs, term) + library.songs.filter { it.key in matchingLists }).distinctBy { it.key }
+        }
+    }
+    val localRows by produceState<List<Message>>(emptyList(), messages, downloads) {
+        if (category.searchesMessages) value = withContext(Dispatchers.Default) {
+            val files = downloads.map { item ->
+                Message(item.messageId, item.chatId, "", "", Delivery.Received, media = item.media)
+            }
+            (messages + files).distinctBy { it.chatId to it.id }.filter {
+                category.includes(it) && matchesSearchMessage(it, term)
+            }
+        }
+    }
+    val online = enabled && status.live && category.searchesMessages && source?.available == true
+    var rows by remember { mutableStateOf(emptyList<Message>()) }
+    var cursor by remember { mutableStateOf("") }
+    var more by remember { mutableStateOf(true) }
+    var loading by remember { mutableStateOf(online) }
+    var failed by remember { mutableStateOf(false) }
+    var batch by remember { mutableIntStateOf(0) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    fun valid() = vm.status.value.session == session && vm.chatQuery.value.trim() == term
+    LaunchedEffect(online, batch) {
+        if (!online || source == null || !more) return@LaunchedEffect
+        loading = true
+        failed = false
+        try {
+            if (batch == 0) delay(290)
+            if (!valid()) return@LaunchedEffect
+            val page = withContext(Dispatchers.IO) { source.globalMessages(term, category, cursor) }
+            ensureActive()
+            if (valid()) {
+                rows = rows + page.rows
+                cursor = page.next
+                more = cursor.isNotEmpty()
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            failed = true
+        } finally { loading = false }
+    }
+    val matches = remember(localRows, rows, songs) {
+        val playable = songs.mapNotNull { song -> song.telegram?.let { it.chatId to it.messageId } }.toSet()
+        (rows + localRows).distinctBy { it.chatId to it.id }.filterNot { (it.chatId to it.id) in playable }
+    }
+    fun openHit(hit: Message) {
+        if (!valid()) return
+        vm.rememberQuery(term)
+        scope.launch {
+            val chat = byId[hit.chatId] ?: try { source?.searchChat(hit.chatId) }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { null }
+            if (valid()) {
+                if (chat != null) onMessage(chat, hit.id) else notice = "This chat is unavailable."
+            }
+        }
+    }
+    val searchPeople = enabled && status.live && source?.available == true &&
+        category.accepts(ChatKind.Contact) && term.any { it.isLetter() }
+    var people by remember { mutableStateOf(emptyList<SearchContact>()) }
+    var findingPeople by remember { mutableStateOf(searchPeople) }
+    LaunchedEffect(searchPeople) {
+        if (!searchPeople || source == null) return@LaunchedEffect
+        findingPeople = true
+        try {
+            delay(290)
+            if (valid()) {
+                val found = withContext(Dispatchers.IO) { source.find(term) }
+                if (valid()) people = found
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            notice = "Contact search is unavailable."
+        } finally { findingPeople = false }
+    }
+    val extraPeople = remember(people, matchingChats) {
+        val known = matchingChats.flatMap { listOfNotNull(it.id, it.userId) }.toSet()
+        people.filter { it.userId != null && it.userId !in known }.distinctBy { it.userId }
+    }
+    val pending = findingPeople || (publicRequest != null && (current == null || current.loading))
+    val error = (current?.result as? CoreResult.Failure)?.error?.takeUnless {
+        it == ProviderError.InvalidIdentity && !term.startsWith("@") && !term.startsWith("t.me/")
+    }
+    LazyColumn(Modifier.fillMaxSize().testTag("search_results"), state = listState,
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (matchingChats.isNotEmpty() || extraPeople.isNotEmpty()) item { SearchCaption(if (category == GlobalCategory.All) "People, groups and channels" else category.name) }
+        items(matchingChats, key = { "chat:${it.id}" }) { chat ->
+            val hit = if (chat.id in byId) null else public[chat.id]?.second
             val label = if (chat.kind == ChatKind.Contact) "Person" else chat.kind.name
             val detail = hit?.username?.let { "@$it" } ?: chat.preview
             SearchResultRow(chat.title, listOf(label, detail).filter(String::isNotBlank).joinToString(" · "),
                 avatar = chat.title, avatarPhoto = chat.photo, avatarId = chat.userId ?: chat.id, avatarUser = chat.userId != null) {
-                if (hit == null || request != null && viewModel.isCurrent(request)) {
-                    viewModel.rememberQuery(query)
+                if (valid() && (hit == null || publicRequest != null && vm.isCurrent(publicRequest))) {
+                    vm.rememberQuery(term)
                     if (hit == null) onOpen(chat.id) else onDiscovered(chat)
                 }
             }
         }
-        items(matchingMessages, key = { "message:${it.chatId}:${it.id}" }, contentType = { "search_message" }) { message ->
-            val title = message.text.ifBlank {
-                message.attachment?.name ?: message.media?.name?.takeIf(String::isNotBlank)
-                    ?: message.linkPreview?.url ?: "Attachment"
+        items(extraPeople, key = { it.key }) { person ->
+            val id = person.userId ?: return@items
+            SearchResultRow(person.name, person.username?.let { "@$it" } ?: "Contact",
+                avatar = person.name, avatarPhoto = person.photo, avatarId = id, avatarUser = true) {
+                if (valid() && source != null) scope.launch {
+                    try {
+                        val created = source.open(id)
+                        if (valid()) {
+                            vm.rememberQuery(term)
+                            onDiscovered(created.chat)
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (_: Exception) { notice = "Could not open this contact." }
+                }
             }
-            SearchResultRow(title, chats.find { it.id == message.chatId }?.title.orEmpty(), VectorIcons.Chat) { viewModel.rememberQuery(query); onOpen(message.chatId) }
         }
-        val error = (current?.result as? CoreResult.Failure)?.error
-        if (request != null && (current == null || current.loading)) item { SearchCaption("Searching public chats…") }
-        else if (error != null) item { SearchCaption(when (error) {
+        if (category == GlobalCategory.Music && !library.permission) item {
+            DefaultAction("Allow device audio access", { permission.launch(MusicLibraryRepository.permission) }, Modifier)
+        }
+        if (songs.isNotEmpty()) item { SearchCaption("Music") }
+        items(songs, key = { "song:${it.key}" }) { song ->
+            SearchResultRow(song.title, "${song.artist} · ${song.album}", VectorIcons.Music) {
+                if (player != null && valid()) {
+                    vm.rememberQuery(term)
+                    player.play(songs, song.key)
+                    onMusic()
+                } else notice = "Music playback is unavailable."
+            }
+        }
+        if (matches.isNotEmpty()) item { SearchCaption(if (category == GlobalCategory.All) "Messages and shared content" else category.name) }
+        items(matches, key = { "message:${it.chatId}:${it.id}" }) { message ->
+            val kind = message.searchCategory()
+            val title = message.media?.name?.takeIf { it.isNotBlank() } ?: message.attachment?.name ?:
+                message.text.ifBlank { message.linkPreview?.url ?: kind.name }
+            val detail = listOfNotNull(byId[message.chatId]?.title, message.time.takeIf { it.isNotBlank() }, kind.name)
+            SearchResultRow(title, detail.joinToString(" · "), kind.icon()) { openHit(message) }
+        }
+        if (loading || pending) item { SearchCaption("Searching…") }
+        if (online && more && !loading) item {
+            DefaultAction(if (failed) "Retry message search" else "Load more results", { batch++ }, Modifier)
+        }
+        notice?.let { item { SearchCaption(it) } }
+        if (error != null) item { SearchCaption(when (error) {
             ProviderError.InvalidIdentity -> "Enter a valid public username or t.me link."
             ProviderError.NetworkUnavailable -> "Public search is unavailable offline."
             ProviderError.RateLimited -> "Telegram limited public search. Try again shortly."
             ProviderError.AccountUnavailable, ProviderError.AuthenticationRequired -> "Public search requires an active account."
             else -> "Public search could not finish. Try again shortly."
         }) }
-        else if (matchingChats.isEmpty() && matchingMessages.isEmpty()) item {
-            SearchCaption(if (query.isNotBlank()) "No results" else when (category) {
-                "Messages" -> "Enter a search term"
-                "Groups" -> "No groups"
-                "People" -> "No people"
-                else -> "No conversations"
-            })
-        }
+        if (!loading && !pending && !failed && error == null && matchingChats.isEmpty() && extraPeople.isEmpty() && matches.isEmpty() && songs.isEmpty())
+            item { SearchCaption("No results") }
     }
 }
 
-@Composable
-private fun MusicSearchResults(viewModel: SearchViewModel, query: String, listState: LazyListState, onMusic: () -> Unit) {
-    val library by viewModel.library.collectAsStateWithLifecycle()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { viewModel.refreshMusic() }
-    DisposableEffect(lifecycle) {
-        val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshMusic() }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
-    }
-    var category by rememberSaveable { mutableStateOf("Songs") }
-    var collection by rememberSaveable { mutableStateOf<String?>(null) }
-    var openError by remember { mutableStateOf<String?>(null) }
-    SearchChoices(listOf("Songs", "Albums", "Artists", "Playlists", "Recently played", "Recently added", "Telegram music"), category) {
-        if (category != it || collection != null) {
-            listState.requestScrollToItem(0)
-            category = it
-            collection = null
-        }
-    }
-    val filter = remember { kotlinx.coroutines.flow.MutableStateFlow(com.vector.messenger.feature.music.MusicFilter(category)) }
-    LaunchedEffect(query, category, collection) { filter.value = com.vector.messenger.feature.music.MusicFilter(category, collection, query) }
-    val matches by remember(viewModel, filter) { viewModel.musicMatches(filter) }.collectAsStateWithLifecycle(initialValue = emptyList<LocalSong>() to emptyList<Pair<String, String>>())
-    val songs = matches.first
-    val names = matches.second
-    val musicPlayer = com.vector.messenger.feature.music.LocalMusicViewModel.current
-    LazyColumn(Modifier.fillMaxSize().testTag("music_results"), state = listState, contentPadding = PaddingValues(horizontal = 20.dp, vertical = 6.dp)) {
-        if (!library.permission) item {
-            Text("Allow audio access to search your device library.", color = DefaultDesign.colors.secondary, modifier = Modifier.padding(vertical = 12.dp))
-            DefaultAction("Allow audio access", { permission.launch(MusicLibraryRepository.permission) }, Modifier)
-        }
-        library.error?.let { item { SearchCaption(it) } }
-        openError?.let { item { SearchCaption(it) } }
-        if (collection != null) item { DefaultAction("All ${category.lowercase()}", { collection = null }, Modifier, icon = MaterialSymbols.ArrowBack) }
-        if (collection == null && category in listOf("Albums", "Artists", "Playlists")) {
-            items(names, key = { "collection:${it.first}" }, contentType = { "search_collection" }) { (id, name) -> SearchResultRow(name, category.dropLast(1), VectorIcons.Music) { collection = id } }
-            if (names.isEmpty()) item { SearchCaption("No ${category.lowercase()} found") }
-        } else {
-            items(songs, key = { it.key }, contentType = { "search_song" }) { song -> SearchResultRow(song.title, "${song.artist} · ${song.album}", VectorIcons.Music) {
-                if (musicPlayer != null) {
-                    onMusic()
-                    musicPlayer.play(songs, song.key)
-                } else openError = "Open the Music module to play this track."
-            } }
-            if (library.permission && songs.isEmpty()) item { SearchCaption(when (category) {
-                "Recently played" -> "No music played in Default yet."
-                "Telegram music" -> "No eligible completed Telegram audio downloads."
-                else -> "No local songs found"
-            }) }
-        }
-    }
+private fun Message.searchCategory() = when {
+    GlobalCategory.Music.includes(this) -> GlobalCategory.Music
+    GlobalCategory.Voice.includes(this) -> GlobalCategory.Voice
+    GlobalCategory.Files.includes(this) -> GlobalCategory.Files
+    GlobalCategory.Media.includes(this) -> GlobalCategory.Media
+    GlobalCategory.Links.includes(this) -> GlobalCategory.Links
+    else -> GlobalCategory.Messages
 }
 
 @Composable
-private fun SearchCaption(text: String) { Text(text, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = DefaultDesign.rowGap)) }
-
-@Composable
-private fun SearchChoices(options: List<String>, selected: String, equalWidth: Boolean = false, onSelect: (String) -> Unit) {
-    val scroll = if (equalWidth) Modifier else Modifier.horizontalScroll(rememberScrollState()).excludeModuleGestures()
-    Row(Modifier.fillMaxWidth().then(scroll)
-        .padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        options.forEach { choice ->
-            val width = if (equalWidth) Modifier.weight(1f) else Modifier.width(128.dp)
-            Text(choice, color = if (selected == choice) DefaultDesign.colors.active else DefaultDesign.colors.secondary,
-                style = MaterialTheme.typography.labelLarge, modifier = width.heightIn(min = 48.dp)
-                .background(if (selected == choice) DefaultDesign.colors.raised else androidx.compose.ui.graphics.Color.Transparent,
-                    DefaultDesign.controlShape)
-                .semantics { this.selected = selected == choice }.clickable(role = Role.Tab) { onSelect(choice) }
-                .padding(horizontal = if (equalWidth) 2.dp else 10.dp, vertical = 13.dp),
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
-    }
+private fun SearchCaption(text: String) {
+    Text(text, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(vertical = 9.dp))
 }
 
 @Composable
 internal fun SearchResultRow(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector = MaterialSymbols.Person, avatar: String? = null, avatarPhoto: com.vector.core.profile.ProfilePhoto? = null, avatarId: Long = 0, avatarUser: Boolean = false, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick)
         .heightIn(min = 52.dp).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (avatar != null) TelegramAvatar(avatar, avatarPhoto, 40.dp, avatarId, avatarUser)
         else Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(DefaultDesign.iconSize), tint = com.vector.messenger.feature.SettingsIcons.tint(icon)) }

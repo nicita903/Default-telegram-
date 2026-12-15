@@ -5,6 +5,7 @@ import com.vector.core.profile.ProfilePhoto
 import com.vector.messenger.telegram.TdlibAvatarClient
 import com.vector.messenger.telegram.TdlibClientManager
 import com.vector.messenger.telegram.mapTelegramChat
+import com.vector.messenger.telegram.mapTelegramMessage
 import com.vector.messenger.telegram.request
 import com.vector.messenger.feature.media.PhotoUploadStore
 import com.vector.messenger.feature.media.AvatarCropArea
@@ -56,6 +57,26 @@ class SearchTelegramContacts @Inject constructor(
         val result = avatars.call(request(type, *fields), s.account)
         checkCurrent(s)
         return result
+    }
+
+    internal suspend fun globalMessages(term: String, category: GlobalCategory, offset: String): MessagePage {
+        require(term.isNotBlank() && category.searchesMessages)
+        val active = session()
+        val filter = category.telegramFilter?.let { request("searchMessagesFilter$it") }
+        val result = call(active, "searchMessages", "chat_list" to null, "query" to term,
+            "offset" to offset, "limit" to 40, "filter" to filter, "chat_type_filter" to null,
+            "min_date" to 0, "max_date" to 0)
+        val array = result.optJSONArray("messages")
+        val rows = (0 until (array?.length() ?: 0)).mapNotNull { i ->
+            array?.optJSONObject(i)?.let(::mapTelegramMessage)?.takeUnless { it.restricted || it.isService }
+        }
+        checkCurrent(active)
+        return MessagePage(rows, result.optString("next_offset").takeUnless { it == offset }.orEmpty())
+    }
+
+    internal suspend fun searchChat(id: Long): Chat {
+        val active = session()
+        return mapTelegramChat(call(active, "getChat", "chat_id" to id), manager::messagingPhoto).chat
     }
 
     internal suspend fun find(query: String, missing: List<Long> = emptyList()): List<SearchContact> {

@@ -168,8 +168,13 @@ class ContactProfileViewModel @Inject constructor(private val repository: Contac
         return owner
     }
 
-    internal suspend fun stories(chat: Long, active: Boolean, from: Int) =
-        repository.contactStories(directoryAccount(chat), chat, active, from)
+    internal suspend fun stories(chat: Long, active: Boolean, from: Int, stories: TelegramStories): ContactStoryPage {
+        val token = generation
+        val accountId = directoryAccount(chat)
+        val page = repository.contactStories(accountId, chat, active, from, stories::mapContactPost)
+        ensureActiveSession(token, accountId)
+        return page
+    }
 
     internal suspend fun watchStory(chat: Long, id: Int, stories: TelegramStories, show: (TelegramPost) -> Unit) {
         val accountId = directoryAccount(chat)

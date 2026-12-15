@@ -325,7 +325,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     }
     LaunchedEffect(toolRequest) {
         val request = toolRequest?.takeIf { it.chatId == chatId } ?: return@LaunchedEffect
-        if (request.name == "media") mediaSelection = mediaItems.lastOrNull { it.media.kind != MediaKind.Document }?.messageId
+        if (request.name == "searchHit") {
+            if (request.session == status.session) request.anchor?.let { id ->
+                if (status.live) autoScroll.jumpToRemote(id) else autoScroll.jump(id)
+            }
+        } else if (request.name == "media") mediaSelection = mediaItems.lastOrNull { it.media.kind != MediaKind.Document }?.messageId
         else if(request.name=="select") {
             val id=(listState.layoutInfo.visibleItemsInfo.firstOrNull()?.key as? Long)?.takeIf {byId[it]?.isService==false} ?: messages.lastOrNull {!it.isService}?.id
             if(id!=null)enterSelection(id)
@@ -412,6 +416,15 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val personalization = LocalPersonalization.current
     val appearance = LocalAppearance.current
     val wallpaperKey = if (status.live) personalization?.chatAppearanceKey(chatId) else null
+    val entranceMotion = LocalAvatarMotion.current
+    val entranceStrength = VectorMotionSpec.strength(appearance)
+    // Only read progress during drawing. Keep history restoration and scroll offsets untouched.
+    // Keep an interrupted entrance at its last visible phase while navigation fades it out.
+    fun entranceProgress(): Float {
+        val flight = entranceMotion?.flight ?: return 1f
+        if (flight.chat != chatId) return 1f
+        return if (flight.returning) flight.openedFraction else flight.progress.value
+    }
     val historyAlpha = animateFloatAsState(if (status.live && autoScroll.restoring && history.error == null) 0f else 1f,
         ChatMotion.fade(appearance), label = "Restored conversation")
     // Both keyboards share the measured dock. Exclude it from the wallpaper crop
@@ -454,7 +467,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 pickerDismiss++
             }
         }) {
-        LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer { alpha = historyAlpha.value }.conversationMessageDissolve().testTag("message_list"),
+        LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer {
+            val reveal = flightPhase(entranceProgress(), .04f, .86f)
+            alpha = historyAlpha.value * reveal
+            translationY = 13.dp.toPx() * entranceStrength * (1f - reveal)
+        }.conversationMessageDissolve().testTag("message_list"),
             contentPadding = chatPadding) {
             itemsIndexed(rows, key = { _, row -> row.newest.id }, contentType = { _, row ->
                 val message = row.newest
@@ -622,7 +639,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         }
         val reply = byId[replyTo]
         val editingMessage = editId
-        Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = it.height }) {
+        Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = it.height }.graphicsLayer {
+            val reveal = flightPhase(entranceProgress(), .18f, .98f)
+            alpha = reveal
+            translationY = 16.dp.toPx() * entranceStrength * (1f - reveal)
+        }) {
         SelectionBottomHost(selection.active,toolbar={ready ->
             val count=selection.count
             SelectionToolbar(ready,status.live && viewModel.expressions!=null && count>0 && selection.ids().all {byId[it]?.localCopy==false},

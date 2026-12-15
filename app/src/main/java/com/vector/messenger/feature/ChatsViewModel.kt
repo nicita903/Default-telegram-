@@ -238,10 +238,13 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
             }
         }
     }
-    data class ChatTool(val chatId: Long, val name: String)
+    data class ChatTool(val chatId: Long, val name: String, val anchor: Long? = null, val session: Long? = null)
     private val toolState = MutableStateFlow<ChatTool?>(null)
     val chatTool = toolState.asStateFlow()
     fun showChatTool(chatId: Long, name: String) { toolState.value = ChatTool(chatId, name) }
+    internal fun showSearchHit(chatId: Long, anchor: Long) {
+        toolState.value = ChatTool(chatId, "searchHit", anchor, status.value.session)
+    }
     fun consumeChatTool(tool: ChatTool) { if (toolState.value == tool) toolState.value = null }
     fun search(value: String) { query.value = value }
     fun filter(value: ChatFilter) { filter.value = value }

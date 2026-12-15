@@ -73,10 +73,14 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
     val canvas = colors.canvas.compositeOver(colors.base.copy(alpha = 1f))
     val settings = LocalAppearance.current
     var closing by remember(chat) { mutableStateOf(false) }
+    val storySource = LocalProfileModuleViewModel.current?.stories
+    val posts = if (directory && storySource != null && state.chat == chat && state.details?.user != null)
+        rememberDirectoryPosts(chat, vm, storySource) else null
+    val protectedPosts = posts?.entries?.any { it.post?.protected == true } == true
     val shared = nameOrigin != null && VectorMotionSpec.strength(settings) > 0f
     val dismiss: () -> Unit = { if (shared) closing = true else onClose() }
     Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy(state.chat != chat || state.details?.protectedContent != false))) {
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy(protectedPosts || state.chat != chat || state.details?.protectedContent != false))) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(window, canvas, settings.reducedMotion, settings.intensity, nameOrigin) {
             window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (shared) android.graphics.Color.TRANSPARENT else canvas.toArgb()))
@@ -87,7 +91,7 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
         ContactNameTransition(nameOrigin, closing, onClose) {
             ContactProfileContent(chat, state, presence, media, canvas, dismiss, onSearch, vm::mute, vm::refresh, vm::load,
                 onMembership = vm::channelMembership, onDiscussion = onDiscussion,
-                onMessage = onMessage, directory = directory, conversation = conversation, chatModel = chatModel)
+                onMessage = onMessage, directory = directory, conversation = conversation, chatModel = chatModel, posts = posts)
         }
     }
 }
@@ -98,7 +102,7 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
     onRefresh: () -> Unit, onLoad: (SharedCategory, Boolean) -> Unit, pagerState: PagerState? = null,
     listStates: List<LazyListState>? = null, onMembership: ((Boolean) -> Unit)? = null, onDiscussion: ((Long) -> Unit)? = null,
     onMessage: () -> Unit = onClose, directory: Boolean = false, conversation: Chat? = null,
-    chatModel: ChatsViewModel? = null) {
+    chatModel: ChatsViewModel? = null, posts: DirectoryPosts? = null) {
     val pager = pagerState ?: rememberPagerState { SharedCategory.entries.size }
     val scrolls = listStates ?: remember { List(SharedCategory.entries.size) { LazyListState() } }
     val scope = rememberCoroutineScope()
@@ -134,14 +138,18 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
                 if (detail?.user != null) ContactPresence(presence,
                     if (portrait.photo != null) Color.White else DefaultDesign.colors.secondary)
             },
-            hasPages = !directory,
+            hasPages = !directory || posts?.entries?.isNotEmpty() == true,
             header = { height, rounding ->
-                ContactProfileHeader(portrait, height, rounding, detail, presence, state.loading, state.busy, state.error,
-                    onMessage, onMute, onRefresh, onMembership?.let { action -> { action(true) } }, directory)
+                Column {
+                    ContactProfileHeader(portrait, height, rounding, detail, presence, state.loading, state.busy, state.error,
+                        onMessage, onMute, onRefresh, onMembership?.let { action -> { action(true) } }, directory)
+                    if (directory && posts != null && posts.entries.isEmpty()) DirectoryPostStatus(posts)
+                }
             },
             categories = { if (!directory) ContactCategories(pager, canvas, ::category) },
             pages = {
-                if (!directory) ContactSharedContent(pager, scrolls, state.pages, detail?.protectedContent ?: true, media,
+                if (directory && posts != null && posts.entries.isNotEmpty()) DirectoryPostGrid(posts)
+                else if (!directory) ContactSharedContent(pager, scrolls, state.pages, detail?.protectedContent ?: true, media,
                     ::category, { entry, category -> viewerCategory = category.name; selected = entry.message.id }, load)
             })
         val clipboard = LocalClipboardManager.current

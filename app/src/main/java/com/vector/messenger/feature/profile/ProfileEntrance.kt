@@ -15,6 +15,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 import com.vector.messenger.design.AvatarFrame
+import com.vector.messenger.design.flightPhase
+import com.vector.messenger.design.sheetRemaining
 
 internal val LocalProfileEntrance = compositionLocalOf<ProfileEntrance?> { null }
 
@@ -37,7 +39,7 @@ internal class ProfileEntrance(val source: AvatarFrame?, val progress: () -> Flo
                     val width = start.width + (size.width - start.width) * t
                     val height = start.height + (size.height - start.height) * t
                     val factor = maxOf(width / size.width, height / size.height)
-                    val radius = minOf(width, height) * .5f * (1f - t) * (1f - t)
+                    val radius = minOf(width, height) * .5f * (1f - flightPhase(t, 0f, .91f))
                     mask.reset()
                     mask.addRoundRect(RoundRect(Rect(center - Offset(width / 2f, height / 2f),
                         Size(width, height)), CornerRadius(radius)))
@@ -57,23 +59,22 @@ internal class ProfileEntrance(val source: AvatarFrame?, val progress: () -> Flo
         .graphicsLayer { alpha = if (progress() >= 1f) 1f else 0f }
 
     fun backdrop(canvas: Color): Modifier = Modifier.drawBehind {
-        val t = (progress() / .82f).coerceIn(0f, 1f)
-        drawRect(canvas, alpha = t * t * (3f - 2f * t))
+        drawRect(canvas, alpha = flightPhase(progress(), 0f, .76f))
     }
 
     // Draw the sheet from below the viewport without moving the measured name destination.
     fun sheet(photoSpace: androidx.compose.ui.unit.Dp): Modifier = Modifier.drawWithContent {
-        val t = ((progress() - .06f) / .94f).coerceIn(0f, 1f)
-        translate(top = (size.height - photoSpace.toPx()).coerceAtLeast(0f) * (1f - t)) { this@drawWithContent.drawContent() }
+        val remaining = sheetRemaining(progress())
+        translate(top = (size.height - photoSpace.toPx()).coerceAtLeast(0f) * remaining) { this@drawWithContent.drawContent() }
     }
 
     fun rise(): Modifier = Modifier.graphicsLayer {
-        val t = ((progress() - .14f) / .86f).coerceIn(0f, 1f)
+        val t = flightPhase(progress(), .32f, .98f)
         translationY = 12.dp.toPx() * (1f - t)
         alpha = t
     }
 
     fun controls(): Modifier = Modifier.graphicsLayer {
-        alpha = ((progress() - .4f) / .6f).coerceIn(0f, 1f)
+        alpha = flightPhase(progress(), .34f, .91f)
     }
 }

@@ -5,7 +5,8 @@ import androidx.compose.animation.*
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
 import com.vector.messenger.design.AvatarFlight
-import com.vector.messenger.design.TravelEase
+import com.vector.messenger.design.FlightEase
+import com.vector.messenger.design.flightPhase
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.background
@@ -143,6 +144,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val appearance = LocalAppearance.current
     fun openSearch(fromPull: Boolean = false) {
         if (!fromPull) searchPull.sharedIcon = false
+        if (!searchOpen) search.query(SearchScope.Chats, "")
         searchMotion.armSearch()
         searchScopeName = SearchScope.Chats.name
         searchOpen = true
@@ -300,7 +302,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             modifier = Modifier.graphicsLayer {
                                 val flight = avatarMotion.flight
                                 if (flight != null && conversation != flight.returning) {
-                                    alpha = (flight.progress.value * 1.65f).coerceIn(0f, 1f)
+                                    alpha = flightPhase(flight.progress.value, 0f, .64f)
                                 } else alpha = 1f
                             },
                             conversationNameModifier = Modifier.graphicsLayer {
@@ -508,6 +510,11 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         SearchOverlay(searchVisible, searchVisible && !menu && !floatingInterface,
             search, searchScope, { searchScopeName = it.name }, ::closeSearch,
             onOpen = ::startConversation,
+            onMessage = { chat, id ->
+                chats.rememberSearchedChat(chat)
+                chats.showSearchHit(chat.id, id)
+                startConversation(chat.id)
+            },
             onCreated = { chat, notice ->
                 chats.rememberSearchedChat(chat)
                 startConversation(chat.id)
@@ -571,7 +578,10 @@ private fun VectorNavigationHost(
 ) {
     val appearance = LocalAppearance.current
     val inset by rememberUpdatedState(listInset)
-    val timing by rememberUpdatedState(VectorMotionSpec.duration(360, appearance))
+    val timing by rememberUpdatedState(VectorMotionSpec.duration(365, appearance))
+    val exitTiming by rememberUpdatedState(VectorMotionSpec.duration(290, appearance))
+    val fadeTiming by rememberUpdatedState(VectorMotionSpec.duration(235, appearance))
+    val amount by rememberUpdatedState(VectorMotionSpec.strength(appearance))
     NavHost(navController = nav, startDestination = module.name,
         enterTransition = { VectorMotionSpec.screenEnter(appearance) }, exitTransition = { VectorMotionSpec.screenExit(appearance) },
         popEnterTransition = { VectorMotionSpec.screenEnter(appearance, backwards = true) },
@@ -579,8 +589,8 @@ private fun VectorNavigationHost(
         when (module) {
             AppModule.Chats, AppModule.Contacts -> {
                 composable(module.name,
-                    exitTransition = { fadeOut(tween(timing, easing = TravelEase)) },
-                    popEnterTransition = { fadeIn(tween(timing, easing = TravelEase)) }
+                    exitTransition = { fadeOut(tween(fadeTiming, easing = FlightEase)) },
+                    popEnterTransition = { fadeIn(tween(exitTiming, easing = FlightEase)) }
                 ) {
                     var lastTop by remember { mutableStateOf(0.dp) }
                     val top = inset ?: lastTop
@@ -597,14 +607,16 @@ private fun VectorNavigationHost(
                 composable(Routes.Conversation,
                     arguments = listOf(navArgument("chatId") { type = NavType.LongType }),
                     enterTransition = {
-                        fadeIn(tween(timing, easing = TravelEase)) +
-                            scaleIn(tween(timing, easing = TravelEase),
-                                initialScale = 1f - .026f * VectorMotionSpec.strength(appearance))
+                        fadeIn(tween(fadeTiming, easing = FlightEase)) +
+                            scaleIn(tween(timing, easing = FlightEase),
+                                initialScale = 1f - .018f * amount,
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.18f, .08f))
                     },
                     popExitTransition = {
-                        fadeOut(tween(timing, easing = TravelEase)) +
-                            scaleOut(tween(timing, easing = TravelEase),
-                                targetScale = 1f - .026f * VectorMotionSpec.strength(appearance))
+                        fadeOut(tween(exitTiming, easing = FlightEase)) +
+                            scaleOut(tween(exitTiming, easing = FlightEase),
+                                targetScale = 1f - .018f * amount,
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.18f, .08f))
                     },
                     popEnterTransition = { VectorMotionSpec.screenEnter(appearance, backwards = true) }
                 ) { entry ->

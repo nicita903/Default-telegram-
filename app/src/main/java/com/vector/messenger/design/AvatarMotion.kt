@@ -16,6 +16,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalDensity
 import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.profile.nameScreenBounds
 import kotlinx.coroutines.flow.first
@@ -33,11 +34,18 @@ internal class AvatarAnchor {
 
 internal val TravelEase = CubicBezierEasing(.32f, 0f, .18f, 1f)
 
-internal class AvatarFlight(val chat: Long, val source: AvatarFrame, val returning: Boolean = false) {
+internal val FlightEase = CubicBezierEasing(.24f, .06f, .18f, 1f)
+
+internal class AvatarFlight(
+    val chat: Long, val source: AvatarFrame, val returning: Boolean = false,
+    val openedFraction: Float = 1f,
+) {
     val progress = Animatable(0f)
     // Keep the last rendered position for Back during a flight without recomposing the list.
     var rendered = source.bounds
-    fun reverse() = AvatarFlight(chat, AvatarFrame(rendered, source.image, source.name, source.owner), returning = true)
+    var renderedFraction = 0f
+    fun reverse() = AvatarFlight(chat, AvatarFrame(rendered, source.image, source.name, source.owner),
+        returning = true, openedFraction = renderedFraction)
 }
 
 internal class AvatarMotion {
@@ -84,9 +92,9 @@ internal fun Modifier.conversationTitleEntrance(): Modifier {
     val motion = LocalAvatarMotion.current ?: return this
     return graphicsLayer {
         val t = motion.flight?.takeUnless { it.returning }?.progress?.value ?: 1f
-        val show = (t / .86f).coerceIn(0f, 1f)
+        val show = flightPhase(t, .08f, .85f)
         alpha = show
-        translationY = 7.dp.toPx() * (1f - show)
+        translationY = 4.dp.toPx() * (1f - show)
     }
 }
 
@@ -101,7 +109,9 @@ internal fun AvatarReplica(frame: AvatarFrame, modifier: Modifier) {
 @Composable
 internal fun AvatarOverlay(motion: AvatarMotion, header: AvatarAnchor, currentChat: Long?) {
     val active = motion.flight ?: return
-    val duration = VectorMotionSpec.duration(if (active.returning) 340 else 420, LocalAppearance.current)
+    val settings = LocalAppearance.current
+    val density = LocalDensity.current.density
+    val strength = VectorMotionSpec.strength(settings)
     var root by remember { mutableStateOf<Offset?>(null) }
     // Navigation can publish its destination one frame after the row click.
     val destination by rememberUpdatedState(currentChat)
@@ -111,13 +121,17 @@ internal fun AvatarOverlay(motion: AvatarMotion, header: AvatarAnchor, currentCh
         !active.returning && destination == active.chat -> anchor.bounds
         else -> null
     }
-    LaunchedEffect(active, duration) {
+    LaunchedEffect(active, settings.speed, strength) {
         try {
-            val ready = withTimeoutOrNull(if (active.returning) 96L else 450L) {
+            val ready = withTimeoutOrNull(if (active.returning) 130L else 240L) {
                 snapshotFlow { target() != null && root != null }.first { it }
             }
             if (ready == true) {
-                active.progress.animateTo(1f, tween(duration, easing = TravelEase))
+                val end = target() ?: return@LaunchedEffect
+                val distance = (active.source.bounds.center - end.center).getDistance() / density
+                val millis = flightDuration(distance, active.returning)
+                val duration = VectorMotionSpec.duration((millis * kotlin.math.sqrt(active.openedFraction)).toInt(), settings)
+                active.progress.animateTo(1f, tween(duration, easing = FlightEase))
             }
         } finally {
             if (motion.flight === active) motion.flight = null
@@ -131,13 +145,21 @@ internal fun AvatarOverlay(motion: AvatarMotion, header: AvatarAnchor, currentCh
     Box(Modifier.fillMaxSize().onGloballyPositioned { root = it.nameScreenBounds()?.topLeft }) {
         AvatarReplica(active.source, Modifier.graphicsLayer {
             val from = active.source.bounds
-            val to = target() ?: from
+            val to = target()
+            if (to == null && active.progress.value > 0f) {
+                // A reordered or recycled row must never send the portrait back to its source.
+                alpha = 0f
+                return@graphicsLayer
+            }
+            val end = to ?: from
             val t = active.progress.value
             val base = root ?: Offset.Zero
-            val center = from.center + (to.center - from.center) * t
-            val bend = minOf(10.dp.toPx(), kotlin.math.abs(from.top - to.top) * .025f)
-            val x = center.x + bend * 4f * t * (1f - t)
-            val radius = (from.width + (to.width - from.width) * t) / 2f
+            val center = from.center + (end.center - from.center) * t
+            val bend = minOf(16.dp.toPx(), kotlin.math.abs(from.center.y - end.center.y) * .042f) * strength
+            val x = center.x + bend * active.openedFraction * flightArc(t)
+            val resize = if (active.returning) flightPhase(t, .04f, .84f) else flightPhase(t, .16f, .96f)
+            val radius = (from.width + (end.width - from.width) * resize) / 2f
+            active.renderedFraction = t
             active.rendered = Rect(x - radius, center.y - radius, x + radius, center.y + radius)
             translationX = x - base.x - size.width / 2f
             translationY = center.y - base.y - size.height / 2f
