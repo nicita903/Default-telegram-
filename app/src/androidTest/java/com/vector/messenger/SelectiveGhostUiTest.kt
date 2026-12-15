@@ -10,6 +10,9 @@ import androidx.compose.ui.unit.dp
 import com.vector.messenger.design.DefaultHeader
 import com.vector.messenger.feature.GhostShortcut
 import com.vector.messenger.feature.GhostMenuRow
+import com.vector.messenger.feature.ChatMenuEntry
+import com.vector.messenger.feature.ConversationQuickActions
+import com.vector.messenger.design.MaterialSymbols
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.vector.core.ghost.*
@@ -60,6 +63,25 @@ class SelectiveGhostUiTest {
 
     private fun scrollTo(text: String) {
         compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText(text))
+    }
+
+    @Test fun narrowConversationMenuWrapsAndDispatchesEveryAction() {
+        val labels = listOf("Profile", "Search", "Media", "Mute")
+        val tapped = mutableListOf<String>()
+        compose.setContent {
+            DefaultTheme {
+                Box(Modifier.width(240.dp)) {
+                    ConversationQuickActions(labels.map { label ->
+                        ChatMenuEntry(label, MaterialSymbols.Search) { tapped.add(label) }
+                    }, enabled = true)
+                }
+            }
+        }
+        val first = compose.onNodeWithText("Profile").fetchSemanticsNode().boundsInRoot
+        val second = compose.onNodeWithText("Media").fetchSemanticsNode().boundsInRoot
+        assertTrue(second.top >= first.bottom)
+        labels.forEach { compose.onNodeWithText(it).assertIsDisplayed().performClick() }
+        compose.runOnIdle { assertEquals(labels, tapped) }
     }
 
     @Test fun menuRowShowsScopeAndKeepsLongPressSeparate() {
