@@ -316,7 +316,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                         },
                         trailing = {
                             val chatsRoot = !internalBack && !conversation && displayedModule == AppModule.Chats
-                            if ((chatsRoot || (conversation && contact != null)) && !searchCoversScreen &&
+                            if (chatsRoot && !searchCoversScreen &&
                                 !settingsOpen && !profileOpen) {
                                 val privacy by preferences.ghostState.collectAsStateWithLifecycle()
                                 if (privacy.authenticated) {
@@ -347,7 +347,25 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             else if (conversation && contact != null) {
                                 if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact)
                                     contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
-                                com.vector.messenger.feature.ConversationOptions(contact, chats, onProfile = { contactProfileChat = contact.id })
+                                com.vector.messenger.feature.ConversationOptions(
+                                    contact, chats, onProfile = { contactProfileChat = contact.id },
+                                    ghostMenu = { working, dismiss ->
+                                        val privacy by preferences.ghostState.collectAsStateWithLifecycle()
+                                        if (privacy.authenticated) {
+                                            GhostMenuRow(
+                                                active = privacy.globalEnabled == true,
+                                                editable = privacy.initialized && !privacy.busy && !working,
+                                                toggle = { preferences.ghostEnabled(privacy.globalEnabled != true) },
+                                                settings = {
+                                                    if (!working) {
+                                                        dismiss()
+                                                        openSettings(SettingsRoutes.category("tg_ghost"), fromMenu = false)
+                                                    }
+                                                },
+                                            )
+                                        }
+                                    },
+                                )
                             }
                             else if (settingsOpen && !settingsSearching) DefaultIconControl(MaterialSymbols.Search, "Search settings", {
                                 nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }

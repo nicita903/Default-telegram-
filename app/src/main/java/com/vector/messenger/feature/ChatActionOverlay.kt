@@ -15,7 +15,10 @@ import org.json.JSONObject
 internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val click: () -> Unit)
 
 @Composable internal fun ChatActionOverlay(visible: Boolean, chat: Chat, vm: ChatsViewModel, dismiss: () -> Unit,
-    extras: List<ChatMenuEntry> = emptyList(), preview: (@Composable () -> Unit)? = null, origin: androidx.compose.ui.geometry.Rect? = null, released: () -> Unit = {}) {
+    extras: List<ChatMenuEntry> = emptyList(), preview: (@Composable () -> Unit)? = null, origin: androidx.compose.ui.geometry.Rect? = null, released: () -> Unit = {},
+    ghostMenu: (@Composable (Boolean, () -> Unit) -> Unit)? = null,
+) {
+    var expanded by remember(chat.id, visible) { mutableStateOf(false) }
     var data by remember(chat.id) { mutableStateOf<ChatContextActions?>(null) }
     var working by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
     var notice by remember(chat.id) { mutableStateOf<String?>(null) }
@@ -59,24 +62,35 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
         }
     }
     DefaultActionOverlay(visible, chat.title, { if (!working) dismiss() }, preview, origin, released) {
+        ghostMenu?.invoke(working, dismiss)
         extras.forEach { entry -> MenuAction(entry.label,entry.icon,enabled=!working) { dismiss();entry.click() } }
         MenuAction(if(chat.pinned)"Unpin" else "Pin",VectorIcons.Pin,enabled=!working) { vm.pin(chat.id);dismiss() }
         data?.let { d ->
             if (vm.contactLibrary != null && chat.id != d.owner) MenuAction(if(d.muted)"Unmute notifications" else "Mute notifications",SettingsIcons.Bell,enabled=!working) { act("mute") }
-            if (d.unread > 0 || d.marked) MenuAction("Mark as read",VectorIcons.Check,enabled=!working) { act("read") }
-            else MenuAction("Mark as unread",VectorIcons.Chat,enabled=!working) { act("unread") }
         }
-        MenuAction(if(chat.archived)"Unarchive" else "Archive",VectorIcons.Download,enabled=!working) { vm.archive(chat.id);dismiss() }
-        data?.let { d ->
-            if(d.deletable) {
-                MenuAction("Clear history",VectorIcons.Refresh,true,!working) { confirm="clear" }
-                MenuAction("Delete conversation",MaterialSymbols.Delete,true,!working) { confirm="delete" }
+        if (ghostMenu != null) {
+            HorizontalDivider(color = DefaultDesign.colors.line)
+            MenuAction(if (expanded) "Fewer actions" else "More actions",
+                if (expanded) MaterialSymbols.KeyboardArrowUp else MaterialSymbols.KeyboardArrowDown,
+                enabled = !working) { expanded = !expanded }
+        }
+        if (ghostMenu == null || expanded) {
+            data?.let { d ->
+                if (d.unread > 0 || d.marked) MenuAction("Mark as read",VectorIcons.Check,enabled=!working) { act("read") }
+                else MenuAction("Mark as unread",VectorIcons.Chat,enabled=!working) { act("unread") }
             }
-            if(d.canLeave)MenuAction("Leave conversation",MaterialSymbols.ArrowBack,true,!working) { confirm="leave" }
-            if (d.canJoin) MenuAction(if (chat.kind == com.vector.core.ChatKind.Channel) "Join channel" else "Join group",
-                VectorIcons.PersonPlus, enabled = !working && notice == null) { act("join") }
-            if(d.user!=null)MenuAction(if(d.blocked)"Unblock" else "Block",SettingsIcons.Lock,enabled=!working) { if(d.blocked)act("unblock") else confirm="block" }
-            if(d.canReport)MenuAction("Report",SettingsIcons.Controls,true,!working) { confirm="report" }
+            MenuAction(if(chat.archived)"Unarchive" else "Archive",VectorIcons.Download,enabled=!working) { vm.archive(chat.id);dismiss() }
+            data?.let { d ->
+                if(d.deletable) {
+                    MenuAction("Clear history",VectorIcons.Refresh,true,!working) { confirm="clear" }
+                    MenuAction("Delete conversation",MaterialSymbols.Delete,true,!working) { confirm="delete" }
+                }
+                if(d.canLeave)MenuAction("Leave conversation",MaterialSymbols.ArrowBack,true,!working) { confirm="leave" }
+                if (d.canJoin) MenuAction(if (chat.kind == com.vector.core.ChatKind.Channel) "Join channel" else "Join group",
+                    VectorIcons.PersonPlus, enabled = !working && notice == null) { act("join") }
+                if(d.user!=null)MenuAction(if(d.blocked)"Unblock" else "Block",SettingsIcons.Lock,enabled=!working) { if(d.blocked)act("unblock") else confirm="block" }
+                if(d.canReport)MenuAction("Report",SettingsIcons.Controls,true,!working) { confirm="report" }
+            }
         }
         if(data==null && client!=null && error==null)Text("Checking Telegram actions…",color=DefaultDesign.colors.secondary)
         error?.let { Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }

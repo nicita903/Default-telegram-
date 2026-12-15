@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.vector.messenger.design.DefaultHeader
 import com.vector.messenger.feature.GhostShortcut
+import com.vector.messenger.feature.GhostMenuRow
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.vector.core.ghost.*
@@ -59,6 +60,19 @@ class SelectiveGhostUiTest {
 
     private fun scrollTo(text: String) {
         compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText(text))
+    }
+
+    @Test fun menuRowShowsScopeAndKeepsLongPressSeparate() {
+        var active by mutableStateOf(false)
+        var opens = 0
+        compose.setContent {
+            DefaultTheme { GhostMenuRow(active, true, { active = !active }, { opens++ }) }
+        }
+        val row = compose.onNodeWithText("All chats")
+        row.assertIsOff().performTouchInput { longClick() }
+        row.assertIsOff().performTouchInput { click() }
+        row.assertIsOn()
+        compose.runOnIdle { assertEquals(1, opens) }
     }
 
     @Test fun shortcutHoldDoesNotToggle() {
