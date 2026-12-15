@@ -146,6 +146,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     com.vector.messenger.telegram.SessionUiTimeline(allChats.isNotEmpty() && displayedModule == AppModule.Chats && !conversation)
     val chatStatus by chats.status.collectAsStateWithLifecycle()
     val messageSelection by chats.selectionHeader.collectAsStateWithLifecycle()
+    var directoryProfile by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
     var contactProfileChat by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
     val searched by chats.searchedChat.collectAsStateWithLifecycle()
     val contact = allChats.find { it.id == entry?.arguments?.getLong("chatId") }
@@ -192,7 +193,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         val target = notificationDestination ?: return@LaunchedEffect
         if (!chatStatus.live) return@LaunchedEffect
         if (notificationHost?.resolveDestination(target) == true) {
-            closeSearch(); contactProfileChat = null; profileOpen = false; settingsOpen = false; transientChats = false; menu = false
+            closeSearch(); directoryProfile = null; contactProfileChat = null; profileOpen = false; settingsOpen = false; transientChats = false; menu = false
             navigation.select(AppModule.Chats)
             val chatNav = controllers.getValue(AppModule.Chats)
             if (chatNav.currentBackStackEntry?.arguments?.getLong("chatId") != target.chat || chatNav.currentBackStackEntry?.destination?.route != Routes.Conversation) {
@@ -265,110 +266,113 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 contentWindowInsets = if (conversation && !searchOwnsInput)
                     WindowInsets.systemBars.union(WindowInsets.displayCutout) else WindowInsets.safeDrawing,
                 snackbarHost = { SnackbarHost(snackbar) },
-                bottomBar = { com.vector.messenger.feature.audio.FloatingAudioPlayer { chatId ->
-                    leaveProfileEditor {
-                    closeSearch(); menu = false; profileOpen = false; settingsOpen = false
-                    if (navigation.module != AppModule.Chats) transientChats = true
-                    chats.open(chatId)
-                    controllers.getValue(AppModule.Chats).navigate(Routes.conversation(chatId)) { launchSingleTop = true }
-                    }
-                } },
                 topBar = {
                     val internalBack = settingsOpen || profileOpen || nav.previousBackStackEntry != null
-                    DefaultHeader(
-                        title = if (profileOpen && route == Routes.ProfileEdit) "EDIT PROFILE"
-                            else if (profileOpen && route == Routes.NewPost) "NEW POST"
-                            else if (profileOpen && route == Routes.Post) "POST"
-                            else if (profileOpen) "PROFILE"
-                            else if (conversation) contact?.title ?: "Conversation"
-                            else if (settingsSearching) "Search settings"
-                            else if (settingsOpen && route == SettingsRoutes.Category) SettingsRoutes.title(settingsSection, entry?.arguments?.getString("focus").orEmpty())
-                            else if (displayedModule == AppModule.Chats) "DEFAULT" else displayedModule.label,
-                        subtitle = if (profileOpen || settingsOpen) "" else if (conversation) { if (chatStatus.live) "Telegram" else "Sample conversation" }
-                            else if (displayedModule == AppModule.Chats) {
-                                if (!chatStatus.live) "Demo chats · not synchronized" else when (chatStatus.connection) {
-                                    com.vector.core.profile.ProfileConnection.Ready -> "Telegram"
-                                    com.vector.core.profile.ProfileConnection.WaitingForNetwork -> "Waiting for network"
-                                    else -> "Connecting to Telegram…"
+                    Column {
+                        DefaultHeader(
+                            title = if (profileOpen && route == Routes.ProfileEdit) "EDIT PROFILE"
+                                else if (profileOpen && route == Routes.NewPost) "NEW POST"
+                                else if (profileOpen && route == Routes.Post) "POST"
+                                else if (profileOpen) "PROFILE"
+                                else if (conversation) contact?.title ?: "Conversation"
+                                else if (settingsSearching) "Search settings"
+                                else if (settingsOpen && route == SettingsRoutes.Category) SettingsRoutes.title(settingsSection, entry?.arguments?.getString("focus").orEmpty())
+                                else if (displayedModule == AppModule.Chats) "DEFAULT" else displayedModule.label,
+                            subtitle = if (profileOpen || settingsOpen) "" else if (conversation) { if (chatStatus.live) "Telegram" else "Sample conversation" }
+                                else if (displayedModule == AppModule.Chats) {
+                                    if (!chatStatus.live) "Demo chats · not synchronized" else when (chatStatus.connection) {
+                                        com.vector.core.profile.ProfileConnection.Ready -> "Telegram"
+                                        com.vector.core.profile.ProfileConnection.WaitingForNetwork -> "Waiting for network"
+                                        else -> "Connecting to Telegram…"
+                                    }
+                                } else "",
+                            compactConversation = conversation,
+                            compactModuleSpacing = !settingsOpen && !profileOpen && displayedModule == AppModule.Chats,
+                            selectionCount = messageSelection?.takeIf {conversation && !profileOpen && it.session==chatStatus.session && it.chatId==entry?.arguments?.getLong("chatId")}?.count ?: 0,
+                            onExitSelection = {entry?.arguments?.getLong("chatId")?.let(chats::exitMessageSelection)},
+                            subtitleContent = if (conversation) ({ key(entry?.id, chatStatus.session) { ConversationHeaderStatus(subtitleSource) } }) else null,
+                            avatarName = if (conversation) contact?.title else null,
+                            avatarPhoto = if (conversation) contact?.photo else null,
+                            avatarId = if (conversation) contact?.let { it.userId ?: it.id } ?: 0 else 0,
+                            avatarUser = conversation && contact?.userId != null,
+                            onContact = if (conversation && chatStatus.live && contact != null) ({ contactProfileChat = contact.id }) else null,
+                            // Root controls stay on the edges; nested screens retain their Back action.
+                            leading = {
+                                if (internalBack || searchVisible || conversation) {
+                                    DefaultIconControl(MaterialSymbols.ArrowBack,
+                                        if (settingsOpen) "Back from settings" else if (profileOpen) "Back from profile" else if (searchVisible) "Close search" else if (conversation && displayedModule == AppModule.Contacts) "Back to contacts" else if (conversation) "Back to chats" else "Back within module",
+                                        { if (settingsOpen) settingsBack() else if (searchVisible) searchBack() else if (profileOpen) profileBack() else nav.popBackStack() },
+                                        Modifier.excludeModuleGestures(), quiet = true)
+                                } else {
+                                    DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
+                                        Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
                                 }
-                            } else "",
-                        compactConversation = conversation,
-                        compactModuleSpacing = !settingsOpen && !profileOpen && displayedModule == AppModule.Chats,
-                        selectionCount = messageSelection?.takeIf {conversation && !profileOpen && it.session==chatStatus.session && it.chatId==entry?.arguments?.getLong("chatId")}?.count ?: 0,
-                        onExitSelection = {entry?.arguments?.getLong("chatId")?.let(chats::exitMessageSelection)},
-                        subtitleContent = if (conversation) ({ key(entry?.id, chatStatus.session) { ConversationHeaderStatus(subtitleSource) } }) else null,
-                        avatarName = if (conversation) contact?.title else null,
-                        avatarPhoto = if (conversation) contact?.photo else null,
-                        avatarId = if (conversation) contact?.let { it.userId ?: it.id } ?: 0 else 0,
-                        avatarUser = conversation && contact?.userId != null,
-                        onContact = if (conversation && chatStatus.live && contact != null) ({ contactProfileChat = contact.id }) else null,
-                        // Root controls stay on the edges; nested screens retain their Back action.
-                        leading = {
-                            if (internalBack || searchVisible || conversation) {
-                                DefaultIconControl(MaterialSymbols.ArrowBack,
-                                    if (settingsOpen) "Back from settings" else if (profileOpen) "Back from profile" else if (searchVisible) "Close search" else if (conversation && displayedModule == AppModule.Contacts) "Back to contacts" else if (conversation) "Back to chats" else "Back within module",
-                                    { if (settingsOpen) settingsBack() else if (searchVisible) searchBack() else if (profileOpen) profileBack() else nav.popBackStack() },
-                                    Modifier.excludeModuleGestures(), quiet = true)
-                            } else {
-                                DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
-                                    Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
-                            }
-                        },
-                        trailing = {
-                            val chatsRoot = !internalBack && !conversation && displayedModule == AppModule.Chats
-                            if (chatsRoot && !searchCoversScreen &&
-                                !settingsOpen && !profileOpen) {
-                                val privacy by preferences.ghostState.collectAsStateWithLifecycle()
-                                if (privacy.authenticated) {
-                                    val active = privacy.globalEnabled == true
-                                    GhostShortcut(
-                                        active = active,
-                                        editable = privacy.initialized && !privacy.busy,
-                                        toggle = { preferences.ghostEnabled(!active) },
-                                        settings = { openSettings(SettingsRoutes.category("tg_ghost"), fromMenu = false) },
+                            },
+                            trailing = {
+                                val chatsRoot = !internalBack && !conversation && displayedModule == AppModule.Chats
+                                if (chatsRoot && !searchCoversScreen &&
+                                    !settingsOpen && !profileOpen) {
+                                    val privacy by preferences.ghostState.collectAsStateWithLifecycle()
+                                    if (privacy.authenticated) {
+                                        val active = privacy.globalEnabled == true
+                                        GhostShortcut(
+                                            active = active,
+                                            editable = privacy.initialized && !privacy.busy,
+                                            toggle = { preferences.ghostEnabled(!active) },
+                                            settings = { openSettings(SettingsRoutes.category("tg_ghost"), fromMenu = false) },
+                                        )
+                                    }
+                                }
+                                if (profileOpen) {
+                                    val editor = profileModule
+                                    if (route == Routes.NewPost && editor != null) {
+                                        val posting by editor.state.collectAsStateWithLifecycle()
+                                        DefaultAction(if (posting.posting) "Saving…" else "Post", editor::publish,
+                                            Modifier.excludeModuleGestures(), compact = true, enabled = !posting.posting)
+                                    }
+                                    if (route == Routes.ProfileEdit && editor != null) {
+                                        val editing by editor.state.collectAsStateWithLifecycle()
+                                        val dirty by editor.editDirty.collectAsStateWithLifecycle()
+                                        DefaultIconControl(VectorIcons.Check, "Save profile", editor::saveProfile,
+                                            Modifier.excludeModuleGestures(), enabled = dirty && editing.details != null &&
+                                                !editing.saving && !editing.loading, quiet = true)
+                                    }
+                                }
+                                else if (conversation && contact != null) {
+                                    if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact)
+                                        contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
+                                    com.vector.messenger.feature.ConversationOptions(
+                                        contact, chats, onProfile = { contactProfileChat = contact.id },
+                                        ghostMenu = { working ->
+                                            val userId = contact.userId
+                                            if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact &&
+                                                userId != null && userId > 0L) {
+                                                val privacy by preferences.ghostState.collectAsStateWithLifecycle()
+                                                if (privacy.authenticated && privacy.accountId?.accountKey != userId.toString()) {
+                                                    GhostConversationControls(privacy, preferences, working, userId)
+                                                }
+                                            }
+                                        },
                                     )
                                 }
+                                else if (settingsOpen && !settingsSearching) DefaultIconControl(MaterialSymbols.Search, "Search settings", {
+                                    nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }
+                                }, Modifier.excludeModuleGestures(), quiet = true)
+                                else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
+                                    Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
+                            },
+                            titleModifier = Modifier.moduleGestureSurface(gesture, ModuleGestureSurface.Header).testTag("header_gesture_surface"),
+                        )
+                        com.vector.messenger.feature.audio.FloatingAudioPlayer { chatId ->
+                            leaveProfileEditor {
+                                closeSearch()
+                                menu = false
+                                profileOpen = false
+                                settingsOpen = false
+                                startConversation(chatId)
                             }
-                            if (profileOpen) {
-                                val editor = profileModule
-                                if (route == Routes.NewPost && editor != null) {
-                                    val posting by editor.state.collectAsStateWithLifecycle()
-                                    DefaultAction(if (posting.posting) "Saving…" else "Post", editor::publish,
-                                        Modifier.excludeModuleGestures(), compact = true, enabled = !posting.posting)
-                                }
-                                if (route == Routes.ProfileEdit && editor != null) {
-                                    val editing by editor.state.collectAsStateWithLifecycle()
-                                    val dirty by editor.editDirty.collectAsStateWithLifecycle()
-                                    DefaultIconControl(VectorIcons.Check, "Save profile", editor::saveProfile,
-                                        Modifier.excludeModuleGestures(), enabled = dirty && editing.details != null &&
-                                            !editing.saving && !editing.loading, quiet = true)
-                                }
-                            }
-                            else if (conversation && contact != null) {
-                                if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact)
-                                    contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
-                                com.vector.messenger.feature.ConversationOptions(
-                                    contact, chats, onProfile = { contactProfileChat = contact.id },
-                                    ghostMenu = { working ->
-                                        val userId = contact.userId
-                                        if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact &&
-                                            userId != null && userId > 0L) {
-                                            val privacy by preferences.ghostState.collectAsStateWithLifecycle()
-                                            if (privacy.authenticated && privacy.accountId?.accountKey != userId.toString()) {
-                                                GhostConversationControls(privacy, preferences, working, userId)
-                                            }
-                                        }
-                                    },
-                                )
-                            }
-                            else if (settingsOpen && !settingsSearching) DefaultIconControl(MaterialSymbols.Search, "Search settings", {
-                                nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }
-                            }, Modifier.excludeModuleGestures(), quiet = true)
-                            else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
-                                Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
-                        },
-                        titleModifier = Modifier.moduleGestureSurface(gesture, ModuleGestureSurface.Header).testTag("header_gesture_surface"),
-                    )
+                        }
+                    }
                 },
             ) { padding ->
                 val overlayHeader = conversation && !searchOwnsInput
@@ -409,7 +413,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                 Box(Modifier.fillMaxSize().then(if (module == AppModule.Chats && searchOwnsInput) Modifier.clearAndSetSemantics {} else Modifier)) {
                                     if (destination.first) ProfileNavigationHost(profileNav)
                                     else VectorNavigationHost(module, controllers.getValue(module), chats, preferences,
-                                        soundHost, searchPull = searchPull,
+                                        soundHost, searchPull = searchPull, onDirectory = if (chatStatus.live) ({ id -> directoryProfile = id }) else null,
                                         onSearch = { openSearch(searchPull.tracking) })
                                 }
                             }
@@ -444,13 +448,22 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     }, destructive = true)
                 }
             }
-            contactProfileChat?.let { id ->
-                ContactProfileScreen(id, onClose = { contactProfileChat = null },
-                    onSearch = { contactProfileChat = null; chats.showChatTool(id, "search") },
-                    onDiscussion = { discussion ->
-                        contactProfileChat = null
-                        startConversation(discussion)
-                    })
+            (directoryProfile ?: contactProfileChat)?.let { id ->
+                val fromDirectory = directoryProfile != null
+                fun dismissProfile() { directoryProfile = null; contactProfileChat = null }
+                fun message() {
+                    dismissProfile()
+                    if (fromDirectory) {
+                        chats.open(id)
+                        controllers.getValue(AppModule.Contacts).navigate(Routes.conversation(id)) { launchSingleTop = true }
+                    }
+                }
+                key(id, fromDirectory) {
+                    ContactProfileScreen(id, onClose = ::dismissProfile, onMessage = ::message,
+                        directory = fromDirectory, conversation = allChats.find { it.id == id }, chatModel = chats,
+                        onSearch = { message(); chats.showChatTool(id, "search") },
+                        onDiscussion = { discussion -> dismissProfile(); startConversation(discussion) })
+                }
             }
             com.vector.messenger.calling.VoiceCallHost()
         }
@@ -516,6 +529,7 @@ private fun VectorNavigationHost(
     preferences: PreferencesViewModel,
     sounds: com.vector.messenger.sound.DefaultSounds?,
     searchPull: PullSearchState? = null,
+    onDirectory: ((Long) -> Unit)? = null,
     onSearch: () -> Unit,
 ) {
     val appearance = LocalAppearance.current
@@ -530,7 +544,7 @@ private fun VectorNavigationHost(
                     if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch, spatialPull = searchPull)
                     else {
                         val allChats by chats.chats.collectAsStateWithLifecycle()
-                        ContactsScreen(allChats.filter { it.isContact }, open)
+                        ContactsScreen(allChats.filter { it.isContact }, onDirectory ?: open)
                     }
                 }
                 composable(Routes.Conversation, arguments = listOf(navArgument("chatId") { type = NavType.LongType })) { entry ->

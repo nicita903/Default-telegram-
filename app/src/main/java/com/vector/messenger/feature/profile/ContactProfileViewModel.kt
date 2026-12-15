@@ -163,6 +163,37 @@ class ContactProfileViewModel @Inject constructor(private val repository: Contac
             catch (_: Exception) { /* Leave verified history visible until a retry succeeds. */ }
         }
     }
+    internal fun directoryAccount(chat: Long): Long {
+        check(state.value.chat == chat && owner != 0L && owner == account.state.value.profile?.id)
+        return owner
+    }
+
+    internal suspend fun stories(chat: Long, active: Boolean, from: Int) =
+        repository.contactStories(directoryAccount(chat), chat, active, from)
+
+    internal suspend fun watchStory(chat: Long, id: Int, stories: TelegramStories, show: (TelegramPost) -> Unit) {
+        val accountId = directoryAccount(chat)
+        val token = generation
+        val post = stories.mapContactPost(repository.contactStory(accountId, chat, id, "getStory"))
+        check(post.chat == chat && post.id == id && post.file != null && !post.pending)
+        check(generation == token && stories.state.value.account == accountId)
+        try {
+            repository.contactStory(accountId, chat, id, "openStory")
+            ensureActiveSession(token, accountId)
+            show(post)
+            awaitCancellation()
+        } finally {
+            withContext(NonCancellable) {
+                try { withTimeout(3000) { repository.contactStory(accountId, chat, id, "closeStory") } }
+                catch (_: Exception) { /* Session ended or Telegram no longer has the story. */ }
+            }
+        }
+    }
+
+    private fun ensureActiveSession(token: Long, accountId: Long) {
+        check(generation == token && owner == accountId && account.state.value.authenticated)
+    }
+
     fun close() {
         generation++; detailsJob?.cancel(); jobs.values.forEach { it.cancel() }; jobs.clear(); changes?.cancel()
         removed.clear(); revisions.clear(); owner = 0; mutable.value = ContactProfileState()

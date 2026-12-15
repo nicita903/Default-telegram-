@@ -419,17 +419,7 @@ internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () 
         }
         return
     }
-    val context = LocalContext.current
-    val window = remember(context) {
-        generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
-            .filterIsInstance<android.app.Activity>().firstOrNull()?.window
-    }
-    DisposableEffect(window, post.protected) {
-        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
-        val added = post.protected && window != null && window.attributes.flags and flag == 0
-        if (added) window?.addFlags(flag)
-        onDispose { if (added) window?.clearFlags(flag) }
-    }
+    if (post.protected) com.vector.messenger.feature.SecureSettingsWindow()
     val file = StoryViewerFile(vm.stories, post.file)
     val thumb = StoryViewerFile(vm.stories, post.thumbnail)
     val settings = LocalAppearance.current

@@ -94,6 +94,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val searched by viewModel.searchedChat.collectAsStateWithLifecycle()
     val chat = chats.find { it.id == chatId }
         ?: searched?.takeIf { it.first == status.session && it.second.id == chatId }?.second
+    if (chat?.protectedContent == true) SecureSettingsWindow()
     val isChannel = status.live && chat?.kind == ChatKind.Channel
     val mediaViewModel = LocalMediaViewModel.current
     val rows = remember(messages, isChannel, mediaViewModel) { conversationRows(messages, isChannel && mediaViewModel != null) }

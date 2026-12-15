@@ -79,8 +79,7 @@ fun VoiceAttachment(item: MediaItem, media: MediaViewModel) {
     val progress = if (duration > 0) playback.position.toFloat() / duration else 0f
     Column(Modifier.fillMaxWidth().excludeModuleGestures().testTag("voice_attachment")) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            DefaultAction(if (playback.phase == AudioPhase.Playing) "Pause" else if (playback.phase == AudioPhase.Loading) "Stop loading" else "Play",
-                { audio?.toggle(item) }, enabled = audio != null, compact = true)
+            PlaybackButton(playback.phase, audio != null) { audio?.toggle(item) }
             Waveform(item.media.waveform, { progress }, Modifier.weight(1f),
                 onSeek = if (playback.item != null && duration > 0) ({ value -> audio?.seek(value) }) else null)
             DefaultAction("${playback.speed}×", { audio?.speed() }, enabled = playback.item != null, compact = true)
@@ -102,20 +101,57 @@ fun VoiceAttachment(item: MediaItem, media: MediaViewModel) {
 }
 
 @Composable
+private fun PlaybackButton(phase: AudioPhase, enabled: Boolean, click: () -> Unit) {
+    val (icon, label) = when (phase) {
+        AudioPhase.Playing -> VectorIcons.Pause to "Pause"
+        AudioPhase.Loading -> MaterialSymbols.Close to "Stop loading"
+        else -> VectorIcons.Play to "Play"
+    }
+    DefaultIconControl(icon, label, click, enabled = enabled, emphasized = true)
+}
+
+@Composable
 fun FloatingAudioPlayer(onOpen: (Long) -> Unit) {
     val vm = LocalAudioViewModel.current ?: return
-    val state by vm.state.collectAsStateWithLifecycle()
-    val item = state.item ?: run { com.vector.messenger.feature.music.MusicMiniPlayer(); return }
-    Row(Modifier.fillMaxWidth().excludeModuleGestures().background(DefaultDesign.colors.raised).padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column(Modifier.weight(1f).clickable { onOpen(item.chatId) }.semantics { contentDescription = "Return to audio conversation" }) {
-            Text(item.media.name, color = DefaultDesign.colors.text, style = MaterialTheme.typography.labelSmall, maxLines = 1)
-            Text("${durationText(state.position)} / ${durationText(state.duration)}", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
-            LinearProgressIndicator(progress = { if (state.duration > 0) state.position.toFloat() / state.duration else 0f }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
+    val playback = vm.state.collectAsStateWithLifecycle()
+    val current by remember(playback) { derivedStateOf { playback.value.item } }
+    val settings = LocalAppearance.current
+    val duration = VectorMotionSpec.duration(220, settings)
+    val motion = androidx.compose.animation.core.tween<Float>(duration)
+    val size = androidx.compose.animation.core.tween<androidx.compose.ui.unit.IntSize>(duration)
+    androidx.compose.animation.AnimatedVisibility(current != null,
+        enter = androidx.compose.animation.expandVertically(size, expandFrom = Alignment.Top) + androidx.compose.animation.fadeIn(motion),
+        exit = androidx.compose.animation.shrinkVertically(size, shrinkTowards = Alignment.Top) + androidx.compose.animation.fadeOut(motion)) {
+        val retained = remember { mutableStateOf(current) }
+        SideEffect { if (current != null) retained.value = current }
+        val item = current ?: retained.value ?: return@AnimatedVisibility
+        val colors = DefaultDesign.colors
+        val phase by remember(playback) { derivedStateOf { playback.value.phase } }
+        Row(Modifier.fillMaxWidth().excludeModuleGestures().padding(horizontal = 12.dp, vertical = 4.dp)
+            .background(colors.raised, androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlaybackButton(phase, current != null) { vm.toggle(item) }
+            Column(Modifier.weight(1f).clickable { onOpen(item.chatId) }.semantics { contentDescription = "Return to audio conversation" }) {
+                Text(item.media.name.ifBlank { "Voice message" }, color = colors.text,
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                PlaybackTime(playback)
+                LinearProgressIndicator(progress = {
+                    val state = playback.value
+                    if (state.duration > 0) (state.position.toFloat() / state.duration).coerceIn(0f, 1f) else 0f
+                }, modifier = Modifier.fillMaxWidth(), color = colors.accent)
+            }
+            DefaultIconControl(MaterialSymbols.Close, "Stop audio", vm::stop, quiet = true)
         }
-        DefaultAction(if (state.phase == AudioPhase.Playing) "Pause" else if (state.phase == AudioPhase.Loading) "Stop loading" else "Play", { vm.toggle(item) }, compact = true)
-        DefaultIconControl(MaterialSymbols.Close, "Stop audio", vm::stop, quiet = true)
     }
+    if (current == null) com.vector.messenger.feature.music.MusicMiniPlayer()
+}
+
+@Composable
+private fun PlaybackTime(playback: State<AudioPlaybackState>) {
+    val time by remember(playback) { derivedStateOf {
+        durationText(playback.value.position) + " / " + durationText(playback.value.duration)
+    } }
+    Text(time, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
 }
 
 @Composable

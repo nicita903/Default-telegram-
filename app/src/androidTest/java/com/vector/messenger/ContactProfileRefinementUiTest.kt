@@ -112,7 +112,37 @@ class ContactProfileRefinementUiTest {
         assertEquals(initial, portrait.fetchSemanticsNode().boundsInRoot)
     }
 
-    private fun open() {
+    @Test fun directoryDetailsAreNotShownInChat() {
+        details.value = details.value.copy(birthday = "9 May", registration = "March 2020")
+        open()
+        compose.onNodeWithText("User ID").assertDoesNotExist()
+        compose.onNodeWithText("9 May").assertDoesNotExist()
+        compose.onNodeWithText("March 2020").assertDoesNotExist()
+    }
+
+    @Test fun contactDirectoryIncludesKnownAccountFields() {
+        details.value = details.value.copy(birthday = "9 May", registration = "March 2020")
+        open(directory = true)
+        compose.onNodeWithText("User ID").assertExists()
+        compose.onNodeWithText("9 May").assertExists()
+        compose.onNodeWithText("March 2020").assertExists()
+    }
+
+    @Test fun pullExpandsTheSameBannerAndKeepsItsTopFixed() {
+        details.value = details.value.copy(photo = com.vector.core.profile.ProfilePhoto(42))
+        open()
+        val portrait = compose.onNodeWithTag("profile_portrait")
+        val bounds = portrait.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("contact_profile").performTouchInput {
+            swipe(Offset(width * .5f, height * .21f), Offset(width * .5f, height * .84f), 400)
+        }
+        compose.waitForIdle()
+        val expanded = portrait.fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds.top, expanded.top, 1f)
+        assertTrue(expanded.height > bounds.height)
+    }
+
+    private fun open(directory: Boolean = false) {
         val pages = SharedCategory.entries.filterNot { it == SharedCategory.All }.associateWith { category ->
             val entries = if (category in listOf(SharedCategory.Media, SharedCategory.Circles)) List(30) { index ->
                 val type = if (category == SharedCategory.Media) MediaKind.Photo else MediaKind.VideoNote
@@ -130,7 +160,7 @@ class ContactProfileRefinementUiTest {
                     presence, media, Color.Black, onClose = { returned = true }, onSearch = {},
                     onMute = { details.value = details.value.copy(muted = !details.value.muted) },
                     onRefresh = {}, onLoad = { category, _ -> if (category == SharedCategory.Media) paginated = true },
-                    listStates = scrolls)
+                    listStates = scrolls, directory = directory)
             }
         }
     }

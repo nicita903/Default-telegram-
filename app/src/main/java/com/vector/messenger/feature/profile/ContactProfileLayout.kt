@@ -24,13 +24,21 @@ internal class ContactHeaderScroll(initialHidden: Float = 0f) {
     var hidden by mutableFloatStateOf(initialHidden)
         private set
 
+    var expansion by mutableFloatStateOf(0f)
+        private set
+
+    fun allowExpansion(pixels: Float) {
+        expansion = pixels.coerceAtLeast(0f)
+        hidden = hidden.coerceAtLeast(-expansion)
+    }
+
     fun resize(height: Int) {
         this.height = height
-        hidden = hidden.coerceIn(0f, height.toFloat())
+        hidden = hidden.coerceIn(-expansion, height.toFloat())
     }
 
     fun consume(delta: Float): Float {
-        val next = (hidden - delta).coerceIn(0f, height.toFloat())
+        val next = (hidden - delta).coerceIn(-expansion, height.toFloat())
         val consumed = hidden - next
         hidden = next
         return consumed
@@ -68,7 +76,7 @@ internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeade
         val height = constraints.maxHeight
         val header = measurables[0].measure(Constraints(minWidth = width, maxWidth = width))
         val tabs = measurables[1].measure(Constraints(minWidth = width, maxWidth = width, maxHeight = height))
-        val hidden = headerScroll.hidden.roundToInt().coerceIn(0, header.height)
+        val hidden = headerScroll.hidden.roundToInt().coerceIn(-headerScroll.expansion.roundToInt(), header.height)
         val tabsTop = header.height - hidden
         val pagesTop = tabsTop + tabs.height
         val pager = measurables[2].measure(Constraints.fixed(width, (height - pagesTop).coerceAtLeast(0)))

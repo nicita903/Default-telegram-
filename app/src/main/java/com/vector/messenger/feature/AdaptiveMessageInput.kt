@@ -208,7 +208,7 @@ fun AdaptiveMessageInput(
             val messageStyle = settings.composer.style == ComposerStyle.Message
             val editorVisible = !messageStyle || value.text.isNotEmpty()
             val keyboardHidden by animateFloatAsState(if (imeVisible || emojiOpen || keyboardHandoff) 1f else 0f, ChatMotion.geometry(settings), label = "Keyboard action")
-            val draftFill by animateColorAsState(if (value.text.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else composerInputBackground().copy(alpha = settings.composer.opacity?.div(100f) ?: (settings.bubbleOpacity?.div(100f) ?: 1f)),
+            val draftFill by animateColorAsState(if (value.text.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else settings.composer.buttons?.let { androidx.compose.ui.graphics.Color(it) } ?: composerControlSurface(),
                 VectorMotionSpec.feedback(settings), label = "Draft reveal")
             ComposerFrame(
                 compactHeight = maxOf(with(density) { 52.dp.roundToPx() }, compactText.getLineBottom(minOf(compactText.lineCount, 2) - 1).roundToInt() + with(density) { 24.dp.roundToPx() }),

@@ -123,7 +123,7 @@ fun DefaultFloatingDialog(title: String, onDismiss: () -> Unit, content: @Compos
 fun DefaultFloatingOverlay(onDismiss: () -> Unit, transitionProgress: Float? = null, content: @Composable () -> Unit) {
     RegisterFloatingBackdrop(transitionProgress)
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy())) {
         ConfigureFloatingWindow(transitionProgress)
         CompositionLocalProvider(LocalFloatingContent provides true) { content() }
     }

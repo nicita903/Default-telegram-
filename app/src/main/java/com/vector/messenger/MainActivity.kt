@@ -119,7 +119,8 @@ class MainActivity : ComponentActivity() {
         val account = authentication // Starts/restores the process-owned Telegram session asynchronously.
         setContent {
             val lockState by appLock.state.collectAsStateWithLifecycle()
-            if (lockState.enabled) com.vector.messenger.feature.SecureSettingsWindow()
+            val capture = remember { com.vector.messenger.feature.CapturePreference(applicationContext) }
+            if (lockState.locked || !capture.allowed) com.vector.messenger.feature.SecureSettingsWindow()
             val appearance by preferences.appearance.collectAsStateWithLifecycle()
             val videoRecording by videoNotes.state.collectAsStateWithLifecycle()
             val recording by voice.state.collectAsStateWithLifecycle()
@@ -139,7 +140,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
             var accountOpen by remember { mutableStateOf(false) }
-            CompositionLocalProvider(LocalAppearance provides accessibleAppearance(appearance),
+            CompositionLocalProvider(com.vector.messenger.feature.LocalCapture provides capture,
+                LocalAppearance provides accessibleAppearance(appearance),
                 com.vector.messenger.feature.LocalPersonalization provides preferences,
                 com.vector.messenger.feature.media.LocalMediaViewModel provides media,
                 com.vector.messenger.feature.media.LocalShareChats provides chats,

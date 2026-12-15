@@ -35,6 +35,13 @@ import com.vector.core.media.*
 import com.vector.messenger.R
 import com.vector.messenger.design.*
 import com.vector.messenger.feature.LocalAppearance
+import com.vector.messenger.feature.ChatMenuEntry
+import com.vector.messenger.feature.ChatActionOverlay
+import com.vector.messenger.feature.ChatsViewModel
+import com.vector.messenger.feature.MenuAction
+import com.vector.messenger.feature.ConversationQuickActions
+import com.vector.messenger.feature.ConversationDivider
+import com.vector.core.Chat
 import com.vector.messenger.feature.audio.VoiceAttachment
 import com.vector.messenger.feature.media.*
 import com.vector.messenger.feature.video.*
@@ -50,7 +57,9 @@ import java.time.format.FormatStyle
 
 @Composable
 fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
-    onDiscussion: ((Long) -> Unit)? = null) {
+    onDiscussion: ((Long) -> Unit)? = null,
+    onMessage: () -> Unit = onClose, directory: Boolean = false, conversation: Chat? = null,
+    chatModel: ChatsViewModel? = null) {
     val vm = LocalContactProfileViewModel.current ?: return
     val media = LocalMediaViewModel.current ?: return
     val state by vm.state.collectAsStateWithLifecycle()
@@ -64,7 +73,7 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
     val canvas = colors.canvas.compositeOver(colors.base.copy(alpha = 1f))
     val settings = LocalAppearance.current
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy(state.chat != chat || state.details?.protectedContent != false))) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(window, canvas, settings.reducedMotion, settings.intensity) {
             window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(canvas.toArgb()))
@@ -73,7 +82,8 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
             onDispose { }
         }
         ContactProfileContent(chat, state, presence, media, canvas, onClose, onSearch, vm::mute, vm::refresh, vm::load,
-            onMembership = vm::channelMembership, onDiscussion = onDiscussion)
+            onMembership = vm::channelMembership, onDiscussion = onDiscussion,
+            onMessage = onMessage, directory = directory, conversation = conversation, chatModel = chatModel)
     }
 }
 
@@ -81,7 +91,9 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
 internal fun ContactProfileContent(chat: Long, state: ContactProfileState, presence: State<ConversationSubtitle>,
     media: MediaViewModel, canvas: Color, onClose: () -> Unit, onSearch: () -> Unit, onMute: () -> Unit,
     onRefresh: () -> Unit, onLoad: (SharedCategory, Boolean) -> Unit, pagerState: PagerState? = null,
-    listStates: List<LazyListState>? = null, onMembership: ((Boolean) -> Unit)? = null, onDiscussion: ((Long) -> Unit)? = null) {
+    listStates: List<LazyListState>? = null, onMembership: ((Boolean) -> Unit)? = null, onDiscussion: ((Long) -> Unit)? = null,
+    onMessage: () -> Unit = onClose, directory: Boolean = false, conversation: Chat? = null,
+    chatModel: ChatsViewModel? = null) {
     val pager = pagerState ?: rememberPagerState { SharedCategory.entries.size }
     val scrolls = listStates ?: remember { List(SharedCategory.entries.size) { LazyListState() } }
     val scope = rememberCoroutineScope()
@@ -116,29 +128,40 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
             },
             header = {
                 ContactProfileHeader(portrait, it, detail, presence, state.loading, state.busy, state.error,
-                    onClose, onMute, onRefresh, onMembership?.let { action -> { action(true) } })
+                    onMessage, onMute, onRefresh, onMembership?.let { action -> { action(true) } }, directory)
             },
             categories = { ContactCategories(pager, canvas, ::category) },
             pages = {
                 ContactSharedContent(pager, scrolls, state.pages, detail?.protectedContent ?: true, media,
                     ::category, { entry, category -> viewerCategory = category.name; selected = entry.message.id }, load)
             })
-        if (menu) DefaultDialog(if (detail?.kind == com.vector.core.ChatKind.Channel) "Channel" else "Contact", { menu = false }) {
-            DefaultAction("Search messages", { menu = false; onSearch() }, compact = true)
-            if (detail != null) {
-                if (detail.canMute) DefaultAction(if (detail.muted) "Unmute" else "Mute", { menu = false; onMute() }, enabled = !state.busy, compact = true)
-                if (detail.channel?.canLeave == true && onMembership != null) DefaultAction("Leave channel",
-                    { menu = false; leaveChannel = true }, enabled = !state.busy, compact = true, destructive = true)
-                detail.channel?.discussionChatId?.let { discussion -> if (onDiscussion != null)
-                    DefaultAction("Open discussion group", { menu = false; onDiscussion(discussion) }, compact = true) }
-                if (detail.user != null) DefaultAction("Telegram call history", { menu = false; callsOpen = true }, compact = true)
-                detail.username?.let { username -> DefaultAction("Share profile link", {
-                    menu = false
-                    runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, "https://t.me/$username"), "Share Telegram profile")) }
-                }, compact = true) }
+        val clipboard = LocalClipboardManager.current
+        val quick = buildList {
+            add(ChatMenuEntry("Message", VectorIcons.Chat, onMessage))
+            add(ChatMenuEntry("Search", MaterialSymbols.Search, onSearch))
+            detail?.username?.takeIf { it.isNotBlank() }?.let { username ->
+                add(ChatMenuEntry("Share", VectorIcons.Share) { shareUrl(context, "https://t.me/$username") })
             }
-            DefaultAction("Refresh", { menu = false; onRefresh() }, compact = true)
+        }
+        val extras = buildList {
+            detail?.username?.let { name ->
+                add(ChatMenuEntry("Copy username", VectorIcons.Copy) { clipboard.setText(AnnotatedString("@$name")) })
+                add(ChatMenuEntry("Copy profile link", MaterialSymbols.Link) { clipboard.setText(AnnotatedString("https://t.me/$name")) })
+            }
+            if (detail?.user != null) add(ChatMenuEntry("Call history", VectorIcons.Clock) { callsOpen = true })
+            detail?.channel?.discussionChatId?.let { id ->
+                if (onDiscussion != null) add(ChatMenuEntry("Discussion group", VectorIcons.Chat) { onDiscussion(id) })
+            }
+            add(ChatMenuEntry("Refresh profile", VectorIcons.Refresh, onRefresh))
+        }
+        if (conversation != null && chatModel != null) {
+            ChatActionOverlay(menu, conversation, chatModel, { menu = false }, extras, quickActions = quick)
+        } else DefaultActionOverlay(menu, "Profile actions", { menu = false }, showTitle = false) {
+            ConversationQuickActions(quick.map { entry -> entry.copy(click = { menu = false; entry.click() }) }, true)
+            ConversationDivider()
+            extras.forEach { entry -> MenuAction(entry.label, entry.icon) { menu = false; entry.click() } }
+            if (detail?.channel?.canLeave == true && onMembership != null)
+                MenuAction("Leave channel", MaterialSymbols.ArrowBack, destructive = true) { menu = false; leaveChannel = true }
         }
         if (leaveChannel && onMembership != null) DefaultDialog("Leave channel?", { leaveChannel = false }) {
             DefaultAction("Leave channel", { leaveChannel = false; onMembership(false) }, compact = true, destructive = true)
@@ -191,7 +214,7 @@ private fun ContactSharedContent(pager: PagerState, lists: List<LazyListState>, 
                     if (preview.entries.isNotEmpty()) {
                         item(key = "title:${section.name}", contentType = "section") {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(sectionTitle(section), style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
+                                Text(sectionTitle(section), Modifier.background(DefaultDesign.colors.raised, RoundedCornerShape(14.dp)).padding(horizontal = 12.dp, vertical = 7.dp), style = MaterialTheme.typography.labelLarge, color = DefaultDesign.colors.accent)
                                 if (preview.more || preview.entries.size > 4) DefaultAction("View All →", { category(section) }, compact = true)
                             }
                         }
@@ -228,7 +251,8 @@ private fun LazyListScope.sharedEntries(entries: List<SharedEntry>, category: Sh
     protectedContent: Boolean, media: MediaViewModel, open: (SharedEntry) -> Unit) {
     if (category in listOf(SharedCategory.Media, SharedCategory.Circles, SharedCategory.GIFs)) {
         items(entries.chunked(columns), key = { row -> "row:${category.name}:${row.first().message.id}" }, contentType = { "shared_grid" }) { row ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth().background(DefaultDesign.colors.panel, RoundedCornerShape(18.dp)).padding(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 row.forEach { entry -> key(entry.message.id) {
                     Box(Modifier.weight(1f)) { SharedThumbnail(entry, protectedContent, media, category == SharedCategory.Circles) { open(entry) } }
                 } }
@@ -236,34 +260,37 @@ private fun LazyListScope.sharedEntries(entries: List<SharedEntry>, category: Sh
             }
         }
     } else items(entries, key = { "${category.name}:${it.message.id}" }, contentType = { category.name }) { entry ->
-        when (category) {
-            SharedCategory.Links -> SharedLinks(entry, protectedContent, media)
-            SharedCategory.Music, SharedCategory.Voice -> entry.media(protectedContent)?.let { item ->
-                Column {
-                    if (category == SharedCategory.Music) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (item.media.thumbnail != null) Box(Modifier.size(36.dp)) {
-                                SharedThumbnail(entry, protectedContent, media, false) { open(entry) }
-                            } else DesignIcon(VectorIcons.Music, null, Modifier.size(20.dp), tint = DefaultDesign.colors.accent)
-                            Text(item.media.name, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(DefaultDesign.colors.panel)
+            .padding(if (category == SharedCategory.Links) 0.dp else 12.dp)) {
+            when (category) {
+                SharedCategory.Links -> SharedLinks(entry, protectedContent, media)
+                SharedCategory.Music, SharedCategory.Voice -> entry.media(protectedContent)?.let { item ->
+                    Column {
+                        if (category == SharedCategory.Music) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (item.media.thumbnail != null) Box(Modifier.size(36.dp)) {
+                                    SharedThumbnail(entry, protectedContent, media, false) { open(entry) }
+                                } else DesignIcon(VectorIcons.Music, null, Modifier.size(20.dp), tint = DefaultDesign.colors.accent)
+                                Text(item.media.name, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            item.media.artist.takeIf(String::isNotBlank)?.let { Text(it, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall) }
                         }
-                        item.media.artist.takeIf(String::isNotBlank)?.let { Text(it, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall) }
+                        if (category == SharedCategory.Voice) entry.message.senderName?.let {
+                            Text(it, color = DefaultDesign.colors.text, style = MaterialTheme.typography.labelSmall)
+                        }
+                        VoiceAttachment(item, media)
+                        if (category == SharedCategory.Voice) Text(messageDate(entry.message.date), color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
                     }
-                    if (category == SharedCategory.Voice) entry.message.senderName?.let {
-                        Text(it, color = DefaultDesign.colors.text, style = MaterialTheme.typography.labelSmall)
-                    }
-                    VoiceAttachment(item, media)
-                    if (category == SharedCategory.Voice) Text(messageDate(entry.message.date), color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
                 }
+                SharedCategory.Files -> entry.media(protectedContent)?.let { SharedFile(it, media) { open(entry) } }
+                else -> Unit
             }
-            SharedCategory.Files -> entry.media(protectedContent)?.let { SharedFile(it, media) { open(entry) } }
-            else -> Unit
         }
     }
 }
 
 @Composable
-private fun SharedThumbnail(entry: SharedEntry, protectedContent: Boolean, media: MediaViewModel, circle: Boolean, onOpen: () -> Unit) {
+private fun SharedThumbnail(entry: SharedEntry, protectedContent: Boolean, media: MediaViewModel, circle: Boolean, interactive: Boolean = true, onOpen: () -> Unit) {
     val item = entry.media(protectedContent) ?: return
     val presentation by remember(item.media.file.id, item.media.thumbnail?.id) { media.observe(item) }.collectAsStateWithLifecycle(initialValue = MediaPresentation())
     val thumbnail = presentation.thumbnail?.path
@@ -279,7 +306,7 @@ private fun SharedThumbnail(entry: SharedEntry, protectedContent: Boolean, media
         if (item.media.file.complete) media.preview(item)
     }
     Box(Modifier.fillMaxWidth().aspectRatio(1f).clip(if (circle) CircleShape else RoundedCornerShape(10.dp))
-        .clickable(onClickLabel = "Open ${item.media.kind.name.lowercase()}", onClick = onOpen), contentAlignment = Alignment.Center) {
+        .then(if (interactive) Modifier.clickable(onClickLabel = "Open ${item.media.kind.name.lowercase()}", onClick = onOpen) else Modifier), contentAlignment = Alignment.Center) {
         if (image != null) Image(image!!.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else DesignIcon(if (circle) VectorIcons.Clock else VectorIcons.Download, "Thumbnail unavailable", tint = DefaultDesign.colors.secondary)
         if (item.media.kind in listOf(MediaKind.Video, MediaKind.VideoNote)) {
@@ -301,26 +328,51 @@ private fun SharedFile(item: MediaItem, media: MediaViewModel, onOpen: () -> Uni
         }, onCancelUpload = {}, canRetryUpload = false, retryAt = 0, onRetryUpload = {})
 }
 
+private fun shareUrl(context: android.content.Context, url: String) {
+    runCatching { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND)
+        .setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), "Share link")) }
+}
+
 @Composable
 private fun SharedLinks(entry: SharedEntry, protectedContent: Boolean, media: MediaViewModel) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
-    entry.links.forEach { link ->
-        Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
-            link.image?.let { image -> Box(Modifier.size(54.dp)) {
-                SharedThumbnail(SharedEntry(entry.message.copy(media = image)), protectedContent, media, false) {
-                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url))) }
-                }
-            } }
-            Text(Uri.parse(link.url).host.orEmpty(), color = DefaultDesign.colors.accent, style = MaterialTheme.typography.labelSmall)
-            link.title?.let { Text(it, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium) }
-            Text(link.url, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                DefaultAction("Open", { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url))) } }, compact = true)
-                DefaultAction("Copy", { clipboard.setText(AnnotatedString(link.url)) }, compact = true)
+    val haptic = LocalHapticFeedback.current
+    val feedback = LocalAppearance.current.haptics
+    val export = !protectedContent && entry.message.canSave && !entry.message.localCopy
+    entry.links.forEach { link -> key(link.url) {
+        var menu by remember { mutableStateOf(false) }
+        val uri = remember(link.url) { Uri.parse(link.url) }
+        fun open() {
+            menu = false
+            if (uri.scheme?.lowercase() in listOf("https", "http") && !uri.host.isNullOrBlank())
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+                    .onFailure { android.widget.Toast.makeText(context, "No browser available", android.widget.Toast.LENGTH_SHORT).show() }
+        }
+        Row(Modifier.fillMaxWidth().combinedClickable(onClickLabel = "Open link", onClick = ::open,
+            onLongClickLabel = "Link options", onLongClick = {
+                if (feedback) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                menu = true
+            }, hapticFeedbackEnabled = false).padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            val image = link.image
+            if (image != null) Box(Modifier.size(54.dp)) {
+                SharedThumbnail(SharedEntry(entry.message.copy(media = image)), protectedContent, media, false, false) {}
+            } else DesignIcon(MaterialSymbols.Link, null, Modifier.size(26.dp), tint = DefaultDesign.colors.accent)
+            Column(Modifier.weight(1f)) {
+                Text(uri.host.orEmpty(), color = DefaultDesign.colors.accent, style = MaterialTheme.typography.labelMedium)
+                link.title?.let { Text(it, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                Text(link.url, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
-    }
+        DefaultActionOverlay(menu, uri.host.orEmpty(), { menu = false }) {
+            MenuAction("Open in browser", MaterialSymbols.Link, action = ::open)
+            if (export) {
+                MenuAction("Copy link", VectorIcons.Copy) { clipboard.setText(AnnotatedString(link.url)); menu = false }
+                MenuAction("Share link", VectorIcons.Share) { menu = false; shareUrl(context, link.url) }
+            }
+        }
+    } }
 }
 private fun messageDate(seconds: Long): String = if (seconds <= 0) "" else DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
     .withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(seconds))
