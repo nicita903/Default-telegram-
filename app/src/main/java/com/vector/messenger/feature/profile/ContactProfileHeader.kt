@@ -27,7 +27,6 @@ import com.vector.core.ConversationSubtitle
 import com.vector.messenger.calling.CallIcons
 import com.vector.messenger.calling.VoiceCallAction
 import com.vector.messenger.design.*
-import com.vector.messenger.feature.ComposerControl
 import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.channelSubscribers
 import com.vector.messenger.telegram.ContactDetails
@@ -38,9 +37,7 @@ import kotlinx.coroutines.delay
 internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.ui.unit.Dp, detail: ContactDetails?, presence: State<ConversationSubtitle>,
     loading: Boolean, busy: Boolean, error: String?, onBack: () -> Unit,
     onMute: () -> Unit, onRefresh: () -> Unit, onJoin: (() -> Unit)? = null) {
-    val colors = DefaultDesign.colors
-    val composer = LocalAppearance.current.composer
-    val secondary = if (portrait.photo == null) colors.secondary else Color.White.copy(alpha = .88f)
+    val secondary = DefaultDesign.colors.secondary
     ProfileHero(portrait, height, subtitle = {
         if (detail?.user != null) ContactPresence(presence, secondary)
         if (detail?.kind == com.vector.core.ChatKind.Channel) Text(
@@ -49,59 +46,64 @@ internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.u
         if (detail == null && loading) Text("Loading Telegram profile…", color = secondary)
     }, actions = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            Box(Modifier.weight(1f).height(48.dp)) {
-                ComposerControl(VectorIcons.Chat, if (detail?.kind == com.vector.core.ChatKind.Channel) "View channel" else "Message",
-                    onBack, enabled = true, inset = { 0.dp }, customColor = composer.buttons)
-            }
+            val channel = detail?.kind == com.vector.core.ChatKind.Channel
+            ProfileTile(VectorIcons.Chat, if (channel) "View channel" else "Message", onBack,
+                Modifier.weight(1f), primary = true)
             if (detail?.canCall == true && detail.user != null) {
                 VoiceCallAction(detail.user) { click, enabled, _ ->
-                    Box(Modifier.weight(1f).height(48.dp)) {
-                        ComposerControl(CallIcons.Phone, "Call", click, enabled, inset = { 0.dp }, customColor = composer.buttons)
-                    }
+                    ProfileTile(CallIcons.Phone, "Call", click, Modifier.weight(1f), enabled)
                 }
             }
             if (detail?.channel?.canJoin == true && onJoin != null) {
-                Box(Modifier.weight(1f).height(48.dp)) {
-                    ComposerControl(MaterialSymbols.Add, "Join channel", onJoin, enabled = !busy, inset = { 0.dp },
-                        label = "Join channel", customColor = composer.buttons)
-                }
+                ProfileTile(MaterialSymbols.Add, "Join", onJoin, Modifier.weight(1f), !busy,
+                    description = "Join channel")
             }
             if (detail?.canMute == true) {
-                Box(Modifier.weight(1f).height(48.dp)) {
-                    ComposerControl(if (detail.muted) VectorIcons.Muted else MaterialSymbols.Notifications,
-                        if (detail.muted) "Unmute notifications" else "Mute notifications", onMute, enabled = !busy,
-                        inset = { 0.dp }, customColor = composer.buttons, animateIcon = true)
-                }
+                ProfileTile(if (detail.muted) VectorIcons.Muted else MaterialSymbols.Notifications,
+                    if (detail.muted) "Unmute" else "Mute", onMute, Modifier.weight(1f), !busy,
+                    description = if (detail.muted) "Unmute notifications" else "Mute notifications")
             }
         }
     }) {
         detail?.let {
+            it.bio?.takeIf(String::isNotBlank)?.let { bio -> ContactInfoRow(MaterialSymbols.Info, bio) }
             it.username?.takeIf(String::isNotBlank)?.let { username -> ContactInfoRow(MaterialSymbols.AccountCircle, "@$username", "username") }
             it.channel?.publicLink?.let { link -> ContactInfoRow(MaterialSymbols.Link, link, "public link") }
             it.phone?.takeIf(String::isNotBlank)?.let { phone -> ContactInfoRow(CallIcons.Phone, "+${phone.trimStart('+')}", "phone number") }
-            it.bio?.takeIf(String::isNotBlank)?.let { bio -> ContactInfoRow(MaterialSymbols.Info, bio) }
         }
         if (error != null) {
-            Text(error, style = MaterialTheme.typography.bodySmall, color = colors.secondary)
+            Text(error, style = MaterialTheme.typography.bodySmall, color = secondary)
             DefaultAction("Retry profile", onRefresh, compact = true)
         }
     }
 }
 
 @Composable
-private fun ContactPresence(presence: State<ConversationSubtitle>, secondary: Color) {
+internal fun ContactPresence(presence: State<ConversationSubtitle>, secondary: Color) {
     val current = presence.value
-    if (current.text.isNotBlank()) Text(current.text, style = MaterialTheme.typography.labelSmall,
-        color = if (current.online) DefaultDesign.colors.accent else secondary)
+    if (current.text.isBlank()) return
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (current.online) Spacer(Modifier.size(8.dp).background(DefaultDesign.colors.online, DefaultDesign.avatarShape))
+        Text(current.text, style = MaterialTheme.typography.labelMedium, color = secondary, maxLines = 1)
+    }
 }
 
 @Composable
 internal fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String? = null) {
     val colors = DefaultDesign.colors
-    Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        DesignIcon(icon, null, Modifier.size(DefaultDesign.iconSize), tint = colors.secondary)
-        Text(value, Modifier.weight(1f), color = colors.text, style = MaterialTheme.typography.bodyMedium)
+    val label = when (copyLabel) {
+        "username" -> "Username"
+        "phone number" -> "Mobile"
+        "public link" -> "Public link"
+        else -> "Bio"
+    }
+    Row(Modifier.fillMaxWidth().background(colors.panel).heightIn(min = 54.dp).padding(start = 16.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        DesignIcon(icon, null, Modifier.size(21.dp), tint = colors.accent)
+        Column(Modifier.weight(1f).padding(vertical = 7.dp)) {
+            Text(label, color = colors.secondary, style = MaterialTheme.typography.labelSmall)
+            Text(value, color = colors.text, style = MaterialTheme.typography.bodyMedium)
+        }
         if (copyLabel != null) {
             val clipboard = LocalClipboardManager.current
             val haptic = LocalHapticFeedback.current
@@ -111,12 +113,12 @@ internal fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String?
                 if (feedback > 0) { delay(950); feedback = 0 }
             }
             Box(Modifier.size(DefaultDesign.minimumTarget)) {
-                ComposerControl(if (feedback == 0) VectorIcons.Copy else VectorIcons.Check,
+                DefaultIconControl(if (feedback == 0) VectorIcons.Copy else VectorIcons.Check,
                     if (feedback == 0) "Copy $copyLabel" else "Copied $copyLabel", {
                         clipboard.setText(AnnotatedString(value))
                         if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         feedback++
-                    }, enabled = true, inset = { 4.dp }, animateIcon = true)
+                    }, quiet = true)
             }
         }
     }
@@ -151,7 +153,7 @@ internal fun ContactCategories(pager: PagerState, canvas: Color, select: (Shared
     }
     Column(Modifier.fillMaxWidth().background(canvas).padding(horizontal = 20.dp, vertical = 8.dp)
         .testTag("contact_profile_categories")) {
-        Text("SHARED CONTENT", style = MaterialTheme.typography.labelSmall, color = colors.secondary)
+        Text("Shared content", style = MaterialTheme.typography.titleMedium, color = colors.text)
         Box(Modifier.onSizeChanged { viewport = it.width }.horizontalScroll(scroll)) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 tabs.forEachIndexed { index, option ->
@@ -167,7 +169,7 @@ internal fun ContactCategories(pager: PagerState, canvas: Color, select: (Shared
                 }
             }
             if (width > 0) Box(Modifier.align(Alignment.BottomStart).offset { IntOffset(offset.value, 0) }
-                .width(24.dp).height(1.dp).background(colors.accent))
+                .width(24.dp).height(3.dp).background(colors.accent, DefaultDesign.controlShape))
         }
     }
 }

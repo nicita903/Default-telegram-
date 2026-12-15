@@ -109,9 +109,9 @@ internal fun PersonalProfileHeader(identity: ProfileIdentity, showProvider: Bool
 
 @Composable
 private fun PersonalDetails(identity: ProfileIdentity, phone: String?) {
+    identity.biography?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.Info, it) }
     identity.username?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.AccountCircle, "@$it", "username") }
     phone?.takeIf(String::isNotBlank)?.let { ContactInfoRow(com.vector.messenger.calling.CallIcons.Phone, "+${it.trimStart('+')}", "phone number") }
-    identity.biography?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.Info, it) }
 }
 
 @Composable
@@ -164,19 +164,19 @@ private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIde
     val changePhoto = avatars?.takeIf { owner != null && ProfileFieldCapability.Photo in identity.capabilities.fields }
     ProfilePortraitLayout(portrait, header = { height ->
         ProfileHero(portrait, height, subtitle = {
-            Text("Telegram", color = if (portrait.photo == null) DefaultDesign.colors.secondary else Color.White,
-                style = MaterialTheme.typography.labelMedium)
+            Text("Telegram", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium)
         }, actions = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                if (identity.capabilities.canEdit) ProfileAction(MaterialSymbols.Edit, "Edit profile",
+                if (identity.capabilities.canEdit) ProfileTile(MaterialSymbols.Edit, "Edit",
                     { vm.beginEdit(); onEdit() }, Modifier.weight(1f),
-                    owner != null && state.details?.account == owner.id && !state.loading)
-                if (changePhoto != null) ProfileAction(MaterialSymbols.AccountCircle, "Change profile photo",
-                    changePhoto::changeOwnPhoto, Modifier.weight(1f))
-                if (username != null && owner != null) ProfileAction(VectorIcons.Share, "Share profile",
-                    { shareOpen = true }, Modifier.weight(1f))
-                if (identity.capabilities.canPublish && owner != null) ProfileAction(VectorIcons.Plus,
-                    "Create post", onNew, Modifier.weight(1f))
+                    owner != null && state.details?.account == owner.id && !state.loading,
+                    primary = true, description = "Edit profile")
+                if (changePhoto != null) ProfileTile(MaterialSymbols.PhotoLibrary, "Photo",
+                    changePhoto::changeOwnPhoto, Modifier.weight(1f), description = "Change profile photo")
+                if (username != null && owner != null) ProfileTile(VectorIcons.Share, "Share",
+                    { shareOpen = true }, Modifier.weight(1f), description = "Share profile")
+                if (identity.capabilities.canPublish && owner != null) ProfileTile(VectorIcons.Plus,
+                    "Post", onNew, Modifier.weight(1f), description = "Create post")
             }
         }) {
             PersonalDetails(identity, owner?.phoneNumber)

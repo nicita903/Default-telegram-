@@ -110,6 +110,10 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
         ProfilePortraitLayout(portrait,
             Modifier.background(canvas).safeDrawingPadding().excludeModuleGestures().testTag("contact_profile"),
             back = onClose, menu = { menu = true },
+            compactSubtitle = {
+                if (detail?.user != null) ContactPresence(presence,
+                    if (portrait.photo != null) Color.White else DefaultDesign.colors.secondary)
+            },
             header = {
                 ContactProfileHeader(portrait, it, detail, presence, state.loading, state.busy, state.error,
                     onClose, onMute, onRefresh, onMembership?.let { action -> { action(true) } })
