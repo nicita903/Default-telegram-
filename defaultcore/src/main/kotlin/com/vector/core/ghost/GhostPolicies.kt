@@ -157,7 +157,7 @@ class GhostPolicies(private val store: GhostPolicyStore) {
         val enabled = specific?.contactEnabled ?: globalRecord?.master
         if (enabled == false) return false
         val override = specific?.value(feature)
-        if (enabled == true) return override ?: inheritedContactOverride ?: globalRecord.policy.value(feature)
+        if (enabled == true) return override ?: inheritedContactOverride ?: globalRecord?.policy?.value(feature)
             ?: accountRecord?.policy?.value(feature) ?: providerRecord?.policy?.value(feature)
             ?: (feature in setOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity, PrivacyCapability.ReadReporting))
         return override ?: inheritedContactOverride
