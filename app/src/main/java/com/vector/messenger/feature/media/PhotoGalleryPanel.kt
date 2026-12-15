@@ -99,7 +99,7 @@ fun PhotoGalleryPanel(
     }
     RegisterFloatingBackdrop()
     Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy())) {
         FloatingBackdropHost {
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = .34f)).clickable(indication = null,
             interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) { dismiss() }) {

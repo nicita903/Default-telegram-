@@ -75,18 +75,17 @@ class ContactProfileRefinementUiTest {
         assertEquals(pinnedTop, tabs.fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
-    @Test fun labeledActionsAndViewAllWork() {
+    @Test fun labeledActionsAndOverviewTitlesWork() {
         open()
-        compose.onNodeWithText("Message").assertHasClickAction()
+        compose.onNodeWithText("Message").assertDoesNotExist()
         compose.onNodeWithText("Mute").assertHasClickAction()
         compose.onNodeWithContentDescription("Mute notifications").performClick()
         compose.onNodeWithContentDescription("Unmute notifications").assertExists()
         compose.onNodeWithContentDescription("Copy username").assertHasClickAction()
-        compose.onNodeWithContentDescription("Message").performClick()
-        compose.runOnIdle { assertTrue(returned) }
         val overview = compose.onNodeWithTag("contact_profile_page_All")
-        overview.performScrollToNode(hasText("View All →"))
-        compose.onAllNodesWithText("View All →").onFirst().performClick()
+        overview.performScrollToNode(hasText("MEDIA"))
+        compose.onNodeWithText("View All →").assertDoesNotExist()
+        compose.onNodeWithText("MEDIA").assertHasClickAction().performClick()
         compose.onNodeWithText("Media").assertIsSelected()
     }
 
@@ -109,10 +108,82 @@ class ContactProfileRefinementUiTest {
         surface.performTouchInput { swipeDown() }
         surface.performTouchInput { swipeDown() }
         compose.onNodeWithTag("profile_compact").assertDoesNotExist()
-        assertEquals(initial, portrait.fetchSemanticsNode().boundsInRoot)
+        assertEquals(initial.top, portrait.fetchSemanticsNode().boundsInRoot.top, 1f)
     }
 
-    private fun open() {
+    @Test fun pinchingChangesMediaRows() {
+        open()
+        compose.onNodeWithText("Media").performClick()
+        val media = compose.onNodeWithTag("contact_profile_page_Media")
+        media.performTouchInput {
+            down(0, Offset(width * .2f, center.y))
+            down(1, Offset(width * .8f, center.y))
+            updatePointerTo(0, Offset(width * .35f, center.y))
+            updatePointerTo(1, Offset(width * .65f, center.y))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle { assertEquals(6, scrolls[SharedCategory.Media.ordinal].layoutInfo.totalItemsCount) }
+    }
+
+    @Test fun circleTitleOpensGridAndSpreadingFingersEnlargesCircles() {
+        open()
+        val overview = compose.onNodeWithTag("contact_profile_page_All")
+        overview.performScrollToNode(hasText("VIDEO CIRCLES"))
+        compose.onNodeWithText("VIDEO CIRCLES").performClick()
+        compose.onNodeWithText("Circles").assertIsSelected()
+        compose.onNodeWithTag("contact_profile_page_Circles").performTouchInput {
+            down(0, Offset(width * .35f, center.y))
+            down(1, Offset(width * .65f, center.y))
+            updatePointerTo(0, Offset(width * .2f, center.y))
+            updatePointerTo(1, Offset(width * .8f, center.y))
+            move()
+            up(1)
+            up(0)
+        }
+        compose.runOnIdle { assertEquals(16, scrolls[SharedCategory.Circles.ordinal].layoutInfo.totalItemsCount) }
+    }
+
+    @Test fun directoryDetailsAreNotShownInChat() {
+        details.value = details.value.copy(birthday = "9 May", registration = "March 2020")
+        open()
+        compose.onNodeWithText("Posts").assertDoesNotExist()
+        compose.onNodeWithText("User ID").assertDoesNotExist()
+        compose.onNodeWithText("9 May").assertDoesNotExist()
+        compose.onNodeWithText("March 2020").assertDoesNotExist()
+    }
+
+    @Test fun contactDirectoryIncludesKnownAccountFields() {
+        details.value = details.value.copy(birthday = "9 May", registration = "March 2020")
+        open(directory = true)
+        compose.onNodeWithText("User ID").assertExists()
+        compose.onNodeWithText("9 May").assertExists()
+        compose.onNodeWithText("March 2020").assertExists()
+        compose.onNodeWithTag("contact_profile_pager").assertDoesNotExist()
+        compose.onNodeWithText("Media").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Message").performClick()
+        compose.runOnIdle { assertTrue(returned) }
+    }
+
+    @Test fun pullExpandsTheSameBannerAndKeepsItsTopFixed() {
+        details.value = details.value.copy(photo = com.vector.core.profile.ProfilePhoto(42))
+        open()
+        val portrait = compose.onNodeWithTag("profile_portrait")
+        val bounds = portrait.fetchSemanticsNode().boundsInRoot
+        compose.onNodeWithTag("contact_profile").performTouchInput {
+            swipe(Offset(width * .5f, height * .21f), Offset(width * .5f, height * .84f), 400)
+        }
+        compose.waitForIdle()
+        val expanded = portrait.fetchSemanticsNode().boundsInRoot
+        assertEquals(bounds.top, expanded.top, 1f)
+        assertTrue(expanded.height > bounds.height)
+        if (expanded.width <= compose.onNodeWithTag("contact_profile").fetchSemanticsNode().boundsInRoot.height * .75f) {
+            assertEquals(expanded.width, expanded.height, 1f)
+        }
+    }
+
+    private fun open(directory: Boolean = false) {
         val pages = SharedCategory.entries.filterNot { it == SharedCategory.All }.associateWith { category ->
             val entries = if (category in listOf(SharedCategory.Media, SharedCategory.Circles)) List(30) { index ->
                 val type = if (category == SharedCategory.Media) MediaKind.Photo else MediaKind.VideoNote
@@ -130,7 +201,7 @@ class ContactProfileRefinementUiTest {
                     presence, media, Color.Black, onClose = { returned = true }, onSearch = {},
                     onMute = { details.value = details.value.copy(muted = !details.value.muted) },
                     onRefresh = {}, onLoad = { category, _ -> if (category == SharedCategory.Media) paginated = true },
-                    listStates = scrolls)
+                    listStates = scrolls, directory = directory)
             }
         }
     }

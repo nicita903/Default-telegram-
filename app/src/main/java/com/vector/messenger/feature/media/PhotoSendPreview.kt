@@ -49,7 +49,7 @@ fun PhotoSendPreview(
     val index = uris.indexOf(current).coerceAtLeast(0)
     val uri = uris[index]
     Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy())) {
         Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding().imePadding().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${index + 1} / ${uris.size} · Photos", Modifier.weight(1f), color = colors.text, style = MaterialTheme.typography.titleMedium)

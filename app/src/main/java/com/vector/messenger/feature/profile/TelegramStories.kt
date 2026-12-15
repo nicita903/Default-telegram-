@@ -74,6 +74,8 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
         listOfNotNull(post.file, post.thumbnail).filter { it.localPath != null }.forEach { files[it.fileId] = it }
         publishRecords()
     }
+    suspend fun mapContactPost(json: JSONObject): TelegramPost = withContext(Dispatchers.IO) { client.map(json) }
+
     fun observeFile(initial: ProfilePhoto, requestPreview: Boolean = false): Flow<ProfilePhoto> = flow {
         val id = initial.fileId
         val session = epoch

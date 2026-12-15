@@ -78,7 +78,7 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
         }
     }
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy(!canExport))) {
         MediaOverlayPalette {
         FloatingBackdropHost {
         Box(Modifier.fillMaxSize().designCanvas(DefaultDesign.colors.mediaCanvas).testTag("media_viewer")) {

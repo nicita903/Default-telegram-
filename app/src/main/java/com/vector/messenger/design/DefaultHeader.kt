@@ -35,6 +35,7 @@ fun DefaultHeader(
     compactConversation: Boolean = false,
     selectionCount: Int = 0, onExitSelection: () -> Unit = {},
     compactModuleSpacing: Boolean = false,
+    conversationNameModifier: Modifier = Modifier,
 ) {
     if (compactConversation) {
         val colors = DefaultDesign.colors
@@ -48,7 +49,7 @@ fun DefaultHeader(
             Text("${if(selectionCount>0)selectionCount else lastSelectionCount} selected",Modifier.align(Alignment.Center),color=DefaultDesign.colors.text,style=MaterialTheme.typography.titleMedium)
         } else {
         CompactConversationHeader(title, subtitle, chrome.then(titleModifier), leading, trailing,
-            avatarName, avatarPhoto, avatarId, avatarUser, subtitleContent, onContact)
+            avatarName, avatarPhoto, avatarId, avatarUser, subtitleContent, onContact, conversationNameModifier)
         }
         }
         return
@@ -99,7 +100,7 @@ private fun CompactConversationHeader(
     title: String, subtitle: String, modifier: Modifier,
     leading: @Composable RowScope.() -> Unit, trailing: @Composable RowScope.() -> Unit,
     avatarName: String?, avatarPhoto: com.vector.core.profile.ProfilePhoto?, avatarId: Long, avatarUser: Boolean,
-    subtitleContent: (@Composable () -> Unit)?, onContact: (() -> Unit)?,
+    subtitleContent: (@Composable () -> Unit)?, onContact: (() -> Unit)?, nameModifier: Modifier,
 ) {
     val colors = DefaultDesign.colors
     val density = LocalDensity.current
@@ -123,7 +124,7 @@ private fun CompactConversationHeader(
         Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .then(if (onContact != null) Modifier.clickable(onClickLabel = "Open contact profile", onClick = onContact) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp,
+            Text(title, modifier = nameModifier, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp,
                 lineHeight = 20.sp, fontWeight = FontWeight.Medium), color = colors.text,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Spacer(Modifier.height(2.dp))

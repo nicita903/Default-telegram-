@@ -24,13 +24,21 @@ internal class ContactHeaderScroll(initialHidden: Float = 0f) {
     var hidden by mutableFloatStateOf(initialHidden)
         private set
 
+    var expansion by mutableFloatStateOf(0f)
+        private set
+
+    fun allowExpansion(pixels: Float) {
+        expansion = pixels.coerceAtLeast(0f)
+        hidden = hidden.coerceAtLeast(-expansion)
+    }
+
     fun resize(height: Int) {
         this.height = height
-        hidden = hidden.coerceIn(0f, height.toFloat())
+        hidden = hidden.coerceIn(-expansion, height.toFloat())
     }
 
     fun consume(delta: Float): Float {
-        val next = (hidden - delta).coerceIn(0f, height.toFloat())
+        val next = (hidden - delta).coerceIn(-expansion, height.toFloat())
         val consumed = hidden - next
         hidden = next
         return consumed
@@ -42,8 +50,14 @@ internal class ContactHeaderScroll(initialHidden: Float = 0f) {
  * shared header scrolls out; each pager child still owns its own vertical list position.
  */
 @Composable
-internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeaderScroll, header: @Composable () -> Unit,
+internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeaderScroll, hasPages: Boolean, header: @Composable () -> Unit,
     categories: @Composable () -> Unit, pages: @Composable () -> Unit) {
+    var viewport by remember { mutableIntStateOf(0) }
+    var measured by remember { mutableIntStateOf(0) }
+    if (measured > 0 && viewport > 0) {
+        val limit = if (hasPages) measured else (measured - viewport).coerceAtLeast(0)
+        SideEffect { headerScroll.resize(limit) }
+    }
     val scrollable = rememberScrollableState(headerScroll::consume)
     val nested = remember(headerScroll) {
         object : NestedScrollConnection {
@@ -55,10 +69,10 @@ internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeade
         }
     }
     Layout(
-        modifier = modifier.fillMaxSize().clipToBounds().nestedScroll(nested)
+        modifier = modifier.fillMaxSize().onSizeChanged { viewport = it.height }.clipToBounds().nestedScroll(nested)
             .scrollable(scrollable, Orientation.Vertical),
         content = {
-            Box(Modifier.fillMaxWidth().onSizeChanged { headerScroll.resize(it.height) }
+            Box(Modifier.fillMaxWidth().onSizeChanged { measured = it.height }
                 .testTag("contact_profile_header")) { header() }
             Box(Modifier.fillMaxWidth()) { categories() }
             Box(Modifier.fillMaxSize().background(profileCanvas())) { pages() }
@@ -68,7 +82,7 @@ internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeade
         val height = constraints.maxHeight
         val header = measurables[0].measure(Constraints(minWidth = width, maxWidth = width))
         val tabs = measurables[1].measure(Constraints(minWidth = width, maxWidth = width, maxHeight = height))
-        val hidden = headerScroll.hidden.roundToInt().coerceIn(0, header.height)
+        val hidden = headerScroll.hidden.roundToInt().coerceIn(-headerScroll.expansion.roundToInt(), header.height)
         val tabsTop = header.height - hidden
         val pagesTop = tabsTop + tabs.height
         val pager = measurables[2].measure(Constraints.fixed(width, (height - pagesTop).coerceAtLeast(0)))

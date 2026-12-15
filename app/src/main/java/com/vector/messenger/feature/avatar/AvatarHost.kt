@@ -75,7 +75,7 @@ private fun AvatarViewerDialog(avatars: AvatarViewModel, state: AvatarViewerStat
         if (index >= state.pictures.lastIndex - 2) avatars.moreHistory()
     }
     Dialog(onDismissRequest = avatars::close, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy(!state.identity.canSave))) {
         FloatingBackdropHost {
         Box(Modifier.fillMaxSize().designCanvas(colors.mediaCanvas)) {
             if (photo != null) key(session, photo.big.fileId) {

@@ -34,11 +34,11 @@ import com.vector.messenger.telegram.SharedCategory
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.ui.unit.Dp, detail: ContactDetails?, presence: State<ConversationSubtitle>,
+internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.ui.unit.Dp, rounding: () -> Float, detail: ContactDetails?, presence: State<ConversationSubtitle>,
     loading: Boolean, busy: Boolean, error: String?, onBack: () -> Unit,
-    onMute: () -> Unit, onRefresh: () -> Unit, onJoin: (() -> Unit)? = null) {
+    onMute: () -> Unit, onRefresh: () -> Unit, onJoin: (() -> Unit)? = null, directory: Boolean = false) {
     val secondary = DefaultDesign.colors.secondary
-    ProfileHero(portrait, height, subtitle = {
+    ProfileHero(portrait, height, rounding, subtitle = {
         if (detail?.user != null) ContactPresence(presence, secondary)
         if (detail?.kind == com.vector.core.ChatKind.Channel) Text(
             channelSubscribers(detail.channel?.subscriberCount) ?: "Channel",
@@ -47,7 +47,7 @@ internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.u
     }, actions = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             val channel = detail?.kind == com.vector.core.ChatKind.Channel
-            ProfileTile(VectorIcons.Chat, if (channel) "View channel" else "Message", onBack,
+            if (directory || channel) ProfileTile(VectorIcons.Chat, if (channel) "View channel" else "Message", onBack,
                 Modifier.weight(1f), primary = true)
             if (detail?.canCall == true && detail.user != null) {
                 VoiceCallAction(detail.user) { click, enabled, _ ->
@@ -71,6 +71,12 @@ internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.u
             it.channel?.publicLink?.let { link -> ContactInfoRow(MaterialSymbols.Link, link, "public link") }
             it.phone?.takeIf(String::isNotBlank)?.let { phone -> ContactInfoRow(CallIcons.Phone, "+${phone.trimStart('+')}", "phone number") }
         }
+        if (directory && detail?.user != null) {
+            detail.birthday?.let { ContactInfoRow(MaterialSymbols.Info, it, label = "Date of birth") }
+            ContactInfoRow(MaterialSymbols.AccountCircle, detail.user.toString(), "user ID", "User ID")
+            ContactInfoRow(VectorIcons.Clock, detail.registration ?: "Unavailable", label = "Registered")
+            DirectoryStories(detail.chat)
+        }
         if (error != null) {
             Text(error, style = MaterialTheme.typography.bodySmall, color = secondary)
             DefaultAction("Retry profile", onRefresh, compact = true)
@@ -89,14 +95,14 @@ internal fun ContactPresence(presence: State<ConversationSubtitle>, secondary: C
 }
 
 @Composable
-internal fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String? = null) {
-    val colors = DefaultDesign.colors
-    val label = when (copyLabel) {
+internal fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String? = null,
+    label: String = when (copyLabel) {
         "username" -> "Username"
         "phone number" -> "Mobile"
         "public link" -> "Public link"
         else -> "Bio"
-    }
+    }) {
+    val colors = DefaultDesign.colors
     Row(Modifier.fillMaxWidth().background(colors.panel).heightIn(min = 54.dp).padding(start = 16.dp, end = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         DesignIcon(icon, null, Modifier.size(21.dp), tint = colors.accent)

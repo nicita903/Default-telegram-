@@ -53,7 +53,7 @@ fun MusicMiniPlayer() {
     val settings = LocalAppearance.current
     val track = current ?: retained ?: return
     AnimatedVisibility(visible, enter = VectorMotionSpec.menuEnter(settings), exit = VectorMotionSpec.menuExit(settings)) {
-    Row(Modifier.fillMaxWidth().excludeModuleGestures().background(DefaultDesign.colors.raised).navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().excludeModuleGestures().padding(horizontal = 12.dp, vertical = 4.dp).background(DefaultDesign.colors.raised, androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         AlbumArtwork(track, 34.dp)
         Column(Modifier.weight(1f).clickable(onClickLabel = "Open Now Playing") { vm.openPlayer() }) {
@@ -64,7 +64,7 @@ fun MusicMiniPlayer() {
                 if (latest.duration > 0) latest.queue.position.toFloat() / latest.duration else 0f
             }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
         }
-        DefaultAction(if (playing) "Pause" else "Play", vm.player::toggle, compact = true)
+        DefaultIconControl(if (playing) VectorIcons.Pause else VectorIcons.Play, if (playing) "Pause" else "Play", vm.player::toggle, emphasized = true)
         DefaultIconControl(MaterialSymbols.Close, "Stop music", vm.player::stop, quiet = true)
     }
     }

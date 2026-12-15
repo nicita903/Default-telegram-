@@ -13,11 +13,30 @@ enum class SharedCategory(val label: String, val filter: String = "") {
     All("All"), Media("Media", "PhotoAndVideo"), Circles("Circles", "VideoNote"), Files("Files", "Document"),
     Links("Links", "Url"), Music("Music", "Audio"), Voice("Voice", "VoiceNote"), GIFs("GIFs", "Animation")
 }
+internal fun contactBirthday(value: JSONObject?): String? {
+    if (value == null) return null
+    val year = value.optInt("year")
+    val date = runCatching { java.time.MonthDay.of(value.optInt("month"), value.optInt("day")) }.getOrNull() ?: return null
+    val formatted = date.format(java.time.format.DateTimeFormatter.ofPattern("d MMMM"))
+    return if (year in 1..9999) "$formatted $year" else formatted
+}
+
+internal fun contactRegistration(info: JSONObject?): String? {
+    val year = info?.optInt("registration_year")?.takeIf { it in 1..9999 } ?: return null
+    val month = info.optInt("registration_month")
+    return if (month in 1..12) java.time.YearMonth.of(year, month)
+        .format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy")) else year.toString()
+}
+
+internal data class ContactStoryRef(val id: Int, val date: Long)
+internal data class ContactStoryPage(val entries: List<ContactStoryRef>, val next: Int = 0)
+
 data class ContactDetails(val chat: Long, val name: String, val user: Long? = null, val username: String? = null,
     val bio: String? = null, val phone: String? = null, val photo: ProfilePhoto? = null,
     val kind: ChatKind = ChatKind.Contact, val protectedContent: Boolean = false, val muted: Boolean = false,
     val canMute: Boolean = true, val canCall: Boolean = false, val channel: ChannelInfo? = null,
-    internal val channelGroupId: Long? = null) { override fun toString() = "ContactDetails([redacted])" }
+    internal val channelGroupId: Long? = null, val birthday: String? = null,
+    val registration: String? = null) { override fun toString() = "ContactDetails([redacted])" }
 data class SharedLink(val url: String, val title: String? = null, val image: TelegramMedia? = null) { override fun toString() = "SharedLink([redacted])" }
 data class SharedEntry(val message: Message, val links: List<SharedLink> = emptyList()) {
     override fun toString() = "SharedEntry([redacted])"
@@ -29,6 +48,26 @@ data class SharedPage(val entries: List<SharedEntry>, val next: Long)
 class ContactLibraryRepository @Inject constructor(private val manager: TdlibClientManager, private val avatars: TdlibAvatarClient) {
     val updates = manager.contactLibraryUpdates
     private suspend fun call(account: Long, value: JSONObject) = avatars.call(value, account)
+    internal suspend fun contactStories(account: Long, chat: Long, active: Boolean, from: Int): ContactStoryPage {
+        val result = call(account, if (active) request("getChatActiveStories", "chat_id" to chat)
+            else request("getChatPostedToChatPageStories", "chat_id" to chat, "from_story_id" to from, "limit" to 24))
+        val raw = result.optJSONArray("stories")?.objects().orEmpty()
+        val entries = raw.mapNotNull { json ->
+            val id = json.optInt(if (active) "story_id" else "id")
+            if (id <= 0 || json.optBoolean("is_live") || json.optBoolean("is_being_posted")) null
+            else ContactStoryRef(id, json.optLong("date"))
+        }
+        val last = raw.lastOrNull()?.optInt("id") ?: 0
+        return ContactStoryPage(entries, if (!active && last != from && raw.size >= 24) last else 0)
+    }
+
+    internal suspend fun contactStory(account: Long, chat: Long, id: Int, method: String): JSONObject {
+        require(method in setOf("getStory", "openStory", "closeStory"))
+        val query = request(method, "story_poster_chat_id" to chat, "story_id" to id)
+        if (method == "getStory") query.put("only_local", false)
+        return call(account, query)
+    }
+
     suspend fun details(chat: Long, account: Long): ContactDetails {
         val json = call(account, request("getChat", "chat_id" to chat))
         val type = json.optJSONObject("type")
@@ -59,7 +98,9 @@ class ContactLibraryRepository @Inject constructor(private val manager: TdlibCli
             kind, json.optBoolean("has_protected_content") || restricted(json), effectiveMute,
             channel?.subscribed ?: (kind != ChatKind.Channel && user != account),
             canCall = user != null && user != account && full?.optBoolean("can_be_called") == true,
-            channel = channel, channelGroupId = groupId)
+            channel = channel, channelGroupId = groupId,
+            birthday = contactBirthday(full?.optJSONObject("birthdate")),
+            registration = contactRegistration(json.optJSONObject("action_bar")?.optJSONObject("account_info")))
     }
     fun updated(details: ContactDetails, update: JSONObject): ContactDetails {
         val user = update.optJSONObject("user")
@@ -69,7 +110,7 @@ class ContactLibraryRepository @Inject constructor(private val manager: TdlibCli
                 phone = user.safeText("phone_number").takeIf(String::isNotBlank))
         }
         if (update.optLong("user_id") == details.user) update.optJSONObject("user_full_info")?.let {
-            return details.copy(bio = it.optJSONObject("bio")?.safeText("text")?.takeIf(String::isNotBlank),
+            return details.copy(birthday = contactBirthday(it.optJSONObject("birthdate")), bio = it.optJSONObject("bio")?.safeText("text")?.takeIf(String::isNotBlank),
                 canCall = details.canMute && it.optBoolean("can_be_called"))
         }
         return details

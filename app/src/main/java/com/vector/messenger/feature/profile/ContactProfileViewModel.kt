@@ -41,22 +41,22 @@ class ContactProfileViewModel @Inject constructor(private val repository: Contac
             if (owner != 0L && owner != id) close()
         }
     } }
-    fun open(chat: Long) {
+    fun open(chat: Long, directory: Boolean = false) {
         if (state.value.chat == chat) return
         close()
         owner = account.state.value.profile?.id?.takeIf { account.state.value.authenticated } ?: return
         mutable.value = ContactProfileState(chat = chat)
         refresh()
-        listOf(SharedCategory.Media, SharedCategory.Circles, SharedCategory.Music, SharedCategory.Files, SharedCategory.Links, SharedCategory.Voice).forEach { load(it, preview = true) }
+        if (!directory) listOf(SharedCategory.Media, SharedCategory.Circles, SharedCategory.Music, SharedCategory.Files, SharedCategory.Links, SharedCategory.Voice).forEach { load(it, preview = true) }
         changes = viewModelScope.launch { repository.updates.collect { update ->
             when (update.optString("@type")) {
-                "updateDeleteMessages" -> if (update.optLong("chat_id") == chat) {
+                "updateDeleteMessages" -> if (!directory && update.optLong("chat_id") == chat) {
                     val ids = update.optJSONArray("message_ids") ?: return@collect
                     val deleted = (0 until ids.length()).map { ids.optLong(it) }.toSet(); removed.addAll(deleted)
                     mutable.update { value -> value.copy(pages = value.pages.mapValues { (_, page) -> page.copy(entries = page.entries.filterNot { it.message.id in deleted }) }) }
                 }
-                "updateMessageContent" -> if (update.optLong("chat_id") == chat) reloadMessage(update.optLong("message_id"))
-                "updateNewMessage" -> update.optJSONObject("message")?.takeIf { it.optLong("chat_id") == chat }?.let { reloadMessage(it.optLong("id")) }
+                "updateMessageContent" -> if (!directory && update.optLong("chat_id") == chat) reloadMessage(update.optLong("message_id"))
+                "updateNewMessage" -> if (!directory) update.optJSONObject("message")?.takeIf { it.optLong("chat_id") == chat }?.let { reloadMessage(it.optLong("id")) }
                 "updateUser", "updateUserFullInfo" -> {
                     val user = update.optJSONObject("user")?.optLong("id") ?: update.optLong("user_id")
                     if (user == state.value.details?.user) mutable.update { value ->
@@ -163,6 +163,37 @@ class ContactProfileViewModel @Inject constructor(private val repository: Contac
             catch (_: Exception) { /* Leave verified history visible until a retry succeeds. */ }
         }
     }
+    internal fun directoryAccount(chat: Long): Long {
+        check(state.value.chat == chat && owner != 0L && owner == account.state.value.profile?.id)
+        return owner
+    }
+
+    internal suspend fun stories(chat: Long, active: Boolean, from: Int) =
+        repository.contactStories(directoryAccount(chat), chat, active, from)
+
+    internal suspend fun watchStory(chat: Long, id: Int, stories: TelegramStories, show: (TelegramPost) -> Unit) {
+        val accountId = directoryAccount(chat)
+        val token = generation
+        val post = stories.mapContactPost(repository.contactStory(accountId, chat, id, "getStory"))
+        check(post.chat == chat && post.id == id && post.file != null && !post.pending)
+        check(generation == token && stories.state.value.account == accountId)
+        try {
+            repository.contactStory(accountId, chat, id, "openStory")
+            ensureActiveSession(token, accountId)
+            show(post)
+            awaitCancellation()
+        } finally {
+            withContext(NonCancellable) {
+                try { withTimeout(3000) { repository.contactStory(accountId, chat, id, "closeStory") } }
+                catch (_: Exception) { /* Session ended or Telegram no longer has the story. */ }
+            }
+        }
+    }
+
+    private fun ensureActiveSession(token: Long, accountId: Long) {
+        check(generation == token && owner == accountId && account.state.value.authenticated)
+    }
+
     fun close() {
         generation++; detailsJob?.cancel(); jobs.values.forEach { it.cancel() }; jobs.clear(); changes?.cancel()
         removed.clear(); revisions.clear(); owner = 0; mutable.value = ContactProfileState()

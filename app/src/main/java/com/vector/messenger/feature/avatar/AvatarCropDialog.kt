@@ -30,7 +30,7 @@ internal fun AvatarCropDialog(uri: String, chats: ChatsViewModel, avatars: Avata
     var zoom by remember(uri) { mutableFloatStateOf(1f) }
     var pan by remember(uri) { mutableStateOf(Offset.Zero) }
     Dialog(onDismissRequest = { if (!edit.busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy())) {
         Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Profile photo", color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.weight(1f))

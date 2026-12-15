@@ -162,8 +162,8 @@ private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIde
     val portrait = Portrait(identity.displayName,
         com.vector.messenger.telegram.AvatarOwner(avatar?.userId ?: 0L), avatar?.photo)
     val changePhoto = avatars?.takeIf { owner != null && ProfileFieldCapability.Photo in identity.capabilities.fields }
-    ProfilePortraitLayout(portrait, header = { height ->
-        ProfileHero(portrait, height, subtitle = {
+    ProfilePortraitLayout(portrait, header = { height, rounding ->
+        ProfileHero(portrait, height, rounding, subtitle = {
             Text("Telegram", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium)
         }, actions = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -223,7 +223,12 @@ internal fun PersonalPostsGrid(identityKey: String, posts: List<TelegramPost>, s
         snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.first { it >= posts.size - 3 }
         load()
     }
-    LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().background(profileCanvas()).testTag("personal_profile_grid"),
+    var columns by rememberSaveable(identityKey) { mutableIntStateOf(2) }
+    val zoom = if (showPosts && posts.isNotEmpty()) {
+        Modifier.photoGridZoom(columns, minimum = 1) { next, _, _ -> columns = next }
+    } else Modifier
+    LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().background(profileCanvas())
+        .then(zoom).testTag("personal_profile_grid"),
         state = grid, contentPadding = PaddingValues(20.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (includeHeader) item(key = "identity", span = { GridItemSpan(maxLineSpan) }) { Column(content = header) }
@@ -419,17 +424,7 @@ internal fun TelegramPostScreen(vm: ProfileModuleViewModel, id: Int, onBack: () 
         }
         return
     }
-    val context = LocalContext.current
-    val window = remember(context) {
-        generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
-            .filterIsInstance<android.app.Activity>().firstOrNull()?.window
-    }
-    DisposableEffect(window, post.protected) {
-        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
-        val added = post.protected && window != null && window.attributes.flags and flag == 0
-        if (added) window?.addFlags(flag)
-        onDispose { if (added) window?.clearFlags(flag) }
-    }
+    if (post.protected) com.vector.messenger.feature.SecureSettingsWindow()
     val file = StoryViewerFile(vm.stories, post.file)
     val thumb = StoryViewerFile(vm.stories, post.thumbnail)
     val settings = LocalAppearance.current

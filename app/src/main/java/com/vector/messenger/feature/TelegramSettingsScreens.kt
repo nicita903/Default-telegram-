@@ -60,7 +60,7 @@ internal val telegramSettingLinks = listOf(
     val list = rememberLazyListState()
     LaunchedEffect(focus) {
         if (focus == "tg_antidelete") list.scrollToItem(2)
-        if (focus == "verification") list.scrollToItem(13)
+        if (focus == "verification") list.scrollToItem(14)
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp).testTag("settings_scroll"), state = list,
         contentPadding = PaddingValues(bottom = 28.dp)) {
@@ -71,6 +71,7 @@ internal val telegramSettingLinks = listOf(
                 subtitle = "Activity, visibility and contact exceptions") { onNavigate(SettingsRoutes.category("tg_ghost")) }
         }
         item("antidelete") { com.vector.messenger.feature.antidelete.AntiDeleteSettings(viewModel.antiDelete, inline = true) }
+        item("capture") { CaptureSetting() }
         val groups = listOf(
             "Visibility" to listOf("tg_privacy_seen", "tg_privacy_phone", "tg_privacy_photos", "tg_privacy_forward"),
             "Communication" to listOf("tg_privacy_calls", "tg_privacy_p2p", "tg_privacy_invites", "tg_blocked"),
