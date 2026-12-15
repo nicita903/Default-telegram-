@@ -20,6 +20,12 @@ enum class GhostReadMode { AfterSending, AfterTyping, Manually;
     }
 }
 
+sealed interface ConversationGhostEdit {
+    data class Enabled(val value: Boolean) : ConversationGhostEdit
+    data class Hide(val feature: PrivacyCapability, val value: Boolean) : ConversationGhostEdit
+    data class ReadMode(val mode: GhostReadMode) : ConversationGhostEdit
+}
+
 /** Null means inherit. A false override explicitly allows the activity. */
 data class GhostPolicy(
     val typing: Boolean? = null,
@@ -28,6 +34,7 @@ data class GhostPolicy(
     val readReporting: Boolean? = null,
     val online: Boolean? = null,
     val storyViews:Boolean?=null, val mediaConsumption:Boolean?=null, val mediaViewing:Boolean?=null,
+    val contactEnabled: Boolean? = null, val contactReadMode: GhostReadMode? = null,
 ) {
     fun value(feature: PrivacyCapability): Boolean? = when (feature) {
         PrivacyCapability.Typing -> typing
@@ -146,9 +153,11 @@ class GhostPolicies(private val store: GhostPolicyStore) {
 
     private fun resolve(feature: PrivacyCapability, contact: CoreUserId?, inheritedContactOverride: Boolean?,
         accountRecord: GhostPolicyRecord?, providerRecord: GhostPolicyRecord?, globalRecord: GhostPolicyRecord?): Boolean {
-        if (globalRecord?.master == false) return false
-        val override = contact?.let { accountRecord?.contacts?.get(it.remoteId)?.value(feature) }
-        if (globalRecord?.master == true) return override ?: inheritedContactOverride ?: globalRecord.policy.value(feature)
+        val specific = contact?.let { accountRecord?.contacts?.get(it.remoteId) }
+        val enabled = specific?.contactEnabled ?: globalRecord?.master
+        if (enabled == false) return false
+        val override = specific?.value(feature)
+        if (enabled == true) return override ?: inheritedContactOverride ?: globalRecord.policy.value(feature)
             ?: accountRecord?.policy?.value(feature) ?: providerRecord?.policy?.value(feature)
             ?: (feature in setOf(PrivacyCapability.Typing, PrivacyCapability.Recording, PrivacyCapability.UploadActivity, PrivacyCapability.ReadReporting))
         return override ?: inheritedContactOverride
@@ -163,7 +172,6 @@ class GhostPolicies(private val store: GhostPolicyStore) {
     fun onlineRequest(account: AccountId, legacy: Set<Long>, supported: Set<PrivacyCapability>): OnlinePrivacyRequest {
         if (PrivacyCapability.LastSeenAndOnline !in supported) return OnlinePrivacyRequest()
         val current = records.value
-        if (current[GhostPolicyScope.Global]?.master == false) return OnlinePrivacyRequest()
         val accountRecord = current[GhostPolicyScope.Account(account)]
         val all = resolve(PrivacyCapability.LastSeenAndOnline, null, null, accountRecord,
             current[GhostPolicyScope.Provider(account.providerId)], current[GhostPolicyScope.Global])
@@ -171,7 +179,12 @@ class GhostPolicies(private val store: GhostPolicyStore) {
         val ids=legacy + contacts.keys.mapNotNull {it.toLongOrNull()?.takeIf {id -> id>0}}
         val restricted=linkedSetOf<Long>();val allowed=linkedSetOf<Long>()
         for(id in ids) {
-            val override=contacts[id.toString()]?.online ?: true.takeIf {id in legacy}
+            val specific = contacts[id.toString()]
+            val override = when (specific?.contactEnabled ?: current[GhostPolicyScope.Global]?.master) {
+                false -> false
+                else -> specific?.online ?: true.takeIf { id in legacy }
+                    ?: if (specific?.contactEnabled == true) configured(account, PrivacyCapability.LastSeenAndOnline) else null
+            }
             if(override==true)restricted+=id
             else if(all && override==false)allowed+=id
         }
@@ -200,7 +213,10 @@ class GhostPolicies(private val store: GhostPolicyStore) {
         val providerRecord = current[GhostPolicyScope.Provider(account.providerId)] ?: return false
         val globalRecord = current[GhostPolicyScope.Global] ?: return false
         val hidden = resolve(PrivacyCapability.ReadReporting, contact, contactOverride, accountRecord, providerRecord, globalRecord)
-        return if (origin == ReadReportOrigin.Automatic) !hidden else globalRecord.master == true && hidden && globalRecord.readMode.allows(origin)
+        val specific = contact?.let { accountRecord.contacts[it.remoteId] }
+        if (origin == ReadReportOrigin.Automatic) return !hidden
+        return (specific?.contactEnabled ?: globalRecord.master) == true && hidden &&
+            (specific?.contactReadMode ?: globalRecord.readMode).allows(origin)
     }
 
     private fun allowsPrepared(account: AccountId, contact: CoreUserId?, feature: PrivacyCapability, override: Boolean?): Boolean {

@@ -84,36 +84,40 @@ private fun GhostState.serverStatus() = when {
 
 @Composable
 internal fun GhostConversationControls(
-    state: GhostState, preferences: PreferencesViewModel, working: Boolean, openSettings: () -> Unit,
+    state: GhostState, preferences: PreferencesViewModel, working: Boolean, userId: Long,
 ) {
-    val active = state.globalEnabled == true
+    val account = state.accountId ?: return
+    val contact = com.vector.core.identity.CoreUserId(account, userId.toString())
+    val active = state.contactPolicies[userId]?.contactEnabled ?: state.globalEnabled
+        ?: (state.saved.enabled && userId in state.saved.contacts)
     val editable = state.initialized && !state.busy && !working
-    key(state.accountId) {
-        GhostMenuRow(
-            active = active, editable = editable,
-            toggle = { preferences.ghostEnabled(!active) },
-            settings = { if (!working) openSettings() },
-        ) {
-            GhostQuickSettings(state, editable && active, change = { feature, hide ->
-                if (feature == PrivacyCapability.LastSeenAndOnline)
-                    preferences.ghostOnlineScope(GhostPolicyScope.Global, hide)
-                else preferences.ghostLocalPolicy(GhostPolicyScope.Global, feature, hide)
-            }, readMode = preferences::ghostReadMode)
-            MenuAction("All Ghost Mode settings", SettingsIcons.Controls, enabled = !working, action = openSettings)
+    key(contact) {
+        GhostMenuRow(active, editable, toggle = {
+            preferences.editConversationGhost(contact, ConversationGhostEdit.Enabled(it))
+        }) {
+            GhostQuickSettings(state, userId, editable && active, change = { feature, hide ->
+                preferences.editConversationGhost(contact, ConversationGhostEdit.Hide(feature, hide))
+            }, readMode = { mode ->
+                preferences.editConversationGhost(contact, ConversationGhostEdit.ReadMode(mode))
+            })
+            state.error?.let { SettingsNote(it) }
         }
     }
 }
 
 @Composable
 internal fun GhostQuickSettings(
-    state: GhostState, enabled: Boolean, change: (PrivacyCapability, Boolean) -> Unit,
+    state: GhostState, userId: Long, enabled: Boolean, change: (PrivacyCapability, Boolean) -> Unit,
     readMode: (GhostReadMode) -> Unit,
 ) {
+    val policy = state.contactPolicies[userId]
+    val mode = policy?.contactReadMode ?: state.readMode
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
         for ((_, capabilities) in quickSections) {
             for (feature in capabilities.filter(state::supports)) {
                 val online = feature == PrivacyCapability.LastSeenAndOnline
-                val hidden = feature in state.configuredSuppression
+                val hidden = policy?.value(feature) ?: state.saved.contacts[userId]?.overrideFor(feature)
+                    ?: (feature in state.configuredSuppression)
                 val subtitle = when {
                     online -> state.serverStatus()
                     state.capabilitySupport[feature] == PrivacySupport.Unverified -> "Local filter · remote behavior unverified"
@@ -125,8 +129,8 @@ internal fun GhostQuickSettings(
                 }
                 if (feature == PrivacyCapability.ReadReporting && hidden) {
                     SettingsSegments("Mark as read", listOf("After sending", "After typing", "Manually"),
-                        state.readMode.ordinal, enabled = enabled) {
-                        if (it != state.readMode.ordinal) readMode(GhostReadMode.entries[it])
+                        mode.ordinal, enabled = enabled) {
+                        if (it != mode.ordinal) readMode(GhostReadMode.entries[it])
                     }
                 }
             }
@@ -288,7 +292,8 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ghostSections(
     change: (PrivacyCapability, Boolean) -> Unit,
 ) {
     val saved = id?.let { state.saved.contacts[it] }
-    val paused = state.globalEnabled == false || state.globalEnabled == null && !state.saved.enabled
+    val paused = id?.let { state.contactPolicies[it]?.contactEnabled }?.not()
+        ?: (state.globalEnabled == false || state.globalEnabled == null && !state.saved.enabled)
     sections.forEachIndexed { index, (title, capabilities) ->
         val features = capabilities.filter(state::supports)
         if (features.isNotEmpty()) item(title) {

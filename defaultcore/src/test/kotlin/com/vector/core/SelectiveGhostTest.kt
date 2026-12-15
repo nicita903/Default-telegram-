@@ -32,6 +32,52 @@ class SelectiveGhostTest {
         repeat(4) { assertFalse(client.onlinePolicy(AccountId(client.providerId, "1"))) }
         assertEquals(writes, client.setCalls)
     }
+    @Test fun conversationSwitchAndReadModeStayWithOneAccountAndPeer() = runTest {
+        val auth = Auth(); val store = Store(); val client = Client(allow)
+        val repo = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        repo.globalEnabled(false); runCurrent()
+        val account = AccountId(client.providerId, "1")
+        val peer = CoreUserId(account, "10")
+        val other = CoreUserId(account, "11")
+        repo.editConversation(peer, ConversationGhostEdit.Enabled(true)); runCurrent()
+        assertEquals(false, repo.state.value.globalEnabled)
+        assertFalse(client.actionPolicy(10, GhostActivity.Typing))
+        assertTrue(client.actionPolicy(11, GhostActivity.Typing))
+        repo.editConversation(peer, ConversationGhostEdit.Hide(PrivacyCapability.Recording, false)); runCurrent()
+        assertTrue(client.actionPolicy(10, GhostActivity.RecordingVoice))
+        repo.editConversation(peer, ConversationGhostEdit.ReadMode(GhostReadMode.Manually)); runCurrent()
+        assertEquals(GhostReadMode.AfterSending, repo.state.value.readMode)
+        val restored = GhostPolicies(store)
+        restored.prepare(account)
+        assertFalse(restored.allowsReadReporting(account, peer, ReadReportOrigin.Automatic, client.privacyCapabilities))
+        assertFalse(restored.allowsReadReporting(account, peer, ReadReportOrigin.AfterSending, client.privacyCapabilities))
+        assertTrue(restored.allowsReadReporting(account, other, ReadReportOrigin.Automatic, client.privacyCapabilities))
+        repo.globalEnabled(true); runCurrent()
+        repo.editConversation(peer, ConversationGhostEdit.Enabled(false)); runCurrent()
+        assertTrue(client.actionPolicy(10, GhostActivity.Typing))
+        assertFalse(client.actionPolicy(11, GhostActivity.Typing))
+        assertEquals(true, repo.state.value.globalEnabled)
+        auth.ready(false); runCurrent(); client.account = 2L; auth.ready(true); runCurrent()
+        repo.editConversation(peer, ConversationGhostEdit.Enabled(false)); runCurrent()
+        assertTrue(repo.state.value.contactPolicies.isEmpty())
+        assertFalse(client.actionPolicy(10, GhostActivity.Typing))
+    }
+
+    @Test fun conversationPresenceExceptionsNeverChangeTheOtherPeer() = runTest {
+        val policies = GhostPolicies(Store())
+        val account = AccountId(ProviderId("fixture"), "1")
+        val supported = setOf(PrivacyCapability.LastSeenAndOnline)
+        policies.prepare(account)
+        policies.setMaster(false)
+        policies.setContact(CoreUserId(account, "10"), GhostPolicy(contactEnabled = true, online = true))
+        policies.setContact(CoreUserId(account, "11"), GhostPolicy(online = true))
+        val request = policies.onlineRequest(account, emptySet(), supported)
+        assertFalse(request.restrictAll)
+        assertEquals(setOf(10L), request.restrictedUsers)
+        assertTrue(request.allowedUsers.isEmpty())
+    }
+
     @Test fun globalMasterAppliesWithoutContactsAndSurvivesAccountSwitchAndRestart() = runTest {
         val auth = Auth(); val store = Store(); val client = Client(allow)
         val first = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)

@@ -85,15 +85,16 @@ class SelectiveGhostUiTest {
         compose.runOnIdle { assertEquals(labels, tapped) }
     }
 
-    @Test fun quickSettingsExpandWithoutTogglingAndUseGlobalPolicyValues() {
-        val state = initial.copy(globalEnabled = true, configuredSuppression = setOf(PrivacyCapability.ReadReporting))
+    @Test fun quickSettingsExpandWithoutTogglingAndUseContactValues() {
+        val state = initial.copy(globalEnabled = false, configuredSuppression = setOf(PrivacyCapability.Typing),
+            contactPolicies = mapOf(10L to GhostPolicy(typing = false, readReporting = true, contactEnabled = true)))
         var change: Pair<PrivacyCapability, Boolean>? = null
         var mode: GhostReadMode? = null
         compose.setContent {
             DefaultTheme {
                 androidx.compose.foundation.layout.Column {
-                    GhostMenuRow(true, true, { fail("Unexpected toggle") }, { fail("Unexpected navigation") }) {
-                        GhostQuickSettings(state, true, { feature, hide -> change = feature to hide }, { mode = it })
+                    GhostMenuRow(true, true, { fail("Unexpected toggle") }) {
+                        GhostQuickSettings(state, 10L, true, { feature, hide -> change = feature to hide }, { mode = it })
                     }
                 }
             }
@@ -111,20 +112,27 @@ class SelectiveGhostUiTest {
         }
         expand.performClick()
         compose.onNodeWithText("Hide typing").assertDoesNotExist()
-        compose.onNodeWithText("All chats").assertIsOn()
+        compose.onNodeWithTag("ghost_contact_switch").assertIsOn()
     }
 
-    @Test fun menuRowShowsScopeAndKeepsLongPressSeparate() {
+    @Test fun rowOpensSettingsAndOnlyTheSwitchChangesTheContact() {
         var active by mutableStateOf(false)
-        var opens = 0
         compose.setContent {
-            DefaultTheme { GhostMenuRow(active, true, { active = !active }, { opens++ }) }
+            DefaultTheme {
+                androidx.compose.foundation.layout.Column {
+                    GhostMenuRow(active, true, { active = it }) {
+                        androidx.compose.material3.Text("Contact controls")
+                    }
+                }
+            }
         }
-        val row = compose.onNodeWithText("All chats")
-        row.assertIsOff().performTouchInput { longClick() }
-        row.assertIsOff().performTouchInput { click() }
-        row.assertIsOn()
-        compose.runOnIdle { assertEquals(1, opens) }
+        compose.onNodeWithText("Ghost Mode").performClick()
+        compose.onNodeWithText("Contact controls").assertIsDisplayed()
+        compose.onNodeWithTag("ghost_contact_switch").assertIsOff().performClick().assertIsOn()
+        compose.onNodeWithText("This contact only").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Contact controls").assertDoesNotExist()
+        compose.onNodeWithTag("ghost_contact_switch").assertIsOn()
     }
 
     @Test fun shortcutHoldDoesNotToggle() {

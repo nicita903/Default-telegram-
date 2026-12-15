@@ -1,17 +1,17 @@
 package com.vector.messenger.feature
 
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.animation.*
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.toggleableState
-import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -21,7 +21,7 @@ import com.vector.messenger.design.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
 @Composable fun ConversationOptions(chat: Chat, viewModel: ChatsViewModel, onProfile: (() -> Unit)? = null,
-    ghostMenu: (@Composable (Boolean, () -> Unit) -> Unit)? = null,
+    ghostMenu: (@Composable (Boolean) -> Unit)? = null,
 ) {
     var open by remember(chat.id) { mutableStateOf(false) }
     val messages by viewModel.messages.collectAsStateWithLifecycle()
@@ -48,46 +48,39 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
 @Composable
 internal fun GhostMenuRow(
-    active: Boolean, editable: Boolean, toggle: () -> Unit, settings: () -> Unit,
-    quickSettings: (@Composable () -> Unit)? = null,
+    active: Boolean, editable: Boolean, toggle: () -> Unit, quickSettings: @Composable () -> Unit,
 ) {
     val colors = DefaultDesign.colors
+    val appearance = LocalAppearance.current
+    val duration = VectorMotionSpec.duration(210, appearance)
     var expanded by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
-            Modifier.weight(1f).semantics { toggleableState = ToggleableState(active) }
-                .combinedClickable(
-                    interactionSource = remember { MutableInteractionSource() }, indication = null,
-                    role = Role.Switch,
-                    onClick = { if (editable) toggle() },
-                    onLongClickLabel = "Open Ghost Mode settings",
-                    onLongClick = settings,
-                    hapticFeedbackEnabled = LocalAppearance.current.haptics,
-                ).padding(start = 16.dp, top = 10.dp, bottom = 10.dp),
+            Modifier.weight(1f).testTag("ghost_quick_expand")
+                .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                .clickable(role = Role.Button, onClickLabel = if (expanded) "Hide settings" else "Show settings") {
+                    expanded = !expanded
+                }.padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             GhostGlyph(active)
             Column(Modifier.weight(1f)) {
                 Text("Ghost Mode", color = colors.text, style = MaterialTheme.typography.titleMedium)
-                Text("All chats", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
-            }
-            Switch(
-                checked = active, onCheckedChange = null, enabled = editable,
-                colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.onAccent),
-            )
-        }
-        if (quickSettings != null) {
-            IconButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag("ghost_quick_expand")) {
-                Icon(
-                    if (expanded) MaterialSymbols.KeyboardArrowUp else MaterialSymbols.KeyboardArrowDown,
-                    if (expanded) "Collapse Ghost Mode settings" else "Expand Ghost Mode settings",
-                    tint = colors.secondary,
-                )
+                Text("This contact only", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
             }
         }
+        Switch(
+            checked = active, onCheckedChange = toggle, enabled = editable,
+            modifier = Modifier.testTag("ghost_contact_switch").semantics { contentDescription = "Ghost Mode for this contact" },
+            colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.onAccent),
+        )
     }
-    if (expanded) quickSettings?.invoke()
+    AnimatedVisibility(
+        visible = expanded,
+        enter = expandVertically(tween(duration), expandFrom = Alignment.Top) + fadeIn(tween(duration)),
+        exit = shrinkVertically(tween(duration), shrinkTowards = Alignment.Top) + fadeOut(tween(duration)),
+    ) { Column { quickSettings() } }
     ConversationDivider()
 }
 

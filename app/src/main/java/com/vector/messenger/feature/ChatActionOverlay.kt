@@ -17,7 +17,7 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
 @Composable internal fun ChatActionOverlay(visible: Boolean, chat: Chat, vm: ChatsViewModel, dismiss: () -> Unit,
     extras: List<ChatMenuEntry> = emptyList(), preview: (@Composable () -> Unit)? = null, origin: androidx.compose.ui.geometry.Rect? = null, released: () -> Unit = {},
     quickActions: List<ChatMenuEntry> = emptyList(),
-    ghostMenu: (@Composable (Boolean, () -> Unit) -> Unit)? = null,
+    ghostMenu: (@Composable (Boolean) -> Unit)? = null,
 ) {
     val conversation = quickActions.isNotEmpty()
     var data by remember(chat.id) { mutableStateOf<ChatContextActions?>(null) }
@@ -77,7 +77,7 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
             }
             ConversationQuickActions(buttons, enabled = !working)
         }
-        ghostMenu?.invoke(working, dismiss)
+        ghostMenu?.invoke(working)
         extras.forEach { entry -> MenuAction(entry.label,entry.icon,enabled=!working) { dismiss();entry.click() } }
         MenuAction(if(chat.pinned)"Unpin" else "Pin",VectorIcons.Pin,enabled=!working) { vm.pin(chat.id);dismiss() }
         data?.let { d ->

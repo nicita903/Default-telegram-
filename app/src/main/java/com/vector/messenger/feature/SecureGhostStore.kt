@@ -153,10 +153,13 @@ private fun GhostPolicy.encode() = JSONObject()
     .put("typing", typing ?: JSONObject.NULL).put("recording", recording ?: JSONObject.NULL)
     .put("uploading", uploading ?: JSONObject.NULL).put("readReporting", readReporting ?: JSONObject.NULL)
     .put("online",online ?: JSONObject.NULL)
+    .put("contactEnabled", contactEnabled ?: JSONObject.NULL)
+    .put("contactReadMode", contactReadMode?.name ?: JSONObject.NULL)
     .put("storyViews",storyViews ?: JSONObject.NULL).put("mediaConsumption",mediaConsumption ?: JSONObject.NULL).put("mediaViewing",mediaViewing ?: JSONObject.NULL)
 
 private fun JSONObject.decodePolicy() = GhostPolicy(optionalBoolean("typing"), optionalBoolean("recording"),
-    optionalBoolean("uploading"), optionalBoolean("readReporting"),optionalBoolean("online"),optionalBoolean("storyViews"),optionalBoolean("mediaConsumption"),optionalBoolean("mediaViewing"))
+    optionalBoolean("uploading"), optionalBoolean("readReporting"),optionalBoolean("online"),optionalBoolean("storyViews"),optionalBoolean("mediaConsumption"),optionalBoolean("mediaViewing"),
+    optionalBoolean("contactEnabled"), GhostReadMode.entries.firstOrNull { it.name == optString("contactReadMode") })
 
 private fun encodePolicyRecord(record: GhostPolicyRecord) = JSONObject().put("policy", record.policy.encode())
     .put("master", record.master ?: JSONObject.NULL).put("readMode", record.readMode.name)

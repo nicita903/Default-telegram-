@@ -33,14 +33,19 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     private var quietJob:Job?=null
     private fun requested():OnlinePrivacyRequest = account?.let {policies.onlineRequest(it,mutable.value.saved.desiredStatus(),client.privacyCapabilities)} ?: OnlinePrivacyRequest()
     private fun journalRequest(journal:PrivacyJournal)=journal.online ?: OnlinePrivacyRequest(restrictedUsers=journal.target)
-    private fun effectiveSelection(saved: GhostSaved): GhostSaved =
-        if (policies.settings.value[GhostPolicyScope.Global]?.master == true && !saved.enabled) saved.copy(enabled = true) else saved
+    private fun effectiveSelection(saved: GhostSaved, peer: Long): GhostSaved {
+        if (saved.enabled) return saved
+        val records = policies.settings.value
+        val override = account?.let { records[GhostPolicyScope.Account(it)]?.contacts?.get(peer.toString()) }
+        return if ((override?.contactEnabled ?: records[GhostPolicyScope.Global]?.master) == true)
+            saved.copy(enabled = true) else saved
+    }
 
     private fun mayReportRead(identity: AccountId, peer: Long, origin: ReadReportOrigin): Boolean {
         val current = mutable.value
         return identity == account && current.authenticated && current.initialized && peer >= 0L &&
             policies.allowsReadReporting(identity, peer.takeIf { it > 0L }?.let { CoreUserId(identity, it.toString()) }, origin,
-                client.privacyCapabilities, effectiveSelection(current.saved).let { it.contacts[peer]?.readReporting?.takeIf { _ -> it.enabled } })
+                client.privacyCapabilities, effectiveSelection(current.saved, peer).let { it.contacts[peer]?.readReporting?.takeIf { _ -> it.enabled } })
     }
 
     init {
@@ -55,7 +60,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                 // Shared ledger covers overlaps between consumption/viewing capabilities too.
                 val wasSuppressed=target in suppressedReports
                 val contact=peer.takeIf {it>0L}?.let {CoreUserId(identity,it.toString())}
-                val selection = effectiveSelection(current.saved)
+                val selection = effectiveSelection(current.saved, peer)
                 val legacy=selection.contacts[peer]?.takeIf {selection.enabled}?.let {when(feature){
                     PrivacyCapability.StoryViewReporting->it.storyViews
                     PrivacyCapability.MediaConsumptionReporting->it.mediaConsumption
@@ -100,7 +105,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             else if (identity != account ||
                 !current.authenticated || !current.initialized || peer < 0L) false
             else policies.allows(identity, peer.takeIf { it > 0L }?.let { CoreUserId(identity, it.toString()) },
-                action, client.privacyCapabilities, effectiveSelection(current.saved).contactOverride(peer, action))
+                action, client.privacyCapabilities, effectiveSelection(current.saved, peer).contactOverride(peer, action))
         }
         client.installReadPolicy { identity, peer -> mayReportRead(identity, peer, ReadReportOrigin.Automatic) }
         client.installReadInteractionPolicy(::mayReportRead)
@@ -225,7 +230,6 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         val accountScope = identity?.let { GhostPolicyScope.Account(it) }
         val records = policies.settings.value
         val global = records[GhostPolicyScope.Global]
-        val selection = effectiveSelection(state.saved)
         val scopePolicies = if (identity == null) emptyMap() else listOf(
             GhostPolicyScope.Global, GhostPolicyScope.Provider(identity.providerId), GhostPolicyScope.Account(identity)
         ).associateWith { records[it]?.policy ?: GhostPolicy() }
@@ -237,6 +241,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         }
         val requested=requested()
         val activity = if (!state.initialized || identity == null) emptyMap() else state.saved.contacts.keys.associateWith { id ->
+            val selection = effectiveSelection(state.saved, id)
             val contact = CoreUserId(identity, id.toString())
             val suppressed = listOf(GhostActivity.Typing, GhostActivity.RecordingVoice, GhostActivity.Uploading).mapNotNull { activity ->
                 val feature = requireNotNull(activity.capability)
@@ -325,11 +330,48 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         client.refreshActivityPolicy()
         syncGlobalOnline()
     }
+    override fun editConversation(contact: CoreUserId, edit: ConversationGhostEdit) = operation {
+        val identity = account ?: return@operation
+        val id = contact.remoteId.toLongOrNull() ?: return@operation
+        if (contact.accountId != identity || id <= 0L || id.toString() != contact.remoteId ||
+            contact.remoteId == identity.accountKey) return@operation
+        val saved = mutable.value.saved
+        val current = policies.settings.value[GhostPolicyScope.Account(identity)]?.contacts?.get(contact.remoteId)
+            ?: GhostPolicy()
+        val next = when (edit) {
+            is ConversationGhostEdit.Enabled -> current.copy(contactEnabled = edit.value)
+            is ConversationGhostEdit.Hide -> {
+                if (edit.feature !in client.privacyCapabilities ||
+                    client.capabilitySupport[edit.feature] == PrivacySupport.Unsupported) return@operation
+                current.withValue(edit.feature, edit.value)
+            }
+            is ConversationGhostEdit.ReadMode -> current.copy(contactReadMode = edit.mode)
+        }
+        if (id !in saved.contacts) {
+            if (saved.contacts.size >= 1000) {
+                mutable.update { it.copy(error = "Contact exception limit reached.") }
+                return@operation
+            }
+            // One serialized operation so the first edit cannot race contact registration.
+            val neutral = ContactPrivacy(inheritedActivity = setOf(PrivacyCapability.Typing,
+                PrivacyCapability.Recording, PrivacyCapability.UploadActivity))
+            persist(saved.copy(contacts = saved.contacts + (id to neutral)))
+        }
+        val before = requested()
+        policies.setContact(contact, next)
+        client.refreshActivityPolicy()
+        if (before != requested()) syncGlobalOnline(contactChange = true)
+    }
+
     override fun readMode(mode: GhostReadMode) = operation { policies.setReadMode(mode) }
 
-    private suspend fun syncGlobalOnline() {
-        if (policies.settings.value[GhostPolicyScope.Global]?.master == null ||
-            PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities) return
+    private suspend fun syncGlobalOnline(contactChange: Boolean = false) {
+        val records = policies.settings.value
+        val identity = account ?: return
+        if (PrivacyCapability.LastSeenAndOnline !in client.privacyCapabilities) return
+        val hasContactMode = records[GhostPolicyScope.Account(identity)]?.contacts?.values
+            ?.any { it.contactEnabled != null } == true
+        if (!contactChange && !hasContactMode && records[GhostPolicyScope.Global]?.master == null) return
         val journal = mutable.value.saved.journal
         val desired = requested()
         if (journal.pending == null && journalRequest(journal) != desired) {

@@ -72,6 +72,7 @@ interface GhostRepository {
     val state: StateFlow<com.vector.core.ghost.GhostState> get() = DefaultGhostState.state
     fun enabled(value: Boolean) {}
     fun globalEnabled(value: Boolean) {}
+    fun editConversation(contact: com.vector.core.identity.CoreUserId, edit: com.vector.core.ghost.ConversationGhostEdit) {}
     fun readMode(mode: com.vector.core.ghost.GhostReadMode) {}
     fun select(userId: Long) {}
     fun selectContacts(userIds: Set<Long>) {}

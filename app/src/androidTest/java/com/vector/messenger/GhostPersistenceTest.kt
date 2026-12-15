@@ -83,7 +83,8 @@ class GhostPersistenceTest {
             val contact = "sensitive-contact-key"
             val scope = GhostPolicyScope.Account(account)
             val policy = GhostPolicyRecord(GhostPolicy(uploading = true, readReporting = true, online = true, storyViews = true, mediaConsumption = true, mediaViewing = true),
-                mapOf(contact to GhostPolicy(typing = false, readReporting = false, online = false, storyViews = false, mediaConsumption = false, mediaViewing = false)))
+                mapOf(contact to GhostPolicy(typing = false, readReporting = false, online = false, storyViews = false, mediaConsumption = false, mediaViewing = false,
+                    contactEnabled = true, contactReadMode = GhostReadMode.Manually)))
             val store = SecureGhostStore(context, alias, folder)
             store.save(scope, policy)
             assertEquals(policy, SecureGhostStore(context, alias, folder).load(scope))

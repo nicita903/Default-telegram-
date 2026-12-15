@@ -45,6 +45,8 @@ class PreferencesViewModel @Inject constructor(
     val ghostPreferences = ghost.preferences
     val ghostState = ghost.state
     fun ghostEnabled(value: Boolean) = ghost.globalEnabled(value)
+    fun editConversationGhost(contact: com.vector.core.identity.CoreUserId, edit: com.vector.core.ghost.ConversationGhostEdit) =
+        ghost.editConversation(contact, edit)
     fun ghostReadMode(mode: com.vector.core.ghost.GhostReadMode) = ghost.readMode(mode)
     fun selectGhost(id: Long) = ghost.select(id)
     fun selectGhostContacts(ids: Set<Long>) = ghost.selectContacts(ids)

@@ -349,12 +349,13 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
                                 com.vector.messenger.feature.ConversationOptions(
                                     contact, chats, onProfile = { contactProfileChat = contact.id },
-                                    ghostMenu = { working, dismiss ->
-                                        val privacy by preferences.ghostState.collectAsStateWithLifecycle()
-                                        if (privacy.authenticated) {
-                                            GhostConversationControls(privacy, preferences, working) {
-                                                dismiss()
-                                                openSettings(SettingsRoutes.category("tg_ghost"), fromMenu = false)
+                                    ghostMenu = { working ->
+                                        val userId = contact.userId
+                                        if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact &&
+                                            userId != null && userId > 0L) {
+                                            val privacy by preferences.ghostState.collectAsStateWithLifecycle()
+                                            if (privacy.authenticated && privacy.accountId?.accountKey != userId.toString()) {
+                                                GhostConversationControls(privacy, preferences, working, userId)
                                             }
                                         }
                                     },
