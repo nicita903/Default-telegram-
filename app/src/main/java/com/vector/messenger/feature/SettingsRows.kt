@@ -14,8 +14,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -75,7 +73,7 @@ internal fun CompactSettingsRow(title: String, value: String = "", icon: ImageVe
                     center = androidx.compose.ui.geometry.Offset(10.dp.toPx() + 12.dp.toPx() * fraction, size.height / 2))
             }
         } else if (selected) DesignIcon(VectorIcons.Check, null, Modifier.size(18.dp), tint = colors.accent)
-        else if (chevron) DesignIcon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.secondary)
+        else if (chevron) DesignIcon(MaterialSymbols.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.secondary)
     }
 }
 

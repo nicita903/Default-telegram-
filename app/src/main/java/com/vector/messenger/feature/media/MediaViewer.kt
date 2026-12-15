@@ -6,11 +6,6 @@ import android.graphics.Rect
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.*
@@ -121,14 +116,14 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
                 Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).graphicsLayer {alpha=chrome}
                     .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .8f), Color.Transparent)))
                     .safeDrawingPadding().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DefaultIconControl(Icons.Default.Close, "Close media", onClose, quiet = true)
+                    DefaultIconControl(MaterialSymbols.Close, "Close media", onClose, quiet = true)
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                         Text(actions?.title?.takeIf { it.isNotBlank() } ?: item.media.name, color = Color.White, maxLines = 1)
                         Text(actions?.detail?.takeIf { it.isNotBlank() } ?: "${items.indexOf(item) + 1} / ${items.size} · ${fileSize(file?.size ?: item.media.file.size)}",
                             color = Color(0xFFD8DDE8), style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                     Box {
-                        DefaultIconControl(Icons.Default.MoreVert, "Media options", { menu = true }, quiet = true)
+                        DefaultIconControl(MaterialSymbols.MoreVert, "Media options", { menu = true }, quiet = true)
 
                     }
                 }
@@ -142,7 +137,7 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
                         when {
                             item.media.file.id in saving -> CircularProgressIndicator(Modifier.size(24.dp).padding(2.dp))
                             item.media.file.id in saved -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(VectorIcons.Check,"Saved to Gallery",{},false,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
-                            file?.active == true -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(Icons.Default.Close,"Pause download ${(file.progress * 100).toInt()} percent",{viewModel.pause(item.media.file.id)},true,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
+                            file?.active == true -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(MaterialSymbols.Close,"Pause download ${(file.progress * 100).toInt()} percent",{viewModel.pause(item.media.file.id)},true,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
                             file?.complete != true -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(if(failed)VectorIcons.Refresh else VectorIcons.Download,if(failed)"Retry download" else "Download media",{viewModel.download(item)},true,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
                             canExport && gallery -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(VectorIcons.Download,"Save to Gallery",::save,true,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
                             else -> Box(Modifier.size(64.dp,48.dp)) { ComposerControl(VectorIcons.Check,"Download complete",{},false,customColor=LocalAppearance.current.composer.buttons,inset={0.dp}) }
@@ -157,8 +152,8 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
                 if(canExport && file?.complete==true && gallery)MenuAction("Save to Gallery",VectorIcons.Download,enabled=item.media.file.id !in saving && item.media.file.id !in saved){choose(::save)}
                 actions?.showInChat?.let {a->MenuAction("Show in Chat",VectorIcons.Chat){choose(a)}}
                 actions?.copyLink?.let {a->MenuAction("Copy Link",VectorIcons.Copy){choose(a)}}
-                actions?.delete?.let {a->MenuAction("Delete",Icons.Default.Close,true){choose(a)}}
-                if(file?.active==true)MenuAction("Pause download",Icons.Default.Close){choose {viewModel.pause(item.media.file.id)}}
+                actions?.delete?.let {a->MenuAction("Delete",MaterialSymbols.Close,true){choose(a)}}
+                if(file?.active==true)MenuAction("Pause download",MaterialSymbols.Close){choose {viewModel.pause(item.media.file.id)}}
                 else if(file?.complete!=true)MenuAction(if(failed)"Retry download" else "Download",VectorIcons.Download){choose {viewModel.download(item)}}
             }
             MediaShareOverlay(sharing,item,viewModel,canExport,file?.complete==true,{viewModel.external(context,item,true)},{sharing=false})

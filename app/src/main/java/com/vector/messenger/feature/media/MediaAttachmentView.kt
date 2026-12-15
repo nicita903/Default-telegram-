@@ -12,8 +12,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import com.vector.core.Delivery
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.media.*
@@ -91,7 +89,7 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
                             DefaultAction(if (retryReady) "Retry upload" else if (canRetryUpload) "Retry later" else "Retry unavailable", onRetryUpload, enabled = retryReady, compact = true)
                         }
                     }
-                    DefaultIconControl(Icons.Default.Close, if (delivery == Delivery.Failed) "Remove failed photo" else "Cancel photo upload",
+                    DefaultIconControl(MaterialSymbols.Close, if (delivery == Delivery.Failed) "Remove failed photo" else "Cancel photo upload",
                         onCancelUpload, Modifier.align(Alignment.TopEnd), quiet = true)
                 } else if (file?.active == true) {
                     LinearProgressIndicator(progress = { file.progress }, Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = DefaultDesign.colors.accent)

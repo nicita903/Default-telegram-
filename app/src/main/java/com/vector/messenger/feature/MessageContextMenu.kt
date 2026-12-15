@@ -9,9 +9,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -179,14 +176,14 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                         if(actions?.forward==true && !selected.localCopy) MenuAction("Forward",VectorIcons.Forward){page="forward"}
                         MenuAction("Select",VectorIcons.Select){onSelect(selected);closeMenu()}
                         if(!selected.localCopy && canCompose && (actions?.edit==true || !live && selected.outgoing) && selected.text.isNotBlank() && selected.media==null && selected.attachment==null)
-                            MenuAction("Edit",Icons.Default.Edit){onEdit(selected);closeMenu()}
+                            MenuAction("Edit",MaterialSymbols.Edit){onEdit(selected);closeMenu()}
                         if(selected.localPhoto) MenuAction("View preserved photo",VectorIcons.Views){onLocalPhoto(selected);closeMenu()}
                         if(selected.delivery==Delivery.Failed && selected.canRetry && selected.retryAt<=System.currentTimeMillis()) MenuAction("Retry message",VectorIcons.Refresh){onRetry(selected);closeMenu()}
                         MenuAction("More",VectorIcons.More){page="more"}
                         if(loading) Text("Checking available actions…",Modifier.padding(horizontal=16.dp,vertical=6.dp),color=colors.secondary,style=MaterialTheme.typography.labelSmall)
                         if(selected.localCopy || actions?.delete==true) {
                             MenuSeparator()
-                            MenuAction(if(selected.localCopy) "Delete local copy" else "Delete",Icons.Default.Delete,true){onDelete(selected);closeMenu()}
+                            MenuAction(if(selected.localCopy) "Delete local copy" else "Delete",MaterialSymbols.Delete,true){onDelete(selected);closeMenu()}
                         }
                         }
                     } else {

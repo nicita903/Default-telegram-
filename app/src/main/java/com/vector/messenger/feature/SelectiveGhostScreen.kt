@@ -8,8 +8,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -301,7 +299,7 @@ private fun GhostContactPicker(open: Boolean, motion: MenuMotion, contacts: List
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("ghost_contact_picker")) {
             item("search") {
                 DefaultInput(query, { query = it }, "Search contacts", Modifier.ghostReveal(motion, 0).excludeModuleGestures(),
-                    leadingIcon = Icons.Default.Search, surface = composerControlSurface(), shape = DefaultDesign.controlShape)
+                    leadingIcon = MaterialSymbols.Search, surface = composerControlSurface(), shape = DefaultDesign.controlShape)
             }
             if (shown.isEmpty()) item("empty") { SettingsNote("No matching contacts") }
             items(shown, key = { it.id }) { contact ->

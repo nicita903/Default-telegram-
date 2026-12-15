@@ -84,11 +84,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     var settingsDestination by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by rememberSaveable { mutableStateOf(false) }
     val menuMotion = rememberMenuMotion(menu)
-    val privacy by preferences.ghostState.collectAsStateWithLifecycle()
-    val ghostActive = privacy.globalEnabled == true
-    var quickPrivacy by remember(privacy.accountId) { mutableStateOf(false) }
-    val privacyMotion = rememberMenuMotion(quickPrivacy)
-    val ghostMotion = key(privacy.accountId, privacy.initialized) { rememberMenuMotion(ghostActive) }
     val menuCoversScreen = menu || menuMotion.visible || menuMotion.moving
     val menuScrollPosition = rememberSaveable { mutableIntStateOf(0) }
     var menuViewport by remember { mutableStateOf(IntSize.Zero) }
@@ -256,11 +251,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                         val searchTravel = VectorMotionSpec.menuSpatialPhase(searchProgress)
                         // The backdrop is outside the viewport once either spatial transition finishes.
                         if (menuProgress >= 1f || searchTravel >= 1f) 0f
-                        else {
-                            val phase = ghostMotion.progress
-                            val pulse = 4f * phase * (1f - phase)
-                            blurStrength * maxOf(menuBlur.value, searchBlur.value, menuProgress, searchTravel, pulse)
-                        }
+                        else blurStrength * maxOf(menuBlur.value, searchBlur.value, menuProgress, searchTravel)
                     }
                     .testTag("module_foreground")
                     .then(if (menuCoversScreen || searchVisible) Modifier.clearAndSetSemantics {} else Modifier)
@@ -348,9 +339,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             else if (settingsOpen && !settingsSearching) DefaultIconControl(Icons.Default.Search, "Search settings", {
                                 nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }
                             }, Modifier.excludeModuleGestures(), quiet = true)
-                            else if (!settingsOpen && !internalBack && !conversation && displayedModule == AppModule.Chats &&
-                                privacy.authenticated) GhostShortcut(ghostActive, privacy.initialized && !privacy.busy,
-                                    toggle = { preferences.ghostEnabled(!ghostActive) }, settings = { quickPrivacy = true })
                             else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
                                 Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
                         },
@@ -420,12 +408,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                         keyboard?.hide(); focusManager.clearFocus()
                     } else searchBack()
                 } else if (nav.previousBackStackEntry != null) nav.popBackStack() else previousModule()
-            }
-            if (quickPrivacy || privacyMotion.visible) {
-                GhostOverlay(privacyMotion, "Privacy", quickPrivacy, { quickPrivacy = false }) {
-                    Box(Modifier.weight(1f)) { PrivacyScreen(emptyList(), preferences) }
-                    DefaultAction("Done", { quickPrivacy = false }, compact = true)
-                }
             }
             discardProfileEdit?.let { leave ->
                 DefaultDialog("Discard profile edits?", { discardProfileEdit = null }) {

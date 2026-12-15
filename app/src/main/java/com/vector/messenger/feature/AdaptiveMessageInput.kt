@@ -34,8 +34,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.activity.compose.BackHandler
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -295,7 +293,7 @@ private fun InputContext(title: String, preview: String, onCancel: () -> Unit, e
             if (preview.isNotEmpty()) Text(preview, color = colors.secondary, style = MaterialTheme.typography.bodySmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        DefaultIconControl(Icons.Default.Close, "Cancel $title", onCancel, enabled = enabled, quiet = true)
+        DefaultIconControl(MaterialSymbols.Close, "Cancel $title", onCancel, enabled = enabled, quiet = true)
     }
 }
 

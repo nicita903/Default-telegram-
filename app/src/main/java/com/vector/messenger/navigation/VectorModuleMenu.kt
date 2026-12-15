@@ -14,8 +14,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,10 +47,10 @@ import com.vector.messenger.feature.avatar.LocalAvatarViewModel
 
 private val AppModule.icon: ImageVector get() = when (this) {
     AppModule.Chats -> VectorIcons.Chat
-    AppModule.Contacts -> Icons.Default.Person
+    AppModule.Contacts -> MaterialSymbols.Person
     AppModule.Music -> VectorIcons.Music
     AppModule.Downloads -> VectorIcons.Download
-    AppModule.Settings -> Icons.Default.Settings
+    AppModule.Settings -> MaterialSymbols.Settings
 }
 
 /** Opaque menu under the foreground module, with scrolling on short displays. */
@@ -188,7 +186,7 @@ private fun ModuleMenuContent(
                         }
                     }
                 }
-                DefaultIconControl(Icons.Default.Close, "Close navigation", onDismiss,
+                DefaultIconControl(MaterialSymbols.Close, "Close navigation", onDismiss,
                     Modifier.menuItemReveal(motion, strength, 40, 170, scaleFrom = .96f), quiet = true)
             }
 
@@ -244,12 +242,12 @@ private fun ModuleMenuContent(
                     if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     scrollPosition.intValue = scroll.value
                     onSearch()
-                }, Modifier.weight(1f).menuItemReveal(motion, strength, 100, 260, horizontal = 0, vertical = 7, scaleFrom = .96f), Icons.Default.Search, animateTone = true)
+                }, Modifier.weight(1f).menuItemReveal(motion, strength, 100, 260, horizontal = 0, vertical = 7, scaleFrom = .96f), MaterialSymbols.Search, animateTone = true)
                 DefaultAction("Account", {
                     if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     scrollPosition.intValue = scroll.value
                     onAccount()
-                }, Modifier.weight(1f).menuItemReveal(motion, strength, 100, 260, horizontal = 0, vertical = 7, scaleFrom = .96f), Icons.Default.Person, animateTone = true)
+                }, Modifier.weight(1f).menuItemReveal(motion, strength, 100, 260, horizontal = 0, vertical = 7, scaleFrom = .96f), MaterialSymbols.Person, animateTone = true)
             }
             settingsRows.forEachIndexed { row, sections ->
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

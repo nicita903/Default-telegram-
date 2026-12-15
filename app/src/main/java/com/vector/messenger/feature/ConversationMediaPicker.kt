@@ -3,10 +3,6 @@ package com.vector.messenger.feature
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
@@ -269,10 +265,10 @@ private fun StickerPicker(chatId: Long, custom: Boolean, onInsert: (String, Long
         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             if (searching) {
                 DefaultInput(query, { query = it }, if (custom) "Search Telegram emoji" else "Search stickers", Modifier.weight(1f).focusRequester(focus), framed = false)
-                DefaultIconControl(Icons.Default.Close, "Close sticker search", ::closeSearch, quiet = true)
+                DefaultIconControl(MaterialSymbols.Close, "Close sticker search", ::closeSearch, quiet = true)
             } else {
                 Text(if (custom) "Telegram emoji" else "Stickers", Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleMedium)
-                DefaultIconControl(Icons.Default.Search, "Search stickers", { searching = true }, quiet = true)
+                DefaultIconControl(MaterialSymbols.Search, "Search stickers", { searching = true }, quiet = true)
             }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
@@ -323,7 +319,7 @@ private fun StickerPicker(chatId: Long, custom: Boolean, onInsert: (String, Long
         LazyRow(Modifier.fillMaxWidth().height(56.dp).testTag("sticker_pack_navigation"), state = memory.strip, contentPadding = PaddingValues(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (!custom) {
                 item("recent") { StickerPackTab("Recent stickers", memory.source == "Recent" && memory.packId == null && search.isBlank(), VectorIcons.Clock, { select("Recent") }) }
-                item("favorites") { StickerPackTab("Favorite stickers", memory.source == "Favorites" && memory.packId == null && search.isBlank(), Icons.Default.Star, { select("Favorites") }) }
+                item("favorites") { StickerPackTab("Favorite stickers", memory.source == "Favorites" && memory.packId == null && search.isBlank(), MaterialSymbols.Star, { select("Favorites") }) }
             } else item("suggested") { StickerPackTab("Suggested Telegram emoji", memory.packId == null && memory.source == "Suggested", VectorIcons.Emoji, { select("Suggested") }) }
             items(memory.installed.orEmpty(), key = { "installed:${it.id}" }) { installed ->
                 StickerPackTab(installed.title, memory.packId == installed.id && search.isBlank(), VectorIcons.Attach,

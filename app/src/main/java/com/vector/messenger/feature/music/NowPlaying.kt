@@ -2,7 +2,6 @@ package com.vector.messenger.feature.music
 
 import android.os.SystemClock
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.material.icons.filled.*
 import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -26,7 +25,6 @@ import kotlinx.coroutines.flow.map
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.material.icons.Icons
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,7 +65,7 @@ fun MusicMiniPlayer() {
             }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
         }
         DefaultAction(if (playing) "Pause" else "Play", vm.player::toggle, compact = true)
-        DefaultIconControl(Icons.Default.Close, "Stop music", vm.player::stop, quiet = true)
+        DefaultIconControl(MaterialSymbols.Close, "Stop music", vm.player::stop, quiet = true)
     }
     }
 }
@@ -105,10 +103,10 @@ fun NowPlayingHost() {
                         Modifier.fillMaxWidth().playerCollapseGesture(open && !queue, motion, close),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        DefaultIconControl(Icons.Default.KeyboardArrowDown, "Close player", close, quiet = true)
+                        DefaultIconControl(MaterialSymbols.KeyboardArrowDown, "Close player", close, quiet = true)
                         Text(if (queue) "Playback queue" else "Now Playing", Modifier.weight(1f),
                             color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleMedium)
-                        DefaultIconControl(Icons.Default.MoreVert, if (queue) "Return to player" else "Playback queue",
+                        DefaultIconControl(MaterialSymbols.MoreVert, if (queue) "Return to player" else "Playback queue",
                             { feedback(HapticFeedbackType.TextHandleMove); queue = !queue }, quiet = true)
                     }
                     if (queue) {

@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -55,7 +53,7 @@ fun PhotoSendPreview(
         Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding().imePadding().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${index + 1} / ${uris.size} · Photos", Modifier.weight(1f), color = colors.text, style = MaterialTheme.typography.titleMedium)
-                DefaultIconControl(Icons.Default.Close, "Return to gallery", onDismiss, enabled = !busy, quiet = true)
+                DefaultIconControl(MaterialSymbols.Close, "Return to gallery", onDismiss, enabled = !busy, quiet = true)
             }
             Box(Modifier.fillMaxWidth().weight(1f)) {
                 key(uri) {

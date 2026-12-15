@@ -3,8 +3,6 @@ package com.vector.messenger.feature
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -74,7 +72,7 @@ internal fun MessageDeletionDialog(chatId: Long, targets: List<MessageDeleteTarg
                             finally { working = false }
                         }
                     }
-                }, Modifier.fillMaxWidth(), icon = Icons.Default.Delete, destructive = true, enabled = !working && allowed)
+                }, Modifier.fillMaxWidth(), icon = MaterialSymbols.Delete, destructive = true, enabled = !working && allowed)
             DefaultAction("Cancel", onDismiss, Modifier.fillMaxWidth(), enabled = !working, compact = true)
         }
     }
