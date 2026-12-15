@@ -103,10 +103,15 @@ internal fun PersonalProfileHeader(identity: ProfileIdentity, showProvider: Bool
                 if (create != null) ProfileAction(VectorIcons.Plus, "Create post", create, Modifier.weight(1f))
             }
         }
-        identity.username?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.AccountCircle, "@$it", "username") }
-        phone?.takeIf(String::isNotBlank)?.let { ContactInfoRow(com.vector.messenger.calling.CallIcons.Phone, "+${it.trimStart('+')}", "phone number") }
-        identity.biography?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.Info, it) }
+        PersonalDetails(identity, phone)
     }
+}
+
+@Composable
+private fun PersonalDetails(identity: ProfileIdentity, phone: String?) {
+    identity.username?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.AccountCircle, "@$it", "username") }
+    phone?.takeIf(String::isNotBlank)?.let { ContactInfoRow(com.vector.messenger.calling.CallIcons.Phone, "+${it.trimStart('+')}", "phone number") }
+    identity.biography?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.Info, it) }
 }
 
 @Composable
@@ -153,28 +158,46 @@ private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIde
     val owner = account.profile?.takeIf { account.authenticated && it.id.toString() == identity.key.accountId }
     val username = identity.username?.takeIf { it.matches(Regex("[A-Za-z][A-Za-z0-9_]{2,31}")) }
     var shareOpen by remember(identity.key, username) { mutableStateOf(false) }
-    PersonalPostsGrid(identity.key.saveKey, story.posts, identity.capabilities.canReadPosts, story.loading, story.error,
-        story.more && story.chat != 0L, onMore = { vm.stories.refresh(more = true) },
-        retry = { vm.stories.refresh(more = story.posts.isNotEmpty()) }, onPost = { onPost(it.id.toString()) },
-        thumbnailPath = { post ->
-            val initial = post.thumbnail ?: post.file?.takeUnless { post.video }
-            if (initial == null) null else {
-                val photo by remember(vm, initial) { vm.stories.observeFile(initial, requestPreview = true) }
-                    .collectAsStateWithLifecycle(initial)
-                photo.localPath
+    val avatar = identity.avatar as? ProfileAvatar.Telegram
+    val portrait = Portrait(identity.displayName,
+        com.vector.messenger.telegram.AvatarOwner(avatar?.userId ?: 0L), avatar?.photo)
+    val changePhoto = avatars?.takeIf { owner != null && ProfileFieldCapability.Photo in identity.capabilities.fields }
+    ProfilePortraitLayout(portrait, header = { height ->
+        ProfileHero(portrait, height, subtitle = {
+            Text("Telegram", color = if (portrait.photo == null) DefaultDesign.colors.secondary else Color.White,
+                style = MaterialTheme.typography.labelMedium)
+        }, actions = {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                if (identity.capabilities.canEdit) ProfileAction(MaterialSymbols.Edit, "Edit profile",
+                    { vm.beginEdit(); onEdit() }, Modifier.weight(1f),
+                    owner != null && state.details?.account == owner.id && !state.loading)
+                if (changePhoto != null) ProfileAction(MaterialSymbols.AccountCircle, "Change profile photo",
+                    changePhoto::changeOwnPhoto, Modifier.weight(1f))
+                if (username != null && owner != null) ProfileAction(VectorIcons.Share, "Share profile",
+                    { shareOpen = true }, Modifier.weight(1f))
+                if (identity.capabilities.canPublish && owner != null) ProfileAction(VectorIcons.Plus,
+                    "Create post", onNew, Modifier.weight(1f))
             }
         }) {
-        PersonalProfileHeader(identity, showProvider = true,
-            changePhoto = avatars?.takeIf { owner != null && ProfileFieldCapability.Photo in identity.capabilities.fields }?.let { it::changeOwnPhoto },
-            edit = if (identity.capabilities.canEdit) ({ vm.beginEdit(); onEdit() }) else null,
-            editEnabled = owner != null && state.details?.account == owner.id && !state.loading,
-            share = if (username != null && owner != null) ({ shareOpen = true }) else null,
-            create = if (identity.capabilities.canPublish && owner != null) onNew else null, phone = owner?.phoneNumber)
-        if (state.loading && state.details == null) Text("Loading profile…", color = DefaultDesign.colors.secondary)
-        state.error?.let {
-            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-            DefaultAction("Retry profile", vm::reload, compact = true)
+            PersonalDetails(identity, owner?.phoneNumber)
+            if (state.loading && state.details == null) Text("Loading profile…", color = DefaultDesign.colors.secondary)
+            state.error?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                DefaultAction("Retry profile", vm::reload, compact = true)
+            }
         }
+    }) {
+        PersonalPostsGrid(identity.key.saveKey, story.posts, identity.capabilities.canReadPosts, story.loading, story.error,
+            story.more && story.chat != 0L, onMore = { vm.stories.refresh(more = true) },
+            retry = { vm.stories.refresh(more = story.posts.isNotEmpty()) }, onPost = { onPost(it.id.toString()) },
+            thumbnailPath = { post ->
+                val initial = post.thumbnail ?: post.file?.takeUnless { post.video }
+                if (initial == null) null else {
+                    val photo by remember(vm, initial) { vm.stories.observeFile(initial, requestPreview = true) }
+                        .collectAsStateWithLifecycle(initial)
+                    photo.localPath
+                }
+            }, includeHeader = false) {}
     }
     if (username != null && owner != null && shareOpen) {
         RecipientShareOverlay(true, "Share profile", identity.key, sharing,
@@ -190,7 +213,8 @@ private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIde
 @Composable
 internal fun PersonalPostsGrid(identityKey: String, posts: List<TelegramPost>, showPosts: Boolean, loading: Boolean,
     error: String?, more: Boolean, onMore: () -> Unit, retry: () -> Unit, onPost: (TelegramPost) -> Unit,
-    thumbnailPath: @Composable (TelegramPost) -> String?, header: @Composable ColumnScope.() -> Unit) {
+    thumbnailPath: @Composable (TelegramPost) -> String?, includeHeader: Boolean = true,
+    header: @Composable ColumnScope.() -> Unit) {
     val colors = DefaultDesign.colors
     val grid = rememberLazyGridState()
     val load by rememberUpdatedState(onMore)
@@ -202,7 +226,7 @@ internal fun PersonalPostsGrid(identityKey: String, posts: List<TelegramPost>, s
     LazyVerticalGrid(GridCells.Fixed(2), Modifier.fillMaxSize().background(profileCanvas()).testTag("personal_profile_grid"),
         state = grid, contentPadding = PaddingValues(20.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item(key = "identity", span = { GridItemSpan(maxLineSpan) }) { Column(content = header) }
+        if (includeHeader) item(key = "identity", span = { GridItemSpan(maxLineSpan) }) { Column(content = header) }
         if (showPosts) {
             item(key = "posts_heading", span = { GridItemSpan(maxLineSpan) }) {
                 Text("POSTS", color = colors.text, style = MaterialTheme.typography.titleMedium)

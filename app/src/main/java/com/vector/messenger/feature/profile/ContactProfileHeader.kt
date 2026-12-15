@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.vector.core.ConversationSubtitle
@@ -36,30 +35,19 @@ import com.vector.messenger.telegram.SharedCategory
 import kotlinx.coroutines.delay
 
 @Composable
-internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence: State<ConversationSubtitle>,
-    loading: Boolean, busy: Boolean, error: String?, onBack: () -> Unit, onMenu: () -> Unit,
+internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.ui.unit.Dp, detail: ContactDetails?, presence: State<ConversationSubtitle>,
+    loading: Boolean, busy: Boolean, error: String?, onBack: () -> Unit,
     onMute: () -> Unit, onRefresh: () -> Unit, onJoin: (() -> Unit)? = null) {
     val colors = DefaultDesign.colors
     val composer = LocalAppearance.current.composer
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            DefaultIconControl(MaterialSymbols.ArrowBack, "Back to conversation", onBack, quiet = true)
-            DefaultIconControl(MaterialSymbols.MoreVert, "Contact actions", onMenu, quiet = true)
-        }
-        if (detail != null) {
-            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                TelegramAvatar(detail.name, detail.photo, 108.dp, detail.user ?: chat, detail.user != null)
-                Text(detail.name, style = MaterialTheme.typography.titleLarge, color = colors.text, textAlign = TextAlign.Center)
-                if (detail.user != null) ContactPresence(presence)
-                if (detail.kind == com.vector.core.ChatKind.Channel) Text(
-                    channelSubscribers(detail.channel?.subscriberCount) ?: "Channel",
-                    style = MaterialTheme.typography.labelSmall, color = colors.secondary)
-            }
-        } else if (loading) {
-            Text("Loading Telegram profile…", color = colors.secondary, modifier = Modifier.align(Alignment.CenterHorizontally))
-        }
+    val secondary = if (portrait.photo == null) colors.secondary else Color.White.copy(alpha = .88f)
+    ProfileHero(portrait, height, subtitle = {
+        if (detail?.user != null) ContactPresence(presence, secondary)
+        if (detail?.kind == com.vector.core.ChatKind.Channel) Text(
+            channelSubscribers(detail.channel?.subscriberCount) ?: "Channel",
+            style = MaterialTheme.typography.labelSmall, color = secondary)
+        if (detail == null && loading) Text("Loading Telegram profile…", color = secondary)
+    }, actions = {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             Box(Modifier.weight(1f).height(48.dp)) {
                 ComposerControl(VectorIcons.Chat, if (detail?.kind == com.vector.core.ChatKind.Channel) "View channel" else "Message",
@@ -86,6 +74,7 @@ internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence:
                 }
             }
         }
+    }) {
         detail?.let {
             it.username?.takeIf(String::isNotBlank)?.let { username -> ContactInfoRow(MaterialSymbols.AccountCircle, "@$username", "username") }
             it.channel?.publicLink?.let { link -> ContactInfoRow(MaterialSymbols.Link, link, "public link") }
@@ -100,10 +89,10 @@ internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence:
 }
 
 @Composable
-private fun ContactPresence(presence: State<ConversationSubtitle>) {
+private fun ContactPresence(presence: State<ConversationSubtitle>, secondary: Color) {
     val current = presence.value
     if (current.text.isNotBlank()) Text(current.text, style = MaterialTheme.typography.labelSmall,
-        color = if (current.online) DefaultDesign.colors.accent else DefaultDesign.colors.secondary)
+        color = if (current.online) DefaultDesign.colors.accent else secondary)
 }
 
 @Composable

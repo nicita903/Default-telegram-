@@ -90,6 +90,23 @@ class ContactProfileRefinementUiTest {
         compose.onNodeWithText("Media").assertIsSelected()
     }
 
+    @Test fun portraitStaysAnchoredWhileTheSheetCollapsesAndExpands() {
+        details.value = details.value.copy(photo = com.vector.core.profile.ProfilePhoto(42))
+        open()
+        val portrait = compose.onNodeWithTag("profile_portrait")
+        val initial = portrait.fetchSemanticsNode().boundsInRoot
+        val surface = compose.onNodeWithTag("contact_profile")
+        compose.onNodeWithTag("profile_compact").assertDoesNotExist()
+        surface.performTouchInput { swipeUp() }
+        compose.onNodeWithTag("profile_compact").assertIsDisplayed()
+        assertEquals(initial, portrait.fetchSemanticsNode().boundsInRoot)
+        compose.onNodeWithContentDescription("Contact actions").assertIsDisplayed()
+        surface.performTouchInput { swipeDown() }
+        surface.performTouchInput { swipeDown() }
+        compose.onNodeWithTag("profile_compact").assertDoesNotExist()
+        assertEquals(initial, portrait.fetchSemanticsNode().boundsInRoot)
+    }
+
     private fun open() {
         val pages = SharedCategory.entries.filterNot { it == SharedCategory.All }.associateWith { category ->
             val entries = if (category in listOf(SharedCategory.Media, SharedCategory.Circles)) List(30) { index ->

@@ -106,10 +106,13 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
 
     // Only nested media/dialogs register a backdrop here. The profile does not capture the chat.
     FloatingBackdropHost {
-        ContactProfileLayout(Modifier.background(canvas).safeDrawingPadding().excludeModuleGestures().testTag("contact_profile"),
+        val portrait = Portrait(detail?.name.orEmpty(), AvatarOwner(detail?.user ?: chat, detail?.user != null), detail?.photo)
+        ProfilePortraitLayout(portrait,
+            Modifier.background(canvas).safeDrawingPadding().excludeModuleGestures().testTag("contact_profile"),
+            back = onClose, menu = { menu = true },
             header = {
-                ContactProfileHeader(chat, detail, presence, state.loading, state.busy, state.error,
-                    onClose, { menu = true }, onMute, onRefresh, onMembership?.let { action -> { action(true) } })
+                ContactProfileHeader(portrait, it, detail, presence, state.loading, state.busy, state.error,
+                    onClose, onMute, onRefresh, onMembership?.let { action -> { action(true) } })
             },
             categories = { ContactCategories(pager, canvas, ::category) },
             pages = {

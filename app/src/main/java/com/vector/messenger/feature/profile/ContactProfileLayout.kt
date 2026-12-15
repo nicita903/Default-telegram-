@@ -1,5 +1,6 @@
 package com.vector.messenger.feature.profile
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
@@ -17,10 +18,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Constraints
 import kotlin.math.roundToInt
 
-internal class ContactHeaderScroll {
+internal class ContactHeaderScroll(initialHidden: Float = 0f) {
     var height by mutableIntStateOf(0)
         private set
-    var hidden by mutableFloatStateOf(0f)
+    var hidden by mutableFloatStateOf(initialHidden)
         private set
 
     fun resize(height: Int) {
@@ -41,9 +42,8 @@ internal class ContactHeaderScroll {
  * shared header scrolls out; each pager child still owns its own vertical list position.
  */
 @Composable
-internal fun ContactProfileLayout(modifier: Modifier = Modifier, header: @Composable () -> Unit,
+internal fun ContactProfileLayout(modifier: Modifier, headerScroll: ContactHeaderScroll, header: @Composable () -> Unit,
     categories: @Composable () -> Unit, pages: @Composable () -> Unit) {
-    val headerScroll = remember { ContactHeaderScroll() }
     val scrollable = rememberScrollableState(headerScroll::consume)
     val nested = remember(headerScroll) {
         object : NestedScrollConnection {
@@ -61,7 +61,7 @@ internal fun ContactProfileLayout(modifier: Modifier = Modifier, header: @Compos
             Box(Modifier.fillMaxWidth().onSizeChanged { headerScroll.resize(it.height) }
                 .testTag("contact_profile_header")) { header() }
             Box(Modifier.fillMaxWidth()) { categories() }
-            Box(Modifier.fillMaxSize()) { pages() }
+            Box(Modifier.fillMaxSize().background(profileCanvas())) { pages() }
         },
     ) { measurables, constraints ->
         val width = constraints.maxWidth
