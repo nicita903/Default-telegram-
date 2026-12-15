@@ -116,12 +116,14 @@ private fun CompactConversationHeader(
             horizontalArrangement = Arrangement.SpaceBetween) {
             leading()
             if (avatarName != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                TelegramAvatar(avatarName, avatarPhoto, 34.dp, avatarId, avatarUser, onClick = onContact)
+                MovingAvatar(LocalHeaderAvatar.current, null, header = true) {
+                    TelegramAvatar(avatarName, avatarPhoto, 34.dp, avatarId, avatarUser, onClick = onContact)
+                }
             }
         }
         Row(Modifier.widthIn(min = 96.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End, content = trailing)
-        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).conversationTitleEntrance()
             .then(if (onContact != null) Modifier.clickable(onClickLabel = "Open contact profile", onClick = onContact) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Text(title, modifier = nameModifier, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp,

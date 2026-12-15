@@ -2,6 +2,13 @@ package com.vector.messenger.feature.profile
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import com.vector.messenger.design.TravelEase
+import com.vector.messenger.design.LocalAvatarMotion
+import androidx.compose.ui.graphics.graphicsLayer
+import com.vector.messenger.design.LocalHeaderAvatar
+import com.vector.messenger.design.AvatarReplica
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.first
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
@@ -29,47 +36,99 @@ internal fun LayoutCoordinates.nameScreenBounds(): Rect? {
 // The conversation and profile dialog have separate window origins. Replay the actual
 // card text above its clipped parents until it reaches its measured resting position.
 @Composable
-internal fun ContactNameTransition(origin: Rect?, content: @Composable () -> Unit) {
-    val duration = VectorMotionSpec.duration(350, LocalAppearance.current)
-    if (origin == null || duration == 0) {
+internal fun ContactNameTransition(origin: Rect?, closing: Boolean, onClosed: () -> Unit, content: @Composable () -> Unit) {
+    val duration = VectorMotionSpec.duration(if (closing) 330 else 440, LocalAppearance.current)
+    val close by rememberUpdatedState(onClosed)
+    if (duration == 0) {
+        LaunchedEffect(closing) { if (closing) close() }
         content()
+        return
+    }
+    if (origin == null) {
+        val reveal = remember { Animatable(0f) }
+        val entrance = remember { ProfileEntrance(null) { reveal.value } }
+        LaunchedEffect(duration) { reveal.animateTo(1f, tween(duration, easing = TravelEase)) }
+        CompositionLocalProvider(LocalProfileEntrance provides entrance, content = content)
         return
     }
     val layer = rememberGraphicsLayer()
     val progress = remember(origin) { Animatable(0f) }
+    val header = LocalHeaderAvatar.current
+    val entrance = remember(origin) { ProfileEntrance(header?.frame()) { progress.value } }
     var root by remember { mutableStateOf<Offset?>(null) }
     var target by remember { mutableStateOf<Rect?>(null) }
     var finished by remember(origin) { mutableStateOf(false) }
-    val ready = root != null && target != null
-    LaunchedEffect(ready, duration, origin) {
-        if (ready && !finished) {
-            progress.animateTo(1f, tween(duration))
-            finished = true
-        }
+    val motion = LocalAvatarMotion.current
+    var fadeOnly by remember(origin) { mutableStateOf(false) }
+    DisposableEffect(motion) {
+        onDispose { motion?.profileMoving = false }
     }
-    val name = if (finished) Modifier else Modifier
-        .onGloballyPositioned { target = it.nameScreenBounds() }
+    LaunchedEffect(duration, origin, closing) {
+        if (closing) {
+            // A scrolled-away title cannot be a useful shared element.
+            val start = target
+            fadeOnly = finished && (start == null || start.top < origin.top)
+            finished = false
+            motion?.profileMoving = !fadeOnly
+            val remaining = (duration * progress.value).toInt()
+            progress.animateTo(0f, tween(if (fadeOnly) remaining / 2 else remaining, easing = TravelEase))
+            close()
+            return@LaunchedEffect
+        }
+        if (finished) return@LaunchedEffect
+        val ready = withTimeoutOrNull(240) {
+            snapshotFlow { root != null && target != null }.first { it }
+        }
+        if (ready == true) {
+            motion?.profileMoving = true
+            progress.animateTo(1f, tween(duration, easing = TravelEase))
+        } else progress.snapTo(1f)
+        finished = true
+    }
+    val tracking = Modifier.onGloballyPositioned { target = it.nameScreenBounds() }
+    val name = if (finished || fadeOnly) tracking else tracking
         .drawWithContent {
             if (root != null && target != null) {
                 layer.record { this@drawWithContent.drawContent() }
             } else drawContent()
         }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { root = it.nameScreenBounds()?.topLeft }
+    Box(Modifier.fillMaxSize()
+        .graphicsLayer { alpha = if (fadeOnly) progress.value else 1f }
+        .onGloballyPositioned { root = it.nameScreenBounds()?.topLeft }
         .drawWithContent {
             drawContent()
             val end = target ?: return@drawWithContent
             val top = root ?: return@drawWithContent
-            if (finished) return@drawWithContent
+            if (finished || fadeOnly) return@drawWithContent
             val t = progress.value
             val initial = minOf(origin.height / end.height, origin.width / end.width, 1f)
             val factor = initial + (1f - initial) * t
-            val x = origin.center.x + (end.center.x - origin.center.x) * (1f - (1f - t) * (1f - t))
+            val x = origin.center.x + (end.center.x - origin.center.x) * (t + .24f * t * (1f - t))
             val y = origin.center.y + (end.center.y - origin.center.y) * t
             withTransform({
                 translate(x - top.x - end.width * factor / 2f, y - top.y - end.height * factor / 2f)
                 scale(factor, factor, Offset.Zero)
             }) { drawLayer(layer) }
         }) {
-        CompositionLocalProvider(LocalProfileNameModifier provides name, content = content)
+        CompositionLocalProvider(LocalProfileNameModifier provides name,
+            LocalProfileEntrance provides if (finished || fadeOnly) null else entrance, content = content)
+        val frame = entrance.source
+        if (!finished && !fadeOnly && frame != null) {
+            AvatarReplica(frame, Modifier.graphicsLayer {
+                val end = entrance.initials
+                val top = root
+                if (end == null || top == null) {
+                    alpha = 0f
+                } else {
+                    val t = progress.value
+                    val center = frame.bounds.center + (end.center - frame.bounds.center) * t
+                    translationX = center.x - top.x - size.width / 2f
+                    translationY = center.y - top.y - size.height / 2f
+                    scaleX = (frame.bounds.width + (end.width - frame.bounds.width) * t) / size.width
+                    scaleY = scaleX
+                    alpha = if (t >= 1f) 0f else 1f
+                }
+            })
+        }
     }
 }

@@ -58,13 +58,14 @@ import java.time.format.FormatStyle
 internal val LocalProfileModuleViewModel = staticCompositionLocalOf<ProfileModuleViewModel?> { null }
 
 @Composable
-internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onEdit: () -> Unit, onNew: () -> Unit, onPost: (String) -> Unit) {
+internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onBack: () -> Unit, onEdit: () -> Unit, onNew: () -> Unit, onPost: (String) -> Unit) {
     val identities by vm.identities.collectAsStateWithLifecycle()
     val selected by vm.displayedProfile.collectAsStateWithLifecycle()
     val login = LocalAccountAction.current
     if (identities.isEmpty()) {
         val account by vm.account.collectAsStateWithLifecycle()
-        Column(Modifier.fillMaxSize().background(profileCanvas()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.fillMaxSize().background(profileCanvas()).padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            DefaultIconControl(MaterialSymbols.ArrowBack, "Back from profile", onBack, Modifier.align(Alignment.Start))
             Text(if (account.loading) "Loading…" else "Sign in to view your profile.", color = DefaultDesign.colors.secondary)
             if (!account.loading) DefaultAction("Telegram account", login)
         }
@@ -73,9 +74,10 @@ internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onEdit: () -> Unit, o
     ProfileIdentityPager(identities, selected, vm::displayProfile) { identity ->
         LaunchedEffect(identity.key) { vm.ensureProfile(identity.key) }
         if (identity.key.providerId == TelegramProfileIdentityAdapter.Provider) {
-            TelegramProfilePage(vm, identity, onEdit, onNew, onPost)
+            TelegramProfilePage(vm, identity, onBack, onEdit, onNew, onPost)
         } else {
             Column(Modifier.fillMaxSize().background(profileCanvas()).verticalScroll(rememberScrollState()).padding(20.dp)) {
+                DefaultIconControl(MaterialSymbols.ArrowBack, "Back from profile", onBack)
                 PersonalProfileHeader(identity, showProvider = identities.size > 1)
             }
         }
@@ -146,7 +148,7 @@ internal fun ProfileAction(icon: ImageVector, label: String, click: () -> Unit, 
 }
 
 @Composable
-private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIdentity, onEdit: () -> Unit, onNew: () -> Unit, onPost: (String) -> Unit) {
+private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIdentity, onBack: () -> Unit, onEdit: () -> Unit, onNew: () -> Unit, onPost: (String) -> Unit) {
     val account by vm.account.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val stories by remember(vm) { vm.storyState.map { it.copy(files = emptyMap()) }.distinctUntilChanged() }
@@ -162,7 +164,7 @@ private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIde
     val portrait = Portrait(identity.displayName,
         com.vector.messenger.telegram.AvatarOwner(avatar?.userId ?: 0L), avatar?.photo)
     val changePhoto = avatars?.takeIf { owner != null && ProfileFieldCapability.Photo in identity.capabilities.fields }
-    ProfilePortraitLayout(portrait, header = { height, rounding ->
+    ProfilePortraitLayout(portrait, back = onBack, backLabel = "Back from profile", header = { height, rounding ->
         ProfileHero(portrait, height, rounding, subtitle = {
             Text("Telegram", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium)
         }, actions = {

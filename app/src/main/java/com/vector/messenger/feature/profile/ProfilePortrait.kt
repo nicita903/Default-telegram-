@@ -2,6 +2,9 @@ package com.vector.messenger.feature.profile
 
 import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.foundation.*
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -16,6 +19,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -23,6 +37,17 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.ui.semantics.selected
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.pager.rememberPagerState
+import com.vector.messenger.navigation.gesture.excludeModuleGestures
+import com.vector.messenger.telegram.AvatarPicture
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
@@ -52,21 +77,61 @@ internal data class Portrait(val name: String, val owner: AvatarOwner, val photo
 
 internal fun profileBannerHeight(screenHeightDp: Float): Float = (screenHeightDp * .25f).coerceIn(112f, 240f)
 
+private data class SelectedPortrait(val picture: AvatarPicture, val session: Long, val index: Int)
+
+private fun ContactHeaderScroll.fullyOpen() = expansion > 0f && hidden <= -expansion + .5f
+
+private fun shouldDismissContact(vertical: Boolean, dy: Float, sideways: Float, threshold: Float) =
+    vertical && dy >= threshold && dy > sideways * 1.5f
+
+// Observe the whole surface so a second pull works on the photo or on the card.
+private fun Modifier.contactPullToClose(scroll: ContactHeaderScroll, dismiss: () -> Unit) =
+    pointerInput(scroll) {
+        val threshold = 72.dp.toPx()
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            if (!scroll.fullyOpen()) return@awaitEachGesture
+            var vertical = false
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                val change = event.changes.singleOrNull() ?: break
+                if (change.id != down.id) break
+                val delta = change.position - down.position
+                val sideways = kotlin.math.abs(delta.x)
+                if (!vertical && delta.getDistance() > viewConfiguration.touchSlop) {
+                    if (delta.y <= sideways) break
+                    vertical = true
+                }
+                if (!change.pressed) {
+                    if (shouldDismissContact(vertical, delta.y, sideways, threshold) && scroll.fullyOpen()) {
+                        dismiss()
+                    }
+                    break
+                }
+            }
+        }
+    }
+
 // Keep the pager, its lists and the name outside the portrait blur.
 @Composable
 internal fun ProfilePortraitLayout(
     portrait: Portrait, modifier: Modifier = Modifier,
-    back: (() -> Unit)? = null, menu: (() -> Unit)? = null,
+    back: (() -> Unit)? = null, menu: (() -> Unit)? = null, backLabel: String = "Back to conversation",
+    onPullDismiss: (() -> Unit)? = null,
     compactSubtitle: @Composable () -> Unit = {},
     hasPages: Boolean = true, header: @Composable (Dp, () -> Float) -> Unit, categories: @Composable () -> Unit = {},
     pages: @Composable () -> Unit,
 ) {
     val canvas = profileCanvas()
+    val entrance = LocalProfileEntrance.current
     val scroll = rememberSaveable(saver = Saver<ContactHeaderScroll, Float>(
         save = { it.hidden }, restore = { ContactHeaderScroll(it) }
     )) { ContactHeaderScroll() }
     val motion = VectorMotionSpec.strength(LocalAppearance.current) > 0f
-    BoxWithConstraints(modifier.fillMaxSize().clipToBounds().background(canvas)) {
+    val dismiss by rememberUpdatedState(onPullDismiss)
+    val pullGesture = if (onPullDismiss == null) Modifier else Modifier.contactPullToClose(scroll) { dismiss?.invoke() }
+    val selection = remember(portrait.owner, portrait.photo?.fileId) { mutableStateOf<SelectedPortrait?>(null) }
+    BoxWithConstraints(modifier.then(pullGesture).fillMaxSize().clipToBounds().then(if (entrance == null) Modifier.background(canvas) else Modifier)) {
         val bar = 64.dp
         // Only the visible banner and the sheet's curved corners need a bitmap.
         val banner = profileBannerHeight(maxHeight.value).dp
@@ -103,6 +168,21 @@ internal fun ProfilePortraitLayout(
         val titleProgress = remember(scroll, titleStart, titleTravel) {
             { ((scroll.hidden - titleStart) / titleTravel).coerceIn(0f, 1f) }
         }
+        val tick = rememberLightTick()
+        LaunchedEffect(scroll, extra, titleStart, titleTravel) {
+            // Trigger once on arrival and re-arm only after leaving the stop.
+            var full = scroll.fullyOpen()
+            var compact = titleProgress() >= 1f
+            var pulled = pull > 0f
+            snapshotFlow { scroll.hidden }.collect { hidden ->
+                val nowFull = scroll.fullyOpen()
+                val nowCompact = titleProgress() >= 1f
+                if ((!full && nowFull) || (!compact && nowCompact) || (pulled && hidden >= 0f)) tick()
+                if (nowFull || pull < extra * .90f) full = nowFull
+                if (nowCompact || titleProgress() < .7f) compact = nowCompact
+                if (hidden >= 0f) pulled = false else if (pull > extra * .35f) pulled = true
+            }
+        }
         val rounding = remember(scroll, range, extra) {
             {
                 val hidden = scroll.hidden
@@ -115,7 +195,7 @@ internal fun ProfilePortraitLayout(
         if (portrait.photo != null) {
             val effects = remember { arrayOfNulls<BlurEffect>(17) }
             val fraction = if (extra == 0f) 0f else (pull / extra).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(banner + 28.dp * (1f - fraction) + with(density) { pull.toDp() }).clipToBounds().testTag("profile_portrait")) {
+            Box(Modifier.fillMaxWidth().height(banner + 28.dp * (1f - fraction) + with(density) { pull.toDp() }).clipToBounds().testTag("profile_portrait").then(entrance?.portrait() ?: Modifier)) {
                 Box(Modifier.fillMaxSize().graphicsLayer {
                     val p = progress()
                     transformOrigin = TransformOrigin(.5f, 0f)
@@ -126,12 +206,17 @@ internal fun ProfilePortraitLayout(
                         effects[step] ?: BlurEffect(step * 2f, step * 2f, TileMode.Clamp).also { effects[step] = it }
                     } else null
                     alpha = 1f - .58f * p
-                }) { PortraitImage(portrait, fraction) }
+                }, contentAlignment = Alignment.Center) {
+                    val chosen = selection.value
+                    val vm = LocalAvatarViewModel.current
+                    if (chosen == null || vm == null) PortraitImage(portrait, fraction)
+                    else key(chosen.session, chosen.picture.big.fileId) {
+                        HistoryImage(vm, chosen.picture, chosen.session, chosen.index, banner = true)
+                    }
+                }
             }
-            Spacer(Modifier.fillMaxWidth().height(bar).background(Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = .32f), Color.Transparent))))
         }
-        ContactProfileLayout(Modifier.padding(top = bar).pointerInput(scroll) {
+        val trackTouch = Modifier.pointerInput(scroll) {
             awaitEachGesture {
                 awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                 touching = true
@@ -139,12 +224,25 @@ internal fun ProfilePortraitLayout(
                     do { val event = awaitPointerEvent(PointerEventPass.Final) } while (event.changes.any { it.pressed })
                 } finally { touching = false }
             }
-        }, scroll,
+        }
+        ContactProfileLayout(Modifier.padding(top = bar).then(entrance?.sheet(expanded) ?: Modifier).then(trackTouch), scroll,
             hasPages = hasPages, header = { header(expanded, rounding) }, categories = categories, pages = pages)
+        if (extra > 0f) {
+            val vertical = rememberScrollableState(scroll::consume)
+            val fraction = (pull / extra).coerceIn(0f, 1f)
+            ExpandedPhotos(portrait, scroll.fullyOpen(), (pull > extra * .65f || vertical.isScrollInProgress) && entrance?.source == null, selection,
+                Modifier.fillMaxWidth().height(banner + with(density) { pull.toDp() })
+                    .graphicsLayer { alpha = ((fraction - .65f) / .35f).coerceIn(0f, 1f) }
+                    .excludeModuleGestures().then(trackTouch).scrollable(vertical, Orientation.Vertical))
+        }
+        if (portrait.photo != null) {
+            Spacer(Modifier.fillMaxWidth().height(bar).then(entrance?.controls() ?: Modifier).background(Brush.verticalGradient(
+                listOf(Color.Black.copy(alpha = .32f), Color.Transparent))))
+        }
         val compact by remember(titleProgress) { derivedStateOf { titleProgress() > 0f } }
-        Row(Modifier.fillMaxWidth().height(bar).padding(horizontal = 12.dp),
+        Row(Modifier.fillMaxWidth().height(bar).then(entrance?.controls() ?: Modifier).padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically) {
-            if (back != null) DefaultIconControl(MaterialSymbols.ArrowBack, "Back to conversation", back)
+            if (back != null) DefaultIconControl(MaterialSymbols.ArrowBack, backLabel, back)
             if (compact) {
                 Row(Modifier.weight(1f).padding(horizontal = 10.dp).testTag("profile_compact")
                     .graphicsLayer {
@@ -161,6 +259,217 @@ internal fun ProfilePortraitLayout(
             } else Spacer(Modifier.weight(1f))
             if (menu != null) DefaultIconControl(MaterialSymbols.MoreVert, "Contact actions", menu)
         }
+    }
+}
+
+@Composable
+private fun ExpandedPhotos(portrait: Portrait, expanded: Boolean, visible: Boolean,
+    selection: MutableState<SelectedPortrait?>, modifier: Modifier) {
+    val vm = LocalAvatarViewModel.current ?: return
+    val owner = portrait.owner
+    val source = remember(vm, owner) {
+        vm.state.map { it.session to it.identities[owner]?.takeIf { identity ->
+            it.authenticated && identity.canSave && identity.big != null
+        } }.distinctUntilChanged()
+    }
+    val current by source.collectAsStateWithLifecycle(Pair<Long, com.vector.messenger.telegram.AvatarIdentity?>(0L, null))
+    val identity = current.second ?: return
+    val big = identity.big ?: return
+    val session = current.first
+    key(session, owner, big.fileId) {
+        var history by remember {
+            mutableStateOf(AvatarViewerState(identity, listOf(AvatarPicture(identity.photoId, identity.small, big))))
+        }
+        val pager = rememberPagerState { history.pictures.size }
+        val nearEnd by remember { derivedStateOf { pager.settledPage >= history.pictures.lastIndex - 2 } }
+        LaunchedEffect(expanded, nearEnd, history.offset, history.from) {
+            if (!expanded || !nearEnd || !history.more) return@LaunchedEffect
+            try {
+                val next = vm.historyPage(history)
+                if (vm.state.value.session == session && vm.state.value.authenticated) history = next
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // Keep the current picture available offline. Re-expanding retries the request.
+            }
+        }
+        // Keep the selected page and loaded history alive while the overlay is hidden.
+        DisposableEffect(selection, session, big.fileId) {
+            onDispose { selection.value = null }
+        }
+        val indexShown = pager.settledPage
+        TickOnChange(indexShown, pager)
+        val chosen = history.pictures.getOrNull(indexShown)
+        SideEffect {
+            selection.value = if (indexShown > 0 && chosen != null) SelectedPortrait(chosen, session, indexShown) else null
+        }
+        if (visible && history.pictures.size >= 2) {
+            // Start at zero even if history arrives after the portrait has settled.
+            val reveal = remember { Animatable(0f) }
+            val duration = VectorMotionSpec.duration(if (expanded) 300 else 130, LocalAppearance.current)
+            LaunchedEffect(expanded, duration) {
+                val target = if (expanded) 1f else 0f
+                if (duration == 0) reveal.snapTo(target)
+                else reveal.animateTo(target, tween(duration, easing = if (expanded) PopEase else TravelEase))
+            }
+            Box(modifier) {
+                HorizontalPager(pager, Modifier.fillMaxSize().photoStrip(history.pictures.size, reveal.asState()).testTag("expanded_profile_photos"), userScrollEnabled = expanded,
+                    beyondViewportPageCount = 1) { index ->
+                    val photo = history.pictures[index]
+                    Box(Modifier.fillMaxSize().then(if (index == 0) Modifier else Modifier.background(profileCanvas())), contentAlignment = Alignment.Center) {
+                        if (index == 0) {
+                            Box(Modifier.fillMaxSize().clickable(onClickLabel = "View profile photo") {
+                                vm.open(owner, portrait.name, portrait.photo)
+                            }) { HistoryImage(vm, photo, session, index) }
+                        } else key(photo.big.fileId) {
+                            HistoryImage(vm, photo, session, index)
+                        }
+                    }
+                }
+                PhotoPosition(pager, expanded, Modifier.align(Alignment.BottomCenter), reveal.asState())
+                if (history.pictures.size > 5) {
+                    val suffix = if (history.more) "+" else ""
+                    Text("${pager.currentPage + 1} / ${history.pictures.size}$suffix",
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 16.dp)
+                            .indicatorPop(reveal.asState())
+                            .background(Color.Black.copy(alpha = .46f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        style = MaterialTheme.typography.labelSmall, color = Color.White, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+private val PopEase = CubicBezierEasing(.22f, 1.42f, .4f, 1f)
+private val popLift = 10.dp
+private fun indicatorScale(progress: Float) = .74f + .26f * progress
+
+private fun Modifier.indicatorPop(reveal: State<Float>) = graphicsLayer {
+    val progress = reveal.value
+    alpha = progress.coerceIn(0f, 1f)
+    translationY = popLift.toPx() * (1f - progress)
+    scaleX = indicatorScale(progress)
+    scaleY = scaleX
+}
+
+private val dotPitch = 24.dp
+private val railCenter = 28.dp
+
+// Record only the pager. The dots and ring are painted separately above the blurred crop.
+@Composable
+private fun Modifier.photoStrip(count: Int, reveal: State<Float>): Modifier {
+    val blur = backdropBlurAvailable()
+    val source = rememberGraphicsLayer()
+    val sample = rememberGraphicsLayer()
+    return drawWithCache {
+        val width = (dotPitch * minOf(count, 5) + 12.dp).toPx()
+        val h = 14.dp.toPx()
+        val y = size.height - railCenter.toPx()
+        val bounds = Rect((size.width - width) / 2f, y - h, (size.width + width) / 2f, y + h)
+        val mask = Path().apply { addRoundRect(RoundRect(bounds, CornerRadius(h))) }
+        val pad = 12.dp.roundToPx()
+        val crop = IntSize(width.roundToInt() + 2 * pad, bounds.height.roundToInt() + 2 * pad)
+        val left = bounds.left - pad
+        val top = bounds.top - pad
+        val radius = 10.dp.toPx()
+        if (blur) sample.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+        val border = Stroke(1.dp.toPx())
+        onDrawWithContent {
+            val progress = reveal.value
+            val opacity = progress.coerceIn(0f, 1f)
+            val useBlur = opacity > 0f && blur && drawContext.canvas.nativeCanvas.isHardwareAccelerated
+            if (useBlur) {
+                source.record { this@onDrawWithContent.drawContent() }
+                drawLayer(source)
+                sample.record(size = crop) { translate(-left, -top) { drawLayer(source) } }
+                sample.alpha = opacity
+            } else drawContent()
+            if (opacity > 0f) {
+                val zoom = indicatorScale(progress)
+                val shift = popLift.toPx() * (1f - progress)
+                withTransform({
+                    translate(0f, shift)
+                    scale(zoom, zoom, bounds.center)
+                }) {
+                    if (useBlur) clipPath(mask) { translate(left, top) { drawLayer(sample) } }
+                    drawPath(mask, Color(0xFF161821).copy(alpha = opacity * (if (useBlur) .44f else .68f)))
+                    drawPath(mask, Color.White.copy(alpha = .14f * opacity), style = border)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhotoPosition(pager: PagerState, expanded: Boolean, modifier: Modifier, reveal: State<Float>) {
+    val scope = rememberCoroutineScope()
+    val settings = LocalAppearance.current
+    val count = pager.pageCount
+    val visible = minOf(count, 5)
+    val first = (pager.currentPage - visible / 2).coerceIn(0, count - visible)
+    Box(modifier.padding(bottom = railCenter - 24.dp).indicatorPop(reveal).testTag("profile_photo_position")) {
+        Canvas(Modifier.matchParentSize()) {
+            val pitch = size.width / visible
+            val position = (pager.currentPage + pager.currentPageOffsetFraction).coerceIn(0f, count - 1f)
+            val window = (position - visible / 2).coerceIn(0f, (count - visible).toFloat())
+            val base = window.toInt()
+            fun point(slot: Float): Offset {
+                val x = (slot + .5f) * pitch
+                return Offset(if (layoutDirection == LayoutDirection.Rtl) size.width - x else x, center.y)
+            }
+            for (index in base..minOf(base + visible, count - 1)) {
+                val slot = index - window
+                val fade = minOf(slot + 1f, visible - slot).coerceIn(0f, 1f)
+                val active = (1f - kotlin.math.abs(position - index)).coerceIn(0f, 1f)
+                drawCircle(Color.White.copy(alpha = (.55f + .45f * active) * fade),
+                    radius = 3.dp.toPx() * fade, center = point(slot))
+            }
+            drawCircle(Color.White, radius = 7.dp.toPx(), center = point(position - window),
+                style = Stroke(1.6.dp.toPx()))
+        }
+        Row {
+            repeat(visible) { slot ->
+                val index = first + slot
+                Box(Modifier.size(dotPitch, 48.dp).semantics {
+                    contentDescription = "Profile photo ${index + 1} of $count"
+                    selected = pager.currentPage == index
+                }.clickable(enabled = expanded, role = Role.Tab,
+                    interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    scope.launch {
+                        if (VectorMotionSpec.strength(settings) == 0f) pager.scrollToPage(index)
+                        else pager.animateScrollToPage(index, animationSpec = tween(
+                            VectorMotionSpec.duration(280, settings), easing = TravelEase))
+                    }
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryImage(vm: AvatarViewModel, photo: AvatarPicture, session: Long, index: Int, banner: Boolean = false) {
+    val source = remember(vm, photo, session) {
+        vm.state.map { state ->
+            if (!state.authenticated || state.session != session) null else
+                listOfNotNull(photo.big, photo.small).firstNotNullOfOrNull { (state.files[it.fileId] ?: it).localPath }
+        }.distinctUntilChanged()
+    }
+    val path by source.collectAsStateWithLifecycle(photo.big.localPath ?: photo.small?.localPath)
+    LaunchedEffect(vm, photo, session) {
+        if (vm.state.value.session == session && photo.big.localPath == null) {
+            photo.small?.takeIf { it.localPath == null }?.let { vm.download(it.fileId) }
+            vm.download(photo.big.fileId)
+        }
+    }
+    val image by produceState<DecodedMediaImage?>(null, path) {
+        path?.let { MediaImages.load(it, 1280, session) }?.let { value = it }
+    }
+    val loaded = image
+    if (loaded != null) {
+        Image(loaded.bitmap.asImageBitmap(), "Profile photo ${index + 1}", Modifier.fillMaxSize(), contentScale = if (index == 0 || banner) ContentScale.Crop else ContentScale.Fit)
+    } else if (index != 0) {
+        androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
     }
 }
 
@@ -187,12 +496,22 @@ private fun PortraitImage(portrait: Portrait, fraction: Float) {
         val image by produceState<DecodedMediaImage?>(null, path) {
             value = path?.let { MediaImages.load(it, 1280, session) }
         }
+        val entrance = LocalProfileEntrance.current
+        val preview = remember { entrance?.source?.image }
         val loaded = image
+        val previewFade = animateFloatAsState(if (loaded == null) 1f else 0f,
+            VectorMotionSpec.transition(LocalAppearance.current), label = "Profile photo resolution")
         if (loaded != null) {
             Image(loaded.bitmap.asImageBitmap(), null, Modifier.fillMaxSize(),
                 alignment = BiasAlignment(0f, -.34f * (1f - fraction)),
                 contentScale = ContentScale.Crop)
-        } else {
+        }
+        val showingPreview by remember(previewFade) { derivedStateOf { previewFade.value > 0f } }
+        if (preview != null && (showingPreview || entrance != null)) {
+            Image(preview, null, Modifier.fillMaxSize().graphicsLayer {
+                alpha = maxOf(previewFade.value, 1f - (entrance?.progress?.invoke() ?: 1f) * 1.5f)
+            }, contentScale = ContentScale.Crop)
+        } else if (loaded == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 ChatAvatar(portrait.name, 112.dp, owner.id)
             }
@@ -224,7 +543,9 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, 
                 .background(colors.secondary.copy(alpha = .5f), RoundedCornerShape(2.dp)))
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (photo == null) TelegramAvatar(portrait.name, null, 60.dp, portrait.owner.id, portrait.owner.user)
+                if (photo == null) Box(LocalProfileEntrance.current?.initialsTarget() ?: Modifier) {
+                    TelegramAvatar(portrait.name, null, 60.dp, portrait.owner.id, portrait.owner.user)
+                }
                 Column {
                     Text(portrait.name, modifier = LocalProfileNameModifier.current, color = colors.text, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -232,7 +553,7 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, 
                 }
             }
             actions()
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+            Column(Modifier.fillMaxWidth().then(LocalProfileEntrance.current?.rise() ?: Modifier).clip(RoundedCornerShape(18.dp))
                 .background(colors.line), verticalArrangement = Arrangement.spacedBy(1.dp), content = details)
         }
     }

@@ -45,7 +45,7 @@ internal fun ContactProfileHeader(portrait: Portrait, height: androidx.compose.u
             style = MaterialTheme.typography.labelSmall, color = secondary)
         if (detail == null && loading) Text("Loading Telegram profile…", color = secondary)
     }, actions = {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+        Row(Modifier.fillMaxWidth().then(LocalProfileEntrance.current?.rise() ?: Modifier), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             val channel = detail?.kind == com.vector.core.ChatKind.Channel
             if (directory || channel) ProfileTile(VectorIcons.Chat, if (channel) "View channel" else "Message", onBack,
                 Modifier.weight(1f), primary = true)

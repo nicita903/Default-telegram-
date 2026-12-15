@@ -258,6 +258,21 @@ class AvatarViewModel @Inject constructor(auth: AuthenticationRepository, privat
             catch (_: Exception) { if (token == viewerToken) memberState.value = current.copy(notice = "Unable to load members. Try again when connected.") }
         }
     }
+    // Inline galleries have their own cursor and never open or mutate the modal viewer.
+    internal suspend fun historyPage(current: AvatarViewerState): AvatarViewerState {
+        val page = client.history(current.identity, current.offset, current.from)
+        currentCoroutineContext().ensureActive()
+        val merged = current.pictures.toMutableList()
+        page.photos.forEach { photo ->
+            val index = merged.indexOfFirst {
+                (photo.id != 0L && it.id == photo.id) || it.big.fileId == photo.big.fileId ||
+                    (it.small != null && it.small.fileId == photo.small?.fileId)
+            }
+            if (index < 0) merged += photo else if (merged[index].id == 0L) merged[index] = photo
+        }
+        return current.copy(pictures = merged, loading = false, offset = page.offset, from = page.fromMessage, more = page.more)
+    }
+
     fun moreHistory() {
         val current = viewer.value ?: return
         if (current.loading || !current.more) return
@@ -265,14 +280,9 @@ class AvatarViewModel @Inject constructor(auth: AuthenticationRepository, privat
         viewing.value = current.copy(loading = true, error = null)
         historyJob = scope?.launch {
             try {
-                val page = client.history(current.identity, current.offset, current.from); ensureActive()
+                val next = historyPage(current)
                 if (token != viewerToken) return@launch
-                val merged = current.pictures.toMutableList()
-                page.photos.forEach { photo ->
-                    val index = merged.indexOfFirst { (photo.id != 0L && it.id == photo.id) || it.big.fileId == photo.big.fileId || (it.small != null && it.small.fileId == photo.small?.fileId) }
-                    if (index < 0) merged += photo else if (merged[index].id == 0L) merged[index] = photo
-                }
-                viewing.value = (viewing.value ?: current).copy(pictures = merged, loading = false, offset = page.offset, from = page.fromMessage, more = page.more)
+                viewing.update { it?.copy(pictures = next.pictures, loading = false, offset = next.offset, from = next.from, more = next.more) }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { if (token == viewerToken) viewing.update { it?.copy(loading = false, error = "Photo history unavailable. Only photos permitted by Telegram can be shown.") } }
         }
