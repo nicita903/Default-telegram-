@@ -324,7 +324,7 @@ internal fun ComposerControl(
         Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = 6.dp)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .clip(shape).background(fill.value), contentAlignment = Alignment.Center) {
-            val iconSize = when (settings.composer.buttonSize) { 0 -> 18.dp; 2 -> 22.dp; else -> 20.dp }
+            val iconSize = when (settings.composer.buttonSize) { 0 -> DefaultDesign.secondaryIcon; 2 -> DefaultDesign.iconSize; else -> 20.dp }
             val tint = when {
                 !enabled -> colors.secondary.copy(alpha = .5f)
                 emphasized -> if (customColor == null) colors.onAccent else accentForSurface(colors.onAccent, fill.value)

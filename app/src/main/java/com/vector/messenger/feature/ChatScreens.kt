@@ -217,7 +217,7 @@ private fun ChatPreview(chat: Chat, modifier: Modifier) {
     val singleLine = text.replace('\n', ' ').replace('\r', ' ')
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         if (draft == null) chat.previewThumbnail?.let {
-            ChatPreviewThumbnail(it, Modifier.size(20.dp).clip(DefaultDesign.selectionShape), chat.id)
+            ChatPreviewThumbnail(it, Modifier.size(20.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(5.dp)), chat.id)
         }
         val style = MaterialTheme.typography.bodyMedium
         if (draft == null && chat.previewEmoji.isNotEmpty()) {
@@ -292,7 +292,7 @@ internal fun ContactDirectoryRow(
 
 @Composable
 fun EmptyState(title: String, description: String) {
-    Column(Modifier.fillMaxWidth().padding(24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(DefaultDesign.horizontalPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = DefaultDesign.colors.text)
         Text(description, style = MaterialTheme.typography.bodyMedium, color = DefaultDesign.colors.secondary)
     }

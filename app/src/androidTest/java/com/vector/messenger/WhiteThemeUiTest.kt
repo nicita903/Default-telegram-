@@ -51,7 +51,7 @@ class WhiteThemeUiTest {
         }
         compose.onNode(hasSetTextAction()).assertTextContains("Keep this draft")
         compose.onNodeWithText("Dark").performClick().assertIsSelected()
-        compose.runOnIdle { assertEquals(Color(0xFF070910), canvas) }
+        compose.runOnIdle { assertEquals(Color(0xFF090B12), canvas) }
         compose.onNode(hasSetTextAction()).assertTextContains("Keep this draft")
     }
 }

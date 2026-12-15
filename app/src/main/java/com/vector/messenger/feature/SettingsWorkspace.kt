@@ -74,12 +74,14 @@ private val settingsCatalog = buildList {
         entries.forEach { (id, name, aliases) -> add(SettingSearchResult(id, name, page, aliases)) }
     }
     group("appearance",
+        Triple("typography", "Typography", "fonts weight message text size line spacing Manrope Inter Roboto Rubik Nunito Sans Montserrat"),
+        Triple("icons", "Icons", "monochrome subtle accent colors"),
         Triple("accent", "Accent Color", "custom color palette hex"),
         Triple("app_background", "Application Background", "AMOLED graphite aurora solid theme"),
         Triple("chat_background", "Chat Background", "wallpaper image photo pattern gradient blur brightness"),
         Triple("messages", "Message styling", "text size bubble corners tint chat density"),
         Triple("composer", "Composer", "message input buttons customization"),
-        Triple("effects", "Visual Effects", "Aurora Glass interface transparency typography"),
+        Triple("effects", "Visual Effects", "interface transparency"),
         Triple("reset_appearance", "Reset Appearance", "restore defaults"),
         Triple("speed", "Animation speed", "motion reduced animation"),
         Triple("blur", "Blur intensity", "glass diffusion"),
@@ -180,7 +182,7 @@ private fun SearchSettings(onNavigate: (String) -> Unit) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (results.isEmpty()) item { SettingsNote("No matching settings") }
             items(results, key = { it.id }) { result ->
-                CompactSettingsRow(result.title, icon = SettingsIcons.route(result.page), subtitle = SettingsRoutes.title(result.page)) {
+                CompactSettingsRow(result.title, icon = SettingsIcons.entry(result.id, result.page), subtitle = SettingsRoutes.title(result.page)) {
                     keyboard?.hide()
                     onNavigate(result.destination)
                 }
@@ -220,12 +222,14 @@ private fun SoundSettingsPage(vm: PreferencesViewModel, engine: DefaultSounds?, 
     }
     FlatSettingsPage(focus, section) {
         item("message_sounds") {
-            SettingsHeading("Message sounds")
-            SettingToggle("Message sounds", sounds.messages) { vm.soundPreference { p -> p.copy(messages = it) } }
-            SoundToggle("Sent messages", sounds.send, engine, DefaultSounds.Cue.Send) { vm.soundPreference { p -> p.copy(send = it) } }
-            SoundToggle("Received messages", sounds.receive, engine, DefaultSounds.Cue.Receive) { vm.soundPreference { p -> p.copy(receive = it) } }
-            SoundToggle("Failed messages", sounds.errors, engine, DefaultSounds.Cue.Error) { vm.soundPreference { p -> p.copy(errors = it) } }
-            SettingsStepSlider("Volume", sounds.volume, (0..100 step 5).toList(), "%") { vm.soundPreference { p -> p.copy(volume = it) } }
+            SettingsHeading("Messages")
+            SettingsGroup {
+                SettingToggle("Message sounds", sounds.messages) { vm.soundPreference { p -> p.copy(messages = it) } }
+                SoundToggle("Sent messages", sounds.send, engine, DefaultSounds.Cue.Send) { vm.soundPreference { p -> p.copy(send = it) } }
+                SoundToggle("Received messages", sounds.receive, engine, DefaultSounds.Cue.Receive) { vm.soundPreference { p -> p.copy(receive = it) } }
+                SoundToggle("Failed messages", sounds.errors, engine, DefaultSounds.Cue.Error) { vm.soundPreference { p -> p.copy(errors = it) } }
+                SettingsStepSlider("Volume", sounds.volume, (0..100 step 5).toList(), "%") { vm.soundPreference { p -> p.copy(volume = it) } }
+            }
         }
         item("interface") {
             SettingsHeading("Interface")
@@ -233,11 +237,13 @@ private fun SoundSettingsPage(vm: PreferencesViewModel, engine: DefaultSounds?, 
         }
         item("call_sounds") {
             SettingsHeading("Call sounds")
-            CompactSettingsRow("Ringtone", ringtone, CallIcons.Phone) { context.openSettings(channelIntent(context, CALL_CHANNEL)) }
-            if (calls != null) SettingToggle("Call sound effects", callSettings.effects) { value ->
-                calls.settings.update { it.copy(effects = value) }
+            SettingsGroup {
+                CompactSettingsRow("Ringtone", ringtone, CallIcons.Phone) { context.openSettings(channelIntent(context, CALL_CHANNEL)) }
+                if (calls != null) SettingToggle("Call sound effects", callSettings.effects) { value ->
+                    calls.settings.update { it.copy(effects = value) }
+                }
+                CompactSettingsRow("Ringtone volume", "Android", SettingsIcons.Speaker) { context.openSettings(Intent(Settings.ACTION_SOUND_SETTINGS)) }
             }
-            CompactSettingsRow("Ringtone volume", "Android", SettingsIcons.Speaker) { context.openSettings(Intent(Settings.ACTION_SOUND_SETTINGS)) }
         }
     }
 }
@@ -254,7 +260,7 @@ private fun SoundToggle(title: String, checked: Boolean, engine: DefaultSounds?,
 
 @Composable
 internal fun SettingToggle(title: String, checked: Boolean, change: (Boolean) -> Unit) {
-    CompactSettingsRow(title, icon = SettingsIcons.Controls, checked = checked, leading = {}) { change(!checked) }
+    CompactSettingsRow(title, checked = checked, leading = {}) { change(!checked) }
 }
 
 @Composable
@@ -292,17 +298,19 @@ private fun AlertSettingsPage(vm: PreferencesViewModel, focus: String) {
         NotificationSettings(vm, beforeSystem = {
             Column(anchored(1)) {
                 SettingsHeading("Chat notifications")
-                TelegramNotificationScopes(repo, state, focus)
+                SettingsGroup { TelegramNotificationScopes(repo, state, focus) }
             }
             if (Build.VERSION.SDK_INT >= 34 || (proximity && calls != null)) Column(anchored(2)) {
                 SettingsHeading("Call notifications")
-                if (Build.VERSION.SDK_INT >= 34) CompactSettingsRow(
-                    "Lock-screen calls", if (fullScreen) "Allowed" else "Restricted", SettingsIcons.Lock
-                ) {
-                    context.openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
-                }
-                if (proximity && calls != null) SettingToggle("Proximity during earpiece calls", callSettings.proximity) { value ->
-                    calls.settings.update { it.copy(proximity = value) }
+                SettingsGroup {
+                    if (Build.VERSION.SDK_INT >= 34) CompactSettingsRow(
+                        "Lock-screen calls", if (fullScreen) "Allowed" else "Restricted", SettingsIcons.Lock
+                    ) {
+                        context.openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}")))
+                    }
+                    if (proximity && calls != null) SettingToggle("Proximity during earpiece calls", callSettings.proximity) { value ->
+                        calls.settings.update { it.copy(proximity = value) }
+                    }
                 }
             }
         }, systemExtras = {
@@ -340,12 +348,14 @@ private fun StorageSettingsPage(vm: PreferencesViewModel, onNavigate: (String) -
     }
     FlatSettingsPage(focus, section) {
         item("usage") {
-            SettingsStoragePanel(vm)
-            CompactSettingsRow("Manage cache", icon = SettingsIcons.Storage) { onNavigate(SettingsRoutes.category("tg_cache")) }
+            SettingsGroup {
+                SettingsStoragePanel(vm)
+                CompactSettingsRow("Manage cache", icon = MaterialSymbols.CleaningServices) { onNavigate(SettingsRoutes.category("tg_cache")) }
+            }
         }
         item("downloads") {
             SettingsHeading("Automatic downloads")
-            DownloadSettings(repo, state)
+            SettingsGroup { DownloadSettings(repo, state) }
         }
         if (video != null) item("media") {
             SettingsHeading("Media")
@@ -358,10 +368,12 @@ private fun StorageSettingsPage(vm: PreferencesViewModel, onNavigate: (String) -
 private fun AboutSettings() {
     val context = LocalContext.current
     val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
-    Column(Modifier.fillMaxWidth().padding(20.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(DefaultDesign.horizontalPadding)) {
         SettingsHeading("Default · $version")
-        SettingsNote("Appearance preferences are stored on this device. Manage your Telegram session in Account.")
-        SettingsNote("Only supported Telegram Secret Chats offer end-to-end encryption for messages.")
+        SettingsGroup {
+            SettingsNote("Appearance preferences are stored on this device. Manage your Telegram session in Account.")
+            SettingsNote("Only supported Telegram Secret Chats offer end-to-end encryption for messages.")
+        }
     }
 }
 

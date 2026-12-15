@@ -223,7 +223,7 @@ private fun MusicSearchResults(viewModel: SearchViewModel, query: String, listSt
 }
 
 @Composable
-private fun SearchCaption(text: String) { Text(text, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(vertical = 12.dp)) }
+private fun SearchCaption(text: String) { Text(text, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = DefaultDesign.rowGap)) }
 
 @Composable
 private fun SearchChoices(options: List<String>, selected: String, equalWidth: Boolean = false, onSelect: (String) -> Unit) {
@@ -248,10 +248,10 @@ internal fun SearchResultRow(title: String, subtitle: String, icon: androidx.com
     Row(Modifier.fillMaxWidth().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick)
         .heightIn(min = 52.dp).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (avatar != null) TelegramAvatar(avatar, avatarPhoto, 40.dp, avatarId, avatarUser)
-        else Box(Modifier.size(40.dp).background(DefaultDesign.colors.raised, DefaultDesign.avatarShape), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(18.dp), tint = DefaultDesign.colors.accent) }
+        else Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(DefaultDesign.iconSize), tint = com.vector.messenger.feature.SettingsIcons.tint(icon)) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (subtitle.isNotBlank()) Text(subtitle, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

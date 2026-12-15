@@ -51,14 +51,14 @@ private val PrivacyCapability.label get() = when (this) {
 }
 
 private val PrivacyCapability.icon get() = when (this) {
-    PrivacyCapability.Typing -> VectorIcons.Chat
+    PrivacyCapability.Typing -> MaterialSymbols.EditNote
     PrivacyCapability.Recording -> VectorIcons.Microphone
-    PrivacyCapability.UploadActivity -> VectorIcons.Attach
-    PrivacyCapability.ReadReporting -> VectorIcons.Check
-    PrivacyCapability.LastSeenAndOnline -> VectorIcons.Clock
-    PrivacyCapability.StoryViewReporting -> VectorIcons.VideoCamera
-    PrivacyCapability.MediaConsumptionReporting -> VectorIcons.Play
-    PrivacyCapability.MediaViewingActivity -> SettingsIcons.Palette
+    PrivacyCapability.UploadActivity -> MaterialSymbols.CloudUpload
+    PrivacyCapability.ReadReporting -> MaterialSymbols.DoneAll
+    PrivacyCapability.LastSeenAndOnline -> MaterialSymbols.VisibilityOff
+    PrivacyCapability.StoryViewReporting -> MaterialSymbols.AutoStories
+    PrivacyCapability.MediaConsumptionReporting -> MaterialSymbols.PlayCircle
+    PrivacyCapability.MediaViewingActivity -> MaterialSymbols.PhotoLibrary
 }
 
 private fun GhostState.supports(feature: PrivacyCapability) =
@@ -124,7 +124,7 @@ internal fun GhostQuickSettings(
                     else -> null
                 }
                 CompactSettingsRow(feature.label, icon = feature.icon, checked = hidden,
-                    enabled = enabled, materialSwitch = true, subtitle = subtitle, subtitleLines = 2) {
+                    enabled = enabled, subtitle = subtitle, subtitleLines = 2) {
                     change(feature, !hidden)
                 }
                 if (feature == PrivacyCapability.ReadReporting && hidden) {
@@ -204,9 +204,9 @@ internal fun SelectiveGhostScreen(
             }
         } else {
             item("master") {
-                GhostSurface {
+                SettingsGroup {
                     CompactSettingsRow("Ghost Mode", leading = { GhostGlyph(master) }, checked = master,
-                        materialSwitch = true, enabled = editable,
+                        enabled = editable,
                         subtitle = if (state.globalEnabled == null && state.saved.enabled) "Previous contact settings retained" else "All accounts") {
                         enabled(!master)
                     }
@@ -217,7 +217,7 @@ internal fun SelectiveGhostScreen(
                 else localPolicy(GhostPolicyScope.Global, feature, hide)
             }
             item("contact-exceptions") {
-                CompactSettingsRow("Contact exceptions", icon = SettingsIcons.Controls, value = selectedIds.size.toString()) {
+                CompactSettingsRow("Contact exceptions", icon = MaterialSymbols.Contacts, value = selectedIds.size.toString()) {
                     exceptionsOpen = true
                 }
             }
@@ -276,16 +276,6 @@ internal fun SelectiveGhostScreen(
     }
 }
 
-@Composable
-private fun GhostSurface(content: @Composable ColumnScope.() -> Unit) {
-    // Draw the rounded background without masking the first and last rows of tall sections.
-    Column(
-        Modifier.fillMaxWidth().background(composerControlSurface(), DefaultDesign.panelShape)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
-        content = content,
-    )
-}
-
 private fun androidx.compose.foundation.lazy.LazyListScope.ghostSections(
     state: GhostState, motion: MenuMotion, editable: Boolean, id: Long? = null,
     highlightOnline: Boolean = false, readMode: ((GhostReadMode) -> Unit)? = null,
@@ -299,7 +289,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ghostSections(
         if (features.isNotEmpty()) item(title) {
             Column(Modifier.ghostReveal(motion, index + 1)) {
                 SettingsHeading(title)
-                GhostSurface {
+                SettingsGroup {
                     for (feature in features) {
                         val online = feature == PrivacyCapability.LastSeenAndOnline
                         val scoped = id?.let { state.contactPolicies[it]?.value(feature) }
@@ -318,7 +308,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ghostSections(
                         }
                         Box(Modifier.testTag("ghost_policy_${feature.name}")) {
                             CompactSettingsRow(feature.label, icon = feature.icon, checked = hidden, enabled = editable,
-                                materialSwitch = true, subtitle = subtitle, highlighted = online && highlightOnline, subtitleLines = 2) {
+                                subtitle = subtitle, highlighted = online && highlightOnline, subtitleLines = 2) {
                                 change(feature, !hidden)
                             }
                         }

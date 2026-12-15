@@ -62,8 +62,8 @@ fun DefaultIconControl(
             role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = settings.haptics)),
         contentAlignment = Alignment.Center) {
         val tint = if (!enabled) colors.secondary.copy(alpha = .5f) else if (emphasized) colors.onAccent else colors.text
-        if (iconContent == null) Icon(icon, description, Modifier.size(21.dp), tint = tint)
-        else Box(Modifier.size(21.dp).semantics { contentDescription = description }) { iconContent(tint) }
+        if (iconContent == null) Icon(icon, description, Modifier.size(DefaultDesign.iconSize), tint = tint)
+        else Box(Modifier.size(DefaultDesign.iconSize).semantics { contentDescription = description }) { iconContent(tint) }
     }
 }
 
@@ -91,7 +91,7 @@ fun DefaultAction(
         val tone = animateColorAsState(background, VectorMotionSpec.feedback(appearance), label = "Action tone")
         Modifier.drawBehind { drawRect(tone.value) }
     } else Modifier.background(background)
-    Row(modifier.heightIn(min = if (compact) 35.dp else DefaultDesign.minimumTarget).graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+    Row(modifier.heightIn(min = DefaultDesign.minimumTarget).graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .clip(DefaultDesign.controlShape)
         .then(surface)
         .then(if (emphasized && !floating) Modifier.glassHighlight() else Modifier)
@@ -100,7 +100,7 @@ fun DefaultAction(
         .padding(horizontal = if (compact) 15.dp else 18.dp,vertical = if (compact) 3.dp else 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (floating) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp)) {
         val foreground = if (destructive) MaterialTheme.colorScheme.error else if (floating && emphasized) colors.accent else if (emphasized) colors.onAccent else colors.text
-        icon?.let { Icon(it, null, Modifier.size(18.dp), tint = foreground) }
+        icon?.let { Icon(it, null, Modifier.size(DefaultDesign.secondaryIcon), tint = foreground) }
         Text(text, style = MaterialTheme.typography.labelLarge, color = if (enabled) foreground else colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -128,11 +128,11 @@ fun DefaultInput(
         cursorBrush = SolidColor(colors.accent),
         modifier = modifier.onFocusChanged { focused = it.isFocused }.semantics { contentDescription = placeholder },
         decorationBox = { editor ->
-            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(surface ?: colors.panel.copy(alpha = .9f), shape)
+            Row(Modifier.fillMaxWidth().heightIn(min = DefaultDesign.inputHeight).background(surface ?: colors.panel.copy(alpha = .9f), shape)
                 .then(if (framed && focused) Modifier.border(1.dp, frame, shape) else Modifier), verticalAlignment = Alignment.CenterVertically) {
                 if (leadingContent != null) {
-                    Box(Modifier.padding(start = 14.dp).size(18.dp), contentAlignment = Alignment.Center) { leadingContent() }
-                } else leadingIcon?.let { Icon(it, null, Modifier.padding(start = 14.dp).size(18.dp), tint = colors.secondary) }
+                    Box(Modifier.padding(start = 14.dp).size(DefaultDesign.secondaryIcon), contentAlignment = Alignment.Center) { leadingContent() }
+                } else leadingIcon?.let { Icon(it, null, Modifier.padding(start = 14.dp).size(DefaultDesign.secondaryIcon), tint = colors.secondary) }
                 Box(Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 12.dp)
                     .graphicsLayer { alpha = textOpacity() }, contentAlignment = Alignment.CenterStart) {
                     if (value.isEmpty()) Text(placeholder, color = colors.secondary, style = MaterialTheme.typography.bodyLarge)
@@ -147,9 +147,9 @@ fun DefaultInput(
 @Composable
 fun DefaultRule(modifier: Modifier = Modifier) {
     val colors = DefaultDesign.colors
-    Box(modifier.fillMaxWidth().height(.5.dp).drawBehind {
+    Box(modifier.fillMaxWidth().height(DefaultDesign.separator).drawBehind {
         drawLine(colors.line, androidx.compose.ui.geometry.Offset(0f, size.height / 2),
-            androidx.compose.ui.geometry.Offset(size.width, size.height / 2), 1.dp.toPx())
+            androidx.compose.ui.geometry.Offset(size.width, size.height / 2), DefaultDesign.separator.toPx())
     })
 }
 

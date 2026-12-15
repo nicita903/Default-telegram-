@@ -202,7 +202,7 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                                 if(reaction!=null)react(reaction) else error="This reaction is not available for this message."
                             },compact=true) }
                             "forward" -> {
-                                BasicTextField(query,{query=it},Modifier.fillMaxWidth().heightIn(min=48.dp).padding(horizontal=16.dp,vertical=12.dp),
+                                BasicTextField(query,{query=it},Modifier.fillMaxWidth().heightIn(min=DefaultDesign.minimumTarget).padding(horizontal=16.dp,vertical=12.dp),
                                     singleLine=true,textStyle=MaterialTheme.typography.bodyMedium.copy(color=colors.text),
                                     decorationBox={field -> if(query.isEmpty())Text("Search conversations",color=colors.secondary,style=MaterialTheme.typography.bodyMedium);field()})
                                 val destinations=chats.filter {it.canSend && it.title.contains(query,true)}
@@ -282,12 +282,15 @@ private fun MenuSeparator() {Box(Modifier.fillMaxWidth().padding(horizontal=14.d
 @Composable
 internal fun MenuAction(label:String,icon:ImageVector,destructive:Boolean=false,enabled:Boolean=true,action:()->Unit) {
     val interaction=remember {MutableInteractionSource()};val pressed by interaction.collectIsPressedAsState()
-    val tint = if (!destructive) DefaultDesign.colors.text
-        else if (DefaultDesign.colors.isWhite) MaterialTheme.colorScheme.error else Color(0xFFD28489)
-    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).background(if(pressed)DefaultDesign.colors.raised.copy(alpha=.65f) else Color.Transparent)
+    val tint = when {
+        !enabled -> DefaultDesign.colors.secondary
+        destructive -> MaterialTheme.colorScheme.error
+        else -> DefaultDesign.colors.text
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min=DefaultDesign.minimumTarget).background(if(pressed)DefaultDesign.colors.raised.copy(alpha=.65f) else Color.Transparent)
         .clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=action).padding(horizontal=16.dp,vertical=10.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)) {
-        DesignIcon(icon,null,Modifier.size(20.dp),tint=tint)
+        DesignIcon(icon, null, Modifier.size(DefaultDesign.iconSize), tint = if (!enabled || destructive) tint else SettingsIcons.tint(icon))
         Text(label,color=tint,style=MaterialTheme.typography.bodyMedium,maxLines=2,overflow=TextOverflow.Ellipsis)
     }
 }

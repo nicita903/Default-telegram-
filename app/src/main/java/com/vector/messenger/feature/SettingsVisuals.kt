@@ -42,18 +42,63 @@ internal object SettingsIcons {
     val Lock get() = MaterialSymbols.Lock
     val Devices get() = MaterialSymbols.Devices
     val Phone get() = MaterialSymbols.Call
-    val Storage get() = MaterialSymbols.Database
+    val Storage get() = MaterialSymbols.Storage
     val Controls get() = MaterialSymbols.Tune
     val Ghost by lazy { line("Ghost Mode") { moveTo(5f, 21f); lineTo(5f, 9f); curveTo(5f, 0f, 19f, 0f, 19f, 9f); lineTo(19f, 21f); lineTo(15f, 18f); lineTo(12f, 21f); lineTo(9f, 18f); close(); moveTo(9f, 9f); lineTo(9f, 11f); moveTo(15f, 9f); lineTo(15f, 11f) } }
 
+    @Composable fun tint(icon: ImageVector): Color {
+        val c = DefaultDesign.colors
+        return when (LocalAppearance.current.iconTone) {
+            IconTone.Monochrome -> c.secondary
+            IconTone.Accent -> c.accent
+            IconTone.Subtle -> {
+                val semantic = when (icon) {
+                    Palette, MaterialSymbols.GraphicEq -> c.lavender
+                    Shield, Devices, MaterialSymbols.Security -> c.blue
+                    Bell -> c.amber
+                    Storage, MaterialSymbols.CleaningServices, VectorIcons.Download -> c.cyan
+                    MaterialSymbols.Delete, Block, VectorIcons.Report -> c.coral
+                    VectorIcons.Check -> c.mint
+                    Ghost -> c.accent
+                    else -> return c.secondary
+                }
+                accentForSurface(semantic, c.panel)
+            }
+        }
+    }
+
+    fun entry(id: String, page: String): ImageVector = when (id) {
+        "typography" -> MaterialSymbols.TextFields
+        "icons" -> Palette
+        "app_background", "chat_background" -> MaterialSymbols.Wallpaper
+        "messages" -> MaterialSymbols.FormatSize
+        "composer" -> MaterialSymbols.EditNote
+        "speed", "fast" -> MaterialSymbols.Speed
+        "haptic", "lock_feedback" -> MaterialSymbols.Vibration
+        "hold" -> MaterialSymbols.Timer
+        "distance", "pull_distance", "modules", "sensitivity", "dismiss" -> MaterialSymbols.Swipe
+        "auto_lock", "full_screen" -> Lock
+        "lock_visible" -> MaterialSymbols.Visibility
+        "pull" -> MaterialSymbols.Search
+        "reset_appearance" -> VectorIcons.Refresh
+        "volume", "ring_volume" -> Speaker
+        "ringtone", "call_effects", "call_proximity" -> Phone
+        "notification_groups" -> Group
+        "notification_previews" -> VectorIcons.Chat
+        "video_autoplay" -> MaterialSymbols.PlayCircle
+        "verification" -> MaterialSymbols.Security
+        else -> route(if (id.startsWith("tg_")) id else page)
+    }
+
     fun route(route: String): ImageVector = when (route) {
-        "appearance" -> Palette; "privacy" -> Shield; "sounds" -> Speaker; "notifications" -> Bell
-        "devices" -> Devices; "storage", "tg_cache" -> Storage; "music" -> VectorIcons.Music
+        "appearance" -> Palette; "privacy" -> Shield; "sounds" -> MaterialSymbols.GraphicEq; "notifications" -> Bell
+        "devices" -> Devices; "storage" -> Storage; "tg_cache" -> MaterialSymbols.CleaningServices; "music" -> VectorIcons.Music
         "messaging" -> VectorIcons.Chat; "calling", "tg_privacy_calls", "tg_privacy_p2p" -> CallIcons.Phone
-        "tg_blocked" -> Block; "tg_privacy_seen" -> VectorIcons.Clock; "tg_privacy_phone" -> Phone
-        "tg_privacy_photos" -> User; "tg_privacy_invites" -> Group; "tg_privacy_forward" -> Forward
-        "tg_password" -> Key; "tg_passcode" -> Lock; "tg_ghost" -> Ghost; "tg_downloads" -> VectorIcons.Download
-        "tg_notifications_private" -> VectorIcons.Chat; "tg_notifications_groups", "tg_notifications_channels" -> Group
+        "tg_blocked" -> Block; "tg_privacy_seen" -> MaterialSymbols.VisibilityOff; "tg_privacy_phone" -> Phone
+        "tg_privacy_photos" -> MaterialSymbols.PhotoLibrary; "tg_privacy_invites" -> Group; "tg_privacy_forward" -> Forward
+        "tg_password" -> MaterialSymbols.Security; "tg_passcode" -> MaterialSymbols.Password; "tg_ghost" -> Ghost; "tg_downloads" -> VectorIcons.Download
+        "tg_notifications_private" -> VectorIcons.Chat; "tg_notifications_groups" -> Group; "tg_notifications_channels" -> MaterialSymbols.Campaign
+        "about" -> MaterialSymbols.Info; "contacts" -> MaterialSymbols.Contacts; "downloads" -> VectorIcons.Download
         else -> Controls
     }
 }
@@ -74,7 +119,7 @@ internal object SettingsIcons {
             onClick()
         }.padding(horizontal = 10.dp, vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)) {
-        DesignIcon(icon, null, Modifier.size(28.dp), tint = if (accent) colors.accent else colors.text.copy(alpha = .86f))
+        DesignIcon(icon, null, Modifier.size(24.dp), tint = if (accent) colors.accent else SettingsIcons.tint(icon))
         Text(title, color = colors.text, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
     }
 }
@@ -99,6 +144,6 @@ internal object SettingsIcons {
 
 @Composable internal fun SettingsExplanation(title: String = "About this setting", text: String) {
     var open by remember { mutableStateOf(false) }
-    CompactSettingsRow(title, icon = SettingsIcons.Controls, chevron = false) { open = !open }
+    CompactSettingsRow(title, icon = MaterialSymbols.Info, chevron = false) { open = !open }
     if (open) SettingsNote(text)
 }

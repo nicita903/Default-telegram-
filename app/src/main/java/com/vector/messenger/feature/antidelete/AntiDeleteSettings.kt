@@ -33,16 +33,18 @@ internal fun AntiDeleteSettings(store: AntiDeleteStore, inline: Boolean = false)
             if(state.error!=null)DefaultAction("Retry opening archive",store::refresh)
         }
         else {
-            CompactSettingsRow("Anti-Delete", icon = SettingsIcons.Block, checked = state.options.enabled) {
-                if (state.options.enabled) confirmDisable = true else confirmEnable = true
+            SettingsGroup {
+                CompactSettingsRow("Anti-Delete", icon = MaterialSymbols.Archive, checked = state.options.enabled) {
+                    if (state.options.enabled) confirmDisable = true else confirmEnable = true
+                }
+                PreferenceToggle("Highlight deleted messages",state.options.highlight) { store.configure { p -> p.copy(highlight=it) } }
+                val periods=listOf(1,7,30,90)
+                SettingsValueSlider("Automatically clear after","${state.options.days} days",periods.indexOf(state.options.days).coerceAtLeast(0),periods.size) { i -> store.configure { it.copy(days=periods[i]) } }
+                val sizes=listOf(10,20,50,100)
+                SettingsValueSlider("Archive storage limit","${state.options.limitMb} MB",sizes.indexOf(state.options.limitMb).coerceAtLeast(0),sizes.size) { i -> store.configure { it.copy(limitMb=sizes[i]) } }
+                PreferenceToggle("Keep small downloaded photos",state.options.photos) { store.configure { p -> p.copy(photos=it) } }
+                SettingsExplanation("About local retention", "Default only retains eligible incoming messages received while enabled. Telegram still deletes the originals. Already downloaded photos up to 2 MB can be preserved; other media keep text and metadata only. Protected, expiring, view-once and Secret Chat content is excluded.")
             }
-            PreferenceToggle("Highlight deleted messages",state.options.highlight) { store.configure { p -> p.copy(highlight=it) } }
-            val periods=listOf(1,7,30,90)
-            SettingsValueSlider("Automatically clear after","${state.options.days} days",periods.indexOf(state.options.days).coerceAtLeast(0),periods.size) { i -> store.configure { it.copy(days=periods[i]) } }
-            val sizes=listOf(10,20,50,100)
-            SettingsValueSlider("Archive storage limit","${state.options.limitMb} MB",sizes.indexOf(state.options.limitMb).coerceAtLeast(0),sizes.size) { i -> store.configure { it.copy(limitMb=sizes[i]) } }
-            PreferenceToggle("Keep small downloaded photos",state.options.photos) { store.configure { p -> p.copy(photos=it) } }
-            SettingsExplanation("About local retention", "Default only retains eligible incoming messages received while enabled. Telegram still deletes the originals. Already downloaded photos up to 2 MB can be preserved; other media keep text and metadata only. Protected, expiring, view-once and Secret Chat content is excluded.")
             SettingsHeading("Preserved data")
             Text("${state.copies} deleted copies · ${android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current,state.bytes)}",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
             CompactSettingsRow("Clear preserved messages",icon=MaterialSymbols.Delete) { confirmClear=true }

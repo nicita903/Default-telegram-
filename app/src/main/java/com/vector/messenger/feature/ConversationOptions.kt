@@ -37,7 +37,7 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
         if (messages.any { it.chatId == chat.id && !it.isService })
             add(ChatMenuEntry("Select messages", VectorIcons.Select) { viewModel.showChatTool(chat.id, "select") })
         if (LocalPersonalization.current != null)
-            add(ChatMenuEntry("Chat background", SettingsIcons.Palette) { viewModel.showChatTool(chat.id, "wallpaper") })
+            add(ChatMenuEntry("Chat background", MaterialSymbols.Wallpaper) { viewModel.showChatTool(chat.id, "wallpaper") })
         if (chat.userId != null)
             add(ChatMenuEntry("Call history", VectorIcons.Clock) { viewModel.showChatTool(chat.id, "calls") })
     }
@@ -86,7 +86,7 @@ internal fun GhostMenuRow(
 
 @Composable
 internal fun ConversationDivider() {
-    HorizontalDivider(Modifier.padding(horizontal = 16.dp), color = DefaultDesign.colors.line)
+    DefaultRule(Modifier.padding(horizontal = 16.dp))
 }
 
 @Composable
@@ -105,7 +105,7 @@ internal fun ConversationQuickActions(actions: List<ChatMenuEntry>, enabled: Boo
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
                         ) {
-                            DesignIcon(action.icon, null, Modifier.size(24.dp), tint = DefaultDesign.colors.text)
+                            DesignIcon(action.icon, null, Modifier.size(DefaultDesign.iconSize), tint = SettingsIcons.tint(action.icon))
                             Text(action.label, color = DefaultDesign.colors.text,
                                 style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
                         }

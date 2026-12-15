@@ -4,6 +4,12 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.flow.StateFlow
 
 // Console remains a legacy decoding token only; it is never offered as an interface.
+enum class TypefaceChoice(val label: String) {
+    Manrope("Manrope"), Inter("Inter"), Roboto("Roboto"), Rubik("Rubik"),
+    NunitoSans("Nunito Sans"), Montserrat("Montserrat"), System("System default")
+}
+enum class IconTone { Monochrome, Subtle, Accent }
+
 enum class InterfaceStyle { Console, AuroraGlass, Standard }
 enum class AppTheme {
     Dark, White, System;
@@ -78,10 +84,17 @@ data class AppearanceSettings(
     val theme: AppTheme = AppTheme.Dark,
     val incomingStyle: MessageStyleOverrides = MessageStyleOverrides(),
     val outgoingStyle: MessageStyleOverrides = MessageStyleOverrides(),
+    val appFont: TypefaceChoice = TypefaceChoice.Manrope,
+    val messageFont: TypefaceChoice = TypefaceChoice.Manrope,
+    val messageWeight: Int = 400,
+    val lineSpacing: Int = 100,
+    val iconTone: IconTone = IconTone.Subtle,
 )
 
 /** Shared bounds for loading and live updates: malformed configuration cannot disable navigation. */
 fun AppearanceSettings.normalized() = copy(
+    messageWeight = messageWeight.coerceIn(300, 700) / 100 * 100,
+    lineSpacing = lineSpacing.coerceIn(90, 130),
     distance = distance.coerceIn(20, 60), hold = hold.coerceIn(120, 400), zoom = zoom.coerceIn(0, 10),
     speed = speed.coerceIn(50, 150), pullDistance = pullDistance.coerceIn(48, 120),
     sensitivity = sensitivity.coerceIn(70, 140), accent = accent.coerceIn(0, AccentPalette.lastIndex),
@@ -115,6 +128,8 @@ fun AppearanceSettings.wallpaperFor(qualifiedChat: String?) = qualifiedChat?.let
 fun AppearanceSettings.resetPersonalization() = copy(accent = 0, customAccent = null, appBackground = AppBackground.Default,
     customBackground = 0xFF121316, amoledBlack = false, interfaceStyle = InterfaceStyle.AuroraGlass, wallpaper = ChatWallpaper(), theme = AppTheme.Dark,
     messageTextSize = 1, bubbleCorners = 1, bubbleTint = 1, chatDensity = 1, transparency = 2, hapticStrength = 2,
+    appFont = TypefaceChoice.Manrope, messageFont = TypefaceChoice.Manrope,
+    messageWeight = 400, lineSpacing = 100, iconTone = IconTone.Subtle,
     typeScale = 100, compact = true, glassBlur = 2, reducedMotion = false, intensity = 100, haptics = true,
     incomingBubble = null, outgoingBubble = null, incomingText = null, outgoingText = null, messageSp = null, bubbleOpacity = null,
     composer = ComposerAppearance(), incomingStyle = MessageStyleOverrides(), outgoingStyle = MessageStyleOverrides())

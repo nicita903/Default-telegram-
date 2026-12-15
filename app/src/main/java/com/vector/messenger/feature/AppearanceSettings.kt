@@ -54,6 +54,10 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
         autoLock = prefs.getBoolean("autoLock", true), lockVisible = prefs.getBoolean("lockVisible", true),
         elastic = prefs.getBoolean("elastic", true), compact = prefs.getBoolean("compact", true),
         accent = prefs.getInt("accent", 0), intensity = prefs.getInt("intensity", 100),
+        appFont = TypefaceChoice.entries.find { it.name == prefs.getString("font.app", null) } ?: TypefaceChoice.Manrope,
+        messageFont = TypefaceChoice.entries.find { it.name == prefs.getString("font.message", null) } ?: TypefaceChoice.Manrope,
+        messageWeight = prefs.getInt("font.weight", 400), lineSpacing = prefs.getInt("font.leading", 100),
+        iconTone = IconTone.entries.find { it.name == prefs.getString("icon.tone", null) } ?: IconTone.Subtle,
         reducedMotion = prefs.getBoolean("reducedMotion", false), typeScale = prefs.getInt("typeScale", 100),
         amoledBlack = prefs.getBoolean("amoledBlack", false), glassBlur = prefs.getInt("glassBlur", 2),
         customAccent = if (prefs.contains("accent.custom")) prefs.getLong("accent.custom", 0) else null,
@@ -97,6 +101,8 @@ class AppearanceStore @Inject constructor(@ApplicationContext context: Context) 
             .putBoolean("fastSearch", next.fastSearch).putInt("sensitivity", next.sensitivity)
             .putBoolean("autoLock", next.autoLock).putBoolean("lockVisible", next.lockVisible).putBoolean("elastic", next.elastic)
             .putBoolean("compact", next.compact).putInt("accent", next.accent).putInt("intensity", next.intensity)
+            .putString("font.app", next.appFont.name).putString("font.message", next.messageFont.name)
+            .putInt("font.weight", next.messageWeight).putInt("font.leading", next.lineSpacing).putString("icon.tone", next.iconTone.name)
             .putBoolean("reducedMotion", next.reducedMotion).putInt("typeScale", next.typeScale)
             .putBoolean("amoledBlack", next.amoledBlack).putInt("glassBlur", next.glassBlur)
             .putString("background.app", next.appBackground.name).putLong("background.custom", next.customBackground)

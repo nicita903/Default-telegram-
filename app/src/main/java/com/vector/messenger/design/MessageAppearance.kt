@@ -1,5 +1,8 @@
 package com.vector.messenger.design
 
+import com.vector.messenger.feature.AppearanceSettings
+import androidx.compose.ui.text.font.FontWeight
+
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -29,10 +32,22 @@ object MessageBubbleMetrics {
     val a = LocalAppearance.current
     return accentForSurface((if (outgoing) a.outgoingText else a.incomingText)?.let { Color(it) } ?: DefaultDesign.colors.text, messageBackground(outgoing).copy(alpha = 1f))
 }
+internal class MessageStyles(val input: TextStyle, val incoming: TextStyle, val outgoing: TextStyle)
+
+internal fun messageStyles(a: AppearanceSettings): MessageStyles {
+    val face = a.messageFont
+    val fallback = when (a.messageTextSize) { 0 -> 14.4f; 2 -> 18f; else -> 16f }
+    fun style(sp: Int?): TextStyle {
+        val size = (sp?.toFloat() ?: fallback) * face.opticalScale
+        return TextStyle(fontFamily = face.family, fontSize = size.sp, fontWeight = FontWeight(a.messageWeight),
+            lineHeight = (size * face.leading * a.lineSpacing / 100f).sp)
+    }
+    return MessageStyles(style(a.messageSp), style(a.messageSize(false)), style(a.messageSize(true)))
+}
+
+internal val LocalMessageStyles = androidx.compose.runtime.compositionLocalOf { messageStyles(AppearanceSettings()) }
+
 @Composable fun messageTypography(outgoing: Boolean? = null): TextStyle {
-    val a = LocalAppearance.current
-    val base = MaterialTheme.typography.bodyLarge
-    val size = (if (outgoing == null) a.messageSp else a.messageSize(outgoing))?.sp
-        ?: base.fontSize * when (a.messageTextSize) { 0 -> .9f; 2 -> 1.125f; else -> 1f }
-    return base.copy(fontSize = size, lineHeight = size * (23f / 16f))
+    val styles = LocalMessageStyles.current
+    return when (outgoing) { true -> styles.outgoing; false -> styles.incoming; null -> styles.input }
 }

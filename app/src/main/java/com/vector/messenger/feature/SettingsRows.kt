@@ -29,13 +29,32 @@ import androidx.compose.ui.unit.dp
 import com.vector.messenger.design.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
+@Composable
+internal fun SettingsGroup(modifier: Modifier = Modifier, first: Boolean = true, last: Boolean = true, content: @Composable ColumnScope.() -> Unit) {
+    val shape = when {
+        first && last -> DefaultDesign.groupShape
+        first -> DefaultDesign.groupShape.copy(bottomStart = androidx.compose.foundation.shape.CornerSize(0.dp),
+            bottomEnd = androidx.compose.foundation.shape.CornerSize(0.dp))
+        last -> DefaultDesign.groupShape.copy(topStart = androidx.compose.foundation.shape.CornerSize(0.dp),
+            topEnd = androidx.compose.foundation.shape.CornerSize(0.dp))
+        else -> androidx.compose.ui.graphics.RectangleShape
+    }
+    Column(
+        modifier.fillMaxWidth().background(composerControlSurface(), shape)
+            .padding(horizontal = DefaultDesign.rowGap).padding(top = if (first) 4.dp else 0.dp, bottom = if (last) 4.dp else 0.dp)
+    ) {
+        content()
+        if (!last) DefaultRule(Modifier.padding(start = DefaultDesign.iconSize + DefaultDesign.rowGap))
+    }
+}
+
 internal val LocalSettingsHighlight = staticCompositionLocalOf { "" }
 
 @Composable
 internal fun CompactSettingsRow(title: String, value: String = "", icon: ImageVector = SettingsIcons.Controls,
     subtitle: String? = null, checked: Boolean? = null, enabled: Boolean = true, chevron: Boolean = checked == null,
     selected: Boolean = false, highlighted: Boolean = LocalSettingsHighlight.current == title,
-    leading: (@Composable () -> Unit)? = null, subtitleLines: Int = 1, materialSwitch: Boolean = false, onClick: () -> Unit) {
+    leading: (@Composable () -> Unit)? = null, subtitleLines: Int = 1, onClick: () -> Unit) {
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
     val haptic = LocalHapticFeedback.current
@@ -50,37 +69,31 @@ internal fun CompactSettingsRow(title: String, value: String = "", icon: ImageVe
     val action = if (checked != null) Modifier.toggleable(checked, enabled = enabled, role = Role.Switch,
         interactionSource = interaction, indication = null, onValueChange = { click() })
         else Modifier.clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = click)
-    Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).then(reveal).excludeModuleGestures()
-        .graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(14.dp)).background(fill)
+    Row(Modifier.fillMaxWidth().heightIn(min = DefaultDesign.rowHeight).then(reveal).excludeModuleGestures()
+        .graphicsLayer { scaleX = scale; scaleY = scale }.clip(DefaultDesign.rowShape).background(fill)
         .then(action).semantics(mergeDescendants = true) { if (value.isNotEmpty()) stateDescription = value else if (selected) stateDescription = "Selected" }
         .padding(horizontal = 4.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (leading != null) leading() else DesignIcon(icon, null, Modifier.size(20.dp), tint = if (selected) colors.accent else colors.secondary)
+        horizontalArrangement = Arrangement.spacedBy(DefaultDesign.rowGap)) {
+        if (leading != null) leading() else DesignIcon(icon, null, Modifier.size(DefaultDesign.iconSize), tint = if (selected) colors.accent else if (!enabled) colors.secondary else SettingsIcons.tint(icon))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(title, color = if (enabled) colors.text else colors.secondary, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, color = colors.secondary, style = MaterialTheme.typography.labelSmall, maxLines = subtitleLines, overflow = TextOverflow.Ellipsis)
+            Text(title, color = if (enabled) colors.text else colors.secondary, style = MaterialTheme.typography.titleSmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
+            if (value.isNotEmpty()) Text(value, color = if (selected) colors.accent else colors.secondary,
+                style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, color = colors.secondary, style = MaterialTheme.typography.bodySmall, maxLines = maxOf(2, subtitleLines), overflow = TextOverflow.Ellipsis)
         }
-        if (value.isNotEmpty()) Text(value, Modifier.widthIn(max = 120.dp), color = if (checked == true || selected) colors.accent else colors.secondary,
-            style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (checked != null && materialSwitch) {
+
+        if (checked != null) {
             androidx.compose.material3.Switch(checked, onCheckedChange = null, enabled = enabled,
                 colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.onAccent))
-        } else if (checked != null) {
-            val fraction by animateFloatAsState(if (checked) 1f else 0f, VectorMotionSpec.transition(appearance), label = "Setting toggle")
-            Canvas(Modifier.size(32.dp, 20.dp)) {
-                drawRoundRect(if (checked) colors.accent.copy(alpha = .23f) else colors.secondary.copy(alpha = .15f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))
-                drawCircle(if (checked) colors.accent else colors.secondary, radius = 6.dp.toPx(),
-                    center = androidx.compose.ui.geometry.Offset(10.dp.toPx() + 12.dp.toPx() * fraction, size.height / 2))
-            }
-        } else if (selected) DesignIcon(VectorIcons.Check, null, Modifier.size(18.dp), tint = colors.accent)
-        else if (chevron) DesignIcon(MaterialSymbols.KeyboardArrowRight, null, Modifier.size(18.dp), tint = colors.secondary)
+        } else if (selected) DesignIcon(VectorIcons.Check, null, Modifier.size(DefaultDesign.secondaryIcon), tint = colors.accent)
+        else if (chevron) DesignIcon(MaterialSymbols.KeyboardArrowRight, null, Modifier.size(DefaultDesign.secondaryIcon), tint = colors.secondary)
     }
 }
 
 @Composable
 internal fun SettingsHeading(title: String) {
-    Text(title.uppercase(), Modifier.padding(top = 22.dp, bottom = 8.dp).semantics { heading() },
-        color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
+    Text(title, Modifier.padding(top = 16.dp, bottom = 8.dp).semantics { heading() },
+        color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleMedium)
 }
 
 @Composable
@@ -92,17 +105,26 @@ internal fun SettingsSegments(title: String, options: List<String>, selected: In
         .background(if (highlighted) colors.accent.copy(alpha = .08f) else Color.Transparent)) {
         if (title.isNotEmpty()) Text(title, color = colors.text, style = MaterialTheme.typography.bodyMedium)
         BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        val scale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+        if (options.any { it.length * 6.5f * scale + 16 > maxWidth.value / options.size }) {
+            Column(Modifier.selectableGroup()) {
+                options.forEachIndexed { index, label ->
+                    SettingsRadioRow(label, selected == index, enabled) { onSelect(index) }
+                }
+            }
+            return@BoxWithConstraints
+        }
         val cell = maxWidth / options.size.coerceAtLeast(1)
         val position by androidx.compose.animation.core.animateDpAsState(cell * selected.coerceAtLeast(0),
             androidx.compose.animation.core.tween(VectorMotionSpec.duration(200, appearance)), label = "Setting selection position")
         Box(Modifier.matchParentSize()) {
-            Box(Modifier.offset(x = position).width(cell).fillMaxHeight().clip(RoundedCornerShape(14.dp)).background(colors.accent.copy(alpha = .13f)))
+            Box(Modifier.offset(x = position).width(cell).fillMaxHeight().clip(DefaultDesign.rowShape).background(colors.accent.copy(alpha = .13f)))
         }
         Row(Modifier.fillMaxWidth().selectableGroup()) {
             options.forEachIndexed { index, label ->
                 val haptic = LocalHapticFeedback.current
                 val enabledHaptic = LocalAppearance.current.haptics
-                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp))
+                Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(DefaultDesign.rowShape)
                     .selectable(index == selected, enabled = enabled, role = Role.RadioButton) {
                         if (enabledHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         onSelect(index)
@@ -123,7 +145,7 @@ internal fun SettingsValueSlider(title: String, value: String, selected: Int, op
     val highlighted = LocalSettingsHighlight.current == title
     Column(Modifier.fillMaxWidth().then(revealSetting(highlighted)).excludeModuleGestures().padding(vertical = 8.dp)
         .background(if (highlighted) DefaultDesign.colors.accent.copy(alpha = .08f) else Color.Transparent)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(DefaultDesign.rowGap)) {
             Text(title, Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
             Text(value, color = DefaultDesign.colors.accent, style = MaterialTheme.typography.labelMedium)
         }
@@ -194,7 +216,7 @@ internal fun SettingsStoragePanel(viewModel: PreferencesViewModel) {
         }
         listOf("App disk cache" to state.cacheBytes, "Telegram media" to state.telegramBytes, "Telegram database" to state.databaseBytes).forEach { (label, bytes) ->
             Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).background(if (LocalSettingsHighlight.current == label) DefaultDesign.colors.accent.copy(alpha = .08f) else Color.Transparent),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(DefaultDesign.rowGap)) {
                 Text(label, Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
                 Text(size(bytes), color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium)
             }

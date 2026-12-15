@@ -240,11 +240,13 @@ class AppPasscode internal constructor(private val context: Context, private val
             }
             if (mode in listOf("enable", "options")) {
                 SettingsHeading("Auto-lock after leaving Default")
-                listOf(0 to "Immediately", 60 to "1 minute", 300 to "5 minutes", 3600 to "1 hour").forEach { (seconds, title) ->
-                    CompactSettingsRow(title, icon = VectorIcons.Clock, selected = interval == seconds, chevron = false) { interval = seconds }
+                SettingsGroup {
+                    listOf(0 to "Immediately", 60 to "1 minute", 300 to "5 minutes", 3600 to "1 hour").forEach { (seconds, title) ->
+                        CompactSettingsRow(title, icon = VectorIcons.Clock, selected = interval == seconds, chevron = false) { interval = seconds }
+                    }
+                    if (lock.biometricSupported()) CompactSettingsRow("Biometric unlock", icon = SettingsIcons.Lock, checked = biometric) { biometric = !biometric }
+                    else SettingsNote("Strong biometrics are unavailable. Your passcode remains available.")
                 }
-                if (lock.biometricSupported()) CompactSettingsRow("Biometric unlock", icon = SettingsIcons.Lock, checked = biometric) { biometric = !biometric }
-                else SettingsNote("Strong biometrics are unavailable. Your passcode remains available.")
             }
             DefaultAction("Save", { if (mode == "disable") confirm = true else apply() }, enabled = !state.busy && (!state.enabled || current.isNotEmpty()) && (mode !in listOf("enable", "change") || (new.length >= 6 && new == repeat)))
             DefaultAction("Cancel", ::clear, enabled = !state.busy)

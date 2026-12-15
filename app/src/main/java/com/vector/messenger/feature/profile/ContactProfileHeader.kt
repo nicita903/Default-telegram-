@@ -88,7 +88,7 @@ internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence:
         }
         detail?.let {
             it.username?.takeIf(String::isNotBlank)?.let { username -> ContactInfoRow(MaterialSymbols.AccountCircle, "@$username", "username") }
-            it.channel?.publicLink?.let { link -> ContactInfoRow(MaterialSymbols.Info, link, "public link") }
+            it.channel?.publicLink?.let { link -> ContactInfoRow(MaterialSymbols.Link, link, "public link") }
             it.phone?.takeIf(String::isNotBlank)?.let { phone -> ContactInfoRow(CallIcons.Phone, "+${phone.trimStart('+')}", "phone number") }
             it.bio?.takeIf(String::isNotBlank)?.let { bio -> ContactInfoRow(MaterialSymbols.Info, bio) }
         }
@@ -111,7 +111,7 @@ internal fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String?
     val colors = DefaultDesign.colors
     Row(Modifier.fillMaxWidth().heightIn(min = 34.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        DesignIcon(icon, null, Modifier.size(19.dp), tint = colors.secondary)
+        DesignIcon(icon, null, Modifier.size(DefaultDesign.iconSize), tint = colors.secondary)
         Text(value, Modifier.weight(1f), color = colors.text, style = MaterialTheme.typography.bodyMedium)
         if (copyLabel != null) {
             val clipboard = LocalClipboardManager.current
@@ -121,7 +121,7 @@ internal fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String?
             LaunchedEffect(feedback) {
                 if (feedback > 0) { delay(950); feedback = 0 }
             }
-            Box(Modifier.size(42.dp, 38.dp)) {
+            Box(Modifier.size(DefaultDesign.minimumTarget)) {
                 ComposerControl(if (feedback == 0) VectorIcons.Copy else VectorIcons.Check,
                     if (feedback == 0) "Copy $copyLabel" else "Copied $copyLabel", {
                         clipboard.setText(AnnotatedString(value))

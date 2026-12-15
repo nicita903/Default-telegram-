@@ -139,7 +139,7 @@ internal enum class AppearanceTarget(val label: String) {
     LaunchedEffect(focus) {
         if (focus.isEmpty()) return@LaunchedEffect
         target = when {
-            focus in motionSettings -> null
+            focus in motionSettings || focus == "typography" || focus == "icons" -> null
             focus == "chat_background" -> AppearanceTarget.Background
             focus == "messages" || focus == "density" -> AppearanceTarget.Incoming
             focus.startsWith("composer") -> AppearanceTarget.Composer
@@ -175,8 +175,14 @@ internal enum class AppearanceTarget(val label: String) {
                 vm.appearance { it.copy(theme = theme) }
                 vm.personalization.flush()
             }
-            CompactSettingsRow("Accent & display", icon = SettingsIcons.Palette) {
-                select(if (target == AppearanceTarget.Theme) null else AppearanceTarget.Theme)
+            SettingsGroup {
+                CompactSettingsRow("Accent & display", icon = SettingsIcons.Palette) {
+                    select(if (target == AppearanceTarget.Theme) null else AppearanceTarget.Theme)
+                }
+                FontPreferences(a, vm::appearance, focus == "typography")
+                SettingsSegments("Icons", IconTone.entries.map { it.name }, a.iconTone.ordinal) { index ->
+                    vm.appearance { it.copy(iconTone = IconTone.entries[index]) }
+                }
             }
             AppearanceEditor(target?.takeIf { it == AppearanceTarget.Theme }, { select(null) }) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) {
@@ -223,8 +229,8 @@ internal enum class AppearanceTarget(val label: String) {
                             } }
                         }
                         colorRow("wall", "Background color")
-                        CompactSettingsRow(if (imageBusy) "Preparing photo…" else "Choose photo", icon = SettingsIcons.User, enabled = !imageBusy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                        CompactSettingsRow("Use Telegram Background", icon = SettingsIcons.Palette) { telegramBackground = true }
+                        CompactSettingsRow(if (imageBusy) "Preparing photo…" else "Choose photo", icon = MaterialSymbols.PhotoLibrary, enabled = !imageBusy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                        CompactSettingsRow("Use Telegram Background", icon = MaterialSymbols.Wallpaper) { telegramBackground = true }
                         SettingsValueSlider("Background dimming", "${a.wallpaper.dim}%", a.wallpaper.dim / 5, 19) { n -> vm.appearance { it.copy(wallpaper = it.wallpaper.copy(dim = n * 5)) } }
                         SettingsValueSlider("Background blur", "${a.wallpaper.blur}", a.wallpaper.blur / 4, 5) { n -> vm.appearance { it.copy(wallpaper = it.wallpaper.copy(blur = n * 4)) } }
                         error?.let { SettingsNote(it) }
@@ -322,7 +328,7 @@ internal enum class AppearanceTarget(val label: String) {
             }
         }
         item("interaction") { AppearanceMotion(vm, focus) }
-        item("about") { CompactSettingsRow("About Default", icon = SettingsIcons.Controls) { onNavigate(SettingsRoutes.category("about")) } }
+        item("about") { CompactSettingsRow("About Default", icon = MaterialSymbols.Info) { onNavigate(SettingsRoutes.category("about")) } }
     }
     customColor?.let { key -> ColorPickerDialog("Custom color", currentColor(key) ?: 0xFF7C8CFF, { customColor = null }) {
         setColor(key, it); customColor = null
@@ -390,41 +396,102 @@ private fun AppearanceMotion(vm: PreferencesViewModel, focus: String) {
     val a by vm.appearance.collectAsState()
     var advanced by rememberSaveable(focus) { mutableStateOf(focus in advancedMotionSettings || focus in setOf("speed", "blur")) }
     SettingsHeading("Interaction")
-    SettingsSegments("Haptic feedback", listOf("Off", "Subtle", "Default"), if (a.haptics) a.hapticStrength else 0) { value ->
-        vm.appearance { it.copy(haptics = value > 0, hapticStrength = value) }
-    }
-    SettingToggle("Module gestures", a.modules, vm::moduleGestures)
-    SettingToggle("Pull-down search", a.pullSearch) { value -> vm.appearance { it.copy(pullSearch = value) } }
-    SettingToggle("Swipe-down dismissal", a.dismissSearch) { value -> vm.appearance { it.copy(dismissSearch = value) } }
-    SettingToggle("Fast Chat/Music switching", a.fastSearch) { value -> vm.appearance { it.copy(fastSearch = value) } }
-    CompactSettingsRow("Advanced interaction", if (advanced) "Hide" else "Show", SettingsIcons.Controls) { advanced = !advanced }
-    AnimatedVisibility(advanced, enter = expandVertically(VectorMotionSpec.transition(LocalAppearance.current)), exit = shrinkVertically(VectorMotionSpec.transition(LocalAppearance.current))) {
-        Column {
-            SettingsStepSlider("Animation speed", a.speed, listOf(50, 75, 100, 125, 150), "%") { value ->
-                vm.appearance { it.copy(speed = value) }
+    SettingsGroup {
+        SettingsSegments("Haptic feedback", listOf("Off", "Subtle", "Default"), if (a.haptics) a.hapticStrength else 0) { value ->
+            vm.appearance { it.copy(haptics = value > 0, hapticStrength = value) }
+        }
+        SettingToggle("Module gestures", a.modules, vm::moduleGestures)
+        SettingToggle("Pull-down search", a.pullSearch) { value -> vm.appearance { it.copy(pullSearch = value) } }
+        SettingToggle("Swipe-down dismissal", a.dismissSearch) { value -> vm.appearance { it.copy(dismissSearch = value) } }
+        SettingToggle("Fast Chat/Music switching", a.fastSearch) { value -> vm.appearance { it.copy(fastSearch = value) } }
+        CompactSettingsRow("Advanced interaction", if (advanced) "Hide" else "Show", SettingsIcons.Controls) { advanced = !advanced }
+        AnimatedVisibility(advanced, enter = expandVertically(VectorMotionSpec.transition(LocalAppearance.current)), exit = shrinkVertically(VectorMotionSpec.transition(LocalAppearance.current))) {
+            Column {
+                SettingsStepSlider("Animation speed", a.speed, listOf(50, 75, 100, 125, 150), "%") { value ->
+                    vm.appearance { it.copy(speed = value) }
+                }
+                SettingsSegments("Animations", listOf("Reduced", "Default"), if (a.reducedMotion) 0 else 1) { value ->
+                    vm.appearance { it.copy(reducedMotion = value == 0, intensity = if (value == 0) 35 else 100) }
+                }
+                SettingsStepSlider("Blur intensity", a.glassBlur, (0..3).toList(), names = listOf("Off", "Low", "Medium", "High")) { value ->
+                    vm.appearance { it.copy(glassBlur = value) }
+                }
+                SettingsStepSlider("Swipe activation distance", a.distance, listOf(20, 28, 36, 48, 60), " dp") { value ->
+                    vm.appearance { it.copy(distance = value) }
+                }
+                SettingsStepSlider("Hold duration", a.hold, listOf(120, 180, 240, 320, 400), " ms") { value ->
+                    vm.appearance { it.copy(hold = value) }
+                }
+                SettingsStepSlider("Pull-down threshold", a.pullDistance, listOf(48, 60, 72, 96, 120), " dp") { value ->
+                    vm.appearance { it.copy(pullDistance = value) }
+                }
+                SettingsStepSlider("Horizontal swipe sensitivity", a.sensitivity, listOf(70, 85, 100, 120, 140), "%") { value ->
+                    vm.appearance { it.copy(sensitivity = value) }
+                }
+                SettingToggle("Automatic search locking", a.autoLock) { value -> vm.appearance { it.copy(autoLock = value) } }
+                SettingToggle("Lock indicator visibility", a.lockVisible) { value -> vm.appearance { it.copy(lockVisible = value) } }
+                SettingToggle("Lock feedback", a.elastic) { value -> vm.appearance { it.copy(elastic = value) } }
             }
-            SettingsSegments("Animations", listOf("Reduced", "Default"), if (a.reducedMotion) 0 else 1) { value ->
-                vm.appearance { it.copy(reducedMotion = value == 0, intensity = if (value == 0) 35 else 100) }
-            }
-            SettingsStepSlider("Blur intensity", a.glassBlur, (0..3).toList(), names = listOf("Off", "Low", "Medium", "High")) { value ->
-                vm.appearance { it.copy(glassBlur = value) }
-            }
-            SettingsStepSlider("Swipe activation distance", a.distance, listOf(20, 28, 36, 48, 60), " dp") { value ->
-                vm.appearance { it.copy(distance = value) }
-            }
-            SettingsStepSlider("Hold duration", a.hold, listOf(120, 180, 240, 320, 400), " ms") { value ->
-                vm.appearance { it.copy(hold = value) }
-            }
-            SettingsStepSlider("Pull-down threshold", a.pullDistance, listOf(48, 60, 72, 96, 120), " dp") { value ->
-                vm.appearance { it.copy(pullDistance = value) }
-            }
-            SettingsStepSlider("Horizontal swipe sensitivity", a.sensitivity, listOf(70, 85, 100, 120, 140), "%") { value ->
-                vm.appearance { it.copy(sensitivity = value) }
-            }
-            SettingToggle("Automatic search locking", a.autoLock) { value -> vm.appearance { it.copy(autoLock = value) } }
-            SettingToggle("Lock indicator visibility", a.lockVisible) { value -> vm.appearance { it.copy(lockVisible = value) } }
-            SettingToggle("Lock feedback", a.elastic) { value -> vm.appearance { it.copy(elastic = value) } }
         }
     }
 }
 private fun appearanceHex(color: Long) = "#%06X".format(color and 0xFFFFFF)
+
+@Composable
+internal fun FontPreferences(a: AppearanceSettings, update: ((AppearanceSettings) -> AppearanceSettings) -> Unit, initiallyOpen: Boolean = false) {
+    var open by rememberSaveable(initiallyOpen) { mutableStateOf(initiallyOpen) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    CompactSettingsRow("Typography", listOf(a.appFont.label, a.messageFont.label).distinct().joinToString(" / "),
+        icon = MaterialSymbols.TextFields) { open = true }
+    if (!open) return
+    DefaultDialog("Typography", { open = false }) {
+        BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+            val pin = maxHeight > 380.dp && LocalDensity.current.fontScale < 1.35f
+            val preview: @Composable () -> Unit = {
+                Column(Modifier.fillMaxWidth().background(DefaultDesign.colors.base, DefaultDesign.groupShape).padding(8.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Ana Popescu", style = MaterialTheme.typography.titleMedium, color = DefaultDesign.colors.text)
+                    AppearancePreview(a.wallpaper, height = 0.dp)
+                    Text("Message", Modifier.fillMaxWidth().background(composerControlSurface(), DefaultDesign.inputShape)
+                        .padding(horizontal = 14.dp, vertical = 6.dp), style = composerTextStyle(), color = DefaultDesign.colors.secondary)
+                }
+            }
+            Column {
+                if (pin) preview()
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                    if (!pin) preview()
+                    SettingsSegments("", listOf("Application", "Messages"), tab) { tab = it }
+                    val current = if (tab == 0) a.appFont else a.messageFont
+                    Column(Modifier.selectableGroup()) {
+                        TypefaceChoice.entries.forEach { face ->
+                            ProvideTextStyle(MaterialTheme.typography.titleSmall.copy(fontFamily = face.family)) {
+                                Row(Modifier.fillMaxWidth().heightIn(min = DefaultDesign.minimumTarget)
+                                    .selectable(current == face, role = Role.RadioButton) {
+                                        update { if (tab == 0) it.copy(appFont = face) else it.copy(messageFont = face) }
+                                    }, verticalAlignment = Alignment.CenterVertically) {
+                                    Text(face.label, Modifier.weight(1f), color = DefaultDesign.colors.text)
+                                    RadioButton(current == face, onClick = null)
+                                }
+                            }
+                        }
+                    }
+                    if (tab == 1) {
+                        MessageSizeSetting(a, null, update)
+                        SettingsValueSlider("Font weight", a.messageWeight.toString(), a.messageWeight / 100 - 3, 5) { n ->
+                            update { it.copy(messageWeight = (n + 3) * 100) }
+                        }
+                        SettingsValueSlider("Line spacing", "${a.lineSpacing}%", (a.lineSpacing - 90) / 5, 9) { n ->
+                            update { it.copy(lineSpacing = 90 + n * 5) }
+                        }
+                    }
+                    CompactSettingsRow("Reset typography", icon = VectorIcons.Refresh) {
+                        update { it.copy(appFont = TypefaceChoice.Manrope, messageFont = TypefaceChoice.Manrope,
+                            messageWeight = 400, lineSpacing = 100, messageSp = null, messageTextSize = 1,
+                            incomingStyle = it.incomingStyle.copy(textSize = null), outgoingStyle = it.outgoingStyle.copy(textSize = null)) }
+                    }
+                }
+            }
+        }
+        DefaultAction("Done", { open = false }, compact = true)
+    }
+}

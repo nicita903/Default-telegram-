@@ -17,7 +17,7 @@ import kotlin.math.min
 class AuroraThemeTest {
     @Test fun singleThemeUsesOneDarkCanvasAndThreeAccents() {
         val base = auroraColors(0)
-        assertEquals(Color(0xFF070910), base.base)
+        assertEquals(Color(0xFF090B12), base.base)
         assertEquals(Color.Transparent, base.canvas)
         assertEquals(Color(0xFF7C8CFF), base.accent)
         assertEquals(Color(0xFF48E3C0), base.secondaryAccent)

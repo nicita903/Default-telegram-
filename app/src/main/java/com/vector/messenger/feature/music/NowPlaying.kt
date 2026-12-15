@@ -106,7 +106,7 @@ fun NowPlayingHost() {
                         DefaultIconControl(MaterialSymbols.KeyboardArrowDown, "Close player", close, quiet = true)
                         Text(if (queue) "Playback queue" else "Now Playing", Modifier.weight(1f),
                             color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleMedium)
-                        DefaultIconControl(MaterialSymbols.MoreVert, if (queue) "Return to player" else "Playback queue",
+                        DefaultIconControl(if (queue) MaterialSymbols.MusicNote else MaterialSymbols.QueueMusic, if (queue) "Return to player" else "Playback queue",
                             { feedback(HapticFeedbackType.TextHandleMove); queue = !queue }, quiet = true)
                     }
                     if (queue) {
@@ -230,7 +230,7 @@ private fun PlayerButtons(vm: MusicViewModel, playback: State<MusicPlaybackState
             if (playing) "Pause" else "Play", { feedback(HapticFeedbackType.TextHandleMove); vm.player.toggle() },
             region, enabled = hasTrack, emphasized = true)
         DefaultIconControl(VectorIcons.Next, "Next", { feedback(HapticFeedbackType.TextHandleMove); vm.player.next() }, region, enabled = active)
-        DefaultIconControl(VectorIcons.Refresh, "Repeat ${queue.second.name.lowercase()}", {
+        DefaultIconControl(if (queue.second == com.vector.core.music.MusicRepeat.One) MaterialSymbols.RepeatOne else MaterialSymbols.Repeat, "Repeat ${queue.second.name.lowercase()}", {
             feedback(HapticFeedbackType.TextHandleMove); vm.player.repeat()
         }, region, enabled = hasTrack, emphasized = queue.second.ordinal != 0)
     }

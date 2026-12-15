@@ -322,10 +322,10 @@ private fun StickerPicker(chatId: Long, custom: Boolean, onInsert: (String, Long
                 item("favorites") { StickerPackTab("Favorite stickers", memory.source == "Favorites" && memory.packId == null && search.isBlank(), MaterialSymbols.Star, { select("Favorites") }) }
             } else item("suggested") { StickerPackTab("Suggested Telegram emoji", memory.packId == null && memory.source == "Suggested", VectorIcons.Emoji, { select("Suggested") }) }
             items(memory.installed.orEmpty(), key = { "installed:${it.id}" }) { installed ->
-                StickerPackTab(installed.title, memory.packId == installed.id && search.isBlank(), VectorIcons.Attach,
+                StickerPackTab(installed.title, memory.packId == installed.id && search.isBlank(), MaterialSymbols.Sticker,
                     { select("Pack", installed.id) }, onLongClick = { packDetails = installed }) {
                     if (mediaVm != null && installed.cover != null) ExpressionMedia(MediaItem(chatId, 0, installed.cover, false), mediaVm, Modifier.size(36.dp), active = false, explicit = true)
-                    else DesignIcon(VectorIcons.Attach, null, Modifier.size(22.dp), tint = DefaultDesign.colors.secondary)
+                    else DesignIcon(MaterialSymbols.Sticker, null, Modifier.size(22.dp), tint = DefaultDesign.colors.secondary)
                 }
             }
             item("discover") { StickerPackTab("Add or discover sticker packs", search.isBlank() && (memory.source == "Discover" || memory.packId != null) && memory.installed.orEmpty().none { it.id == memory.packId }, VectorIcons.Plus, { select("Discover") }) }

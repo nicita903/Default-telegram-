@@ -23,18 +23,18 @@ fun DownloadManagerScreen() {
     val colors = DefaultDesign.colors
     var selected by remember(state.session) { mutableStateOf<MediaItem?>(null) }
     var install by remember(state.session) { mutableStateOf<MediaItem?>(null) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(DefaultDesign.horizontalPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Text("Telegram downloads", color = colors.text, style = MaterialTheme.typography.titleMedium) }
-        item { Text("Remove hides the entry. Cached files are retained and managed by Telegram.", color = colors.secondary, style = MaterialTheme.typography.bodySmall) }
+        if (state.downloads.isNotEmpty()) item { Text("Removing an entry keeps the cached file.", color = colors.secondary, style = MaterialTheme.typography.bodySmall) }
         (actionError ?: state.error)?.let { item { Text(it, color = MaterialTheme.colorScheme.error); DefaultAction("Retry list", viewModel::loadMore) } }
         if (!state.authenticated) item { EmptyState("No downloads", "Sign in to manage Telegram downloads.") }
         else if (state.downloads.isEmpty() && !state.loading) item { EmptyState("No downloads", "Download a photo, video, animation or document from a conversation.") }
         DownloadPhase.entries.forEach { phase ->
             val entries = state.downloads.filter { it.phase == phase }
-            if (entries.isNotEmpty()) item(key = "section:$phase") { Text(phase.name, color = colors.secondary, style = MaterialTheme.typography.labelSmall) }
+            if (entries.isNotEmpty()) item(key = "section:$phase") { Text(phase.name, color = colors.secondary, style = MaterialTheme.typography.titleSmall) }
             items(entries, key = { "file:${it.file.id}" }, contentType = { "download" }) { entry ->
                 Column(Modifier.fillMaxWidth().excludeModuleGestures()) {
-                    Text(entry.item.media.name, color = colors.text, maxLines = 2)
+                    Text(entry.item.media.name, color = colors.text, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     Text("${entry.item.media.kind} · ${entry.item.media.mime} · ${fileSize(entry.file.downloaded)} / ${fileSize(entry.file.size)}", color = colors.secondary, style = MaterialTheme.typography.labelSmall)
                     if (entry.phase in listOf(DownloadPhase.Downloading, DownloadPhase.Queued))
                         LinearProgressIndicator(progress = { entry.file.progress }, Modifier.fillMaxWidth().padding(vertical = 6.dp), color = colors.accent)
@@ -59,7 +59,7 @@ fun DownloadManagerScreen() {
                 }
             }
         }
-        if (state.loading) item { Text("Loading…", color = colors.secondary) }
+        if (state.loading) item { Text("Loading…", color = colors.secondary, style = MaterialTheme.typography.bodyMedium) }
         if (state.more) item { DefaultAction("Load more", viewModel::loadMore, enabled = !state.loading) }
     }
     selected?.let { item -> MediaViewer(listOf(item), item.messageId, viewModel) { selected = null } }

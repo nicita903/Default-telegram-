@@ -21,6 +21,7 @@ import com.vector.messenger.design.DefaultDialog
 import com.vector.messenger.design.VectorIcons
 import com.vector.messenger.feature.CompactSettingsRow
 import com.vector.messenger.feature.SettingsHeading
+import com.vector.messenger.feature.SettingsGroup
 import com.vector.messenger.feature.SettingsIcons
 import com.vector.messenger.feature.SettingToggle
 
@@ -37,21 +38,25 @@ fun NotificationSettings(viewModel: PreferencesViewModel, beforeSystem: @Composa
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { permitted = NotificationManagerCompat.from(context).areNotificationsEnabled() }
     SettingsHeading("On this device")
-    SettingToggle("Notifications", value.enabled) { enabled ->
-        viewModel.notificationPreference { it.copy(enabled = enabled) }
-        if (enabled && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !viewModel.notificationPermissionAsked) rationale = true
+    SettingsGroup {
+        SettingToggle("Notifications", value.enabled) { enabled ->
+            viewModel.notificationPreference { it.copy(enabled = enabled) }
+            if (enabled && Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && !viewModel.notificationPermissionAsked) rationale = true
+        }
+        SettingToggle("Message previews", !value.hideContent) { show -> viewModel.notificationPreference { it.copy(hideContent = !show) } }
+        SettingToggle("Group alerts", value.groups) { groups -> viewModel.notificationPreference { it.copy(groups = groups) } }
+        if (!permitted && Build.VERSION.SDK_INT >= 33 && !viewModel.notificationPermissionAsked) CompactSettingsRow("Allow notifications", icon = VectorIcons.Check) { rationale = true }
     }
-    SettingToggle("Message previews", !value.hideContent) { show -> viewModel.notificationPreference { it.copy(hideContent = !show) } }
-    SettingToggle("Group alerts", value.groups) { groups -> viewModel.notificationPreference { it.copy(groups = groups) } }
-    if (!permitted && Build.VERSION.SDK_INT >= 33 && !viewModel.notificationPermissionAsked) CompactSettingsRow("Allow notifications", icon = VectorIcons.Check) { rationale = true }
     beforeSystem()
     SettingsHeading("System")
-    if (!permitted) Text("Android notifications are off.", style = MaterialTheme.typography.bodySmall)
-    CompactSettingsRow("Notification permissions", if (permitted) "Allowed" else "Off", SettingsIcons.Bell) {
-        try { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
-        catch (_: Exception) { systemError = "Android notification settings are unavailable in this profile." }
+    SettingsGroup {
+        if (!permitted) Text("Android notifications are off.", style = MaterialTheme.typography.bodySmall)
+        CompactSettingsRow("Notification permissions", if (permitted) "Allowed" else "Off", SettingsIcons.Bell) {
+            try { context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)) }
+            catch (_: Exception) { systemError = "Android notification settings are unavailable in this profile." }
+        }
+        systemExtras()
     }
-    systemExtras()
     systemError?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
     if (rationale) DefaultDialog("Allow message notifications?", { rationale = false; viewModel.notificationPermissionAsked = true }) {
         Text("Default uses notifications for incoming messages and direct replies. You can hide previews or change access in Android settings.", style = MaterialTheme.typography.bodyMedium)

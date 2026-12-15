@@ -909,7 +909,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                                 }
                             }
                         }
-                        MenuAction("Share externally", VectorIcons.Attach) { finish { mediaViewModel.external(context, item, share = true) } }
+                        MenuAction("Share externally", VectorIcons.Share) { finish { mediaViewModel.external(context, item, share = true) } }
                         if (transfer.canDownload) MenuAction("Download again", VectorIcons.Refresh) {
                             finish { mediaViewModel.download(item) }
                         }
@@ -1067,7 +1067,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
                     onCancelUpload, onRetryUpload, message.canRetry, message.retryAt,
                     statusOverlay = if (overlayStatus) ({ MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession) }) else null)
             }
-            message.attachment?.let { attachment -> DefaultAction(attachment.name, { onOpenAttachment(attachment) }, Modifier.padding(bottom = 8.dp), VectorIcons.Attach) }
+            message.attachment?.let { attachment -> DefaultAction(attachment.name, { onOpenAttachment(attachment) }, Modifier.padding(bottom = 8.dp), MaterialSymbols.Description) }
             // Both directions share a bottom-aligned, measured text/time line. Media and
             // reply previews above retain their width and existing interactive controls.
             message.channelPost?.let { post ->

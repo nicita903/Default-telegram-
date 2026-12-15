@@ -4,10 +4,30 @@ import android.content.Context
 import android.content.ContextWrapper
 import androidx.test.platform.app.InstrumentationRegistry
 import com.vector.messenger.feature.*
+import com.vector.messenger.notifications.NotificationPreferenceStore
 import org.junit.Assert.*
 import org.junit.Test
 
 class AppearancePersistenceTest {
+    @Test fun notificationPreviewChoiceSurvivesAppearanceUpdatesAndReopening() {
+        val target = InstrumentationRegistry.getInstrumentation().targetContext
+        val name = "appearance_notification_restore_test"
+        val context = object : ContextWrapper(target) {
+            override fun getSharedPreferences(ignored: String, mode: Int) = target.getSharedPreferences(name, mode)
+        }
+        target.deleteSharedPreferences(name)
+        try {
+            val notifications = NotificationPreferenceStore(context)
+            val appearance = AppearanceStore(context)
+            for (hidden in listOf(true, false)) {
+                notifications.update { it.copy(hideContent = hidden) }
+                appearance.update { it.copy(appFont = if (hidden) TypefaceChoice.Inter else TypefaceChoice.Manrope) }
+                appearance.flush()
+                assertEquals(hidden, NotificationPreferenceStore(context).state.value.hideContent)
+            }
+        } finally { target.deleteSharedPreferences(name) }
+    }
+
     @Test fun everyPreferenceSurvivesReopeningAndUpdatesImmediately() {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val name = "appearance_persistence_test"
@@ -21,7 +41,8 @@ class AppearancePersistenceTest {
             val expected = AppearanceSettings(modules = false, distance = 48, hold = 320, haptics = false,
                 zoom = 8, speed = 125, pullSearch = false, pullDistance = 96, dismissSearch = false,
                 fastSearch = false, sensitivity = 120, autoLock = false, lockVisible = false, elastic = false,
-                compact = false, accent = 2, intensity = 75, reducedMotion = true, typeScale = 115, theme = AppTheme.System)
+                appFont = TypefaceChoice.Inter, messageFont = TypefaceChoice.Rubik, messageWeight = 600,
+                lineSpacing = 115, iconTone = IconTone.Accent, compact = false, accent = 2, intensity = 75, reducedMotion = true, typeScale = 115, theme = AppTheme.System)
             store.update { expected }
             assertEquals(expected, store.state.value)
             store.flush()

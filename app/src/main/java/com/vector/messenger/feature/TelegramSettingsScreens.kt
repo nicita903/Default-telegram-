@@ -66,7 +66,8 @@ internal val telegramSettingLinks = listOf(
         contentPadding = PaddingValues(bottom = 28.dp)) {
         item("default_privacy") { SettingsHeading("Default privacy") }
         item("ghost") {
-            CompactSettingsRow("Ghost Mode", icon = SettingsIcons.Ghost,
+            val ghost by viewModel.ghostState.collectAsStateWithLifecycle()
+            CompactSettingsRow("Ghost Mode", leading = { GhostGlyph(ghost.globalEnabled == true) },
                 subtitle = "Activity, visibility and contact exceptions") { onNavigate(SettingsRoutes.category("tg_ghost")) }
         }
         item("antidelete") { com.vector.messenger.feature.antidelete.AntiDeleteSettings(viewModel.antiDelete, inline = true) }
@@ -76,9 +77,11 @@ internal val telegramSettingLinks = listOf(
             "Security" to listOf("tg_passcode", "tg_password"))
         groups.forEach { (group, routes) ->
             item("heading:$group") { SettingsHeading(group) }
-            items(routes, key = { it }) { route ->
+            itemsIndexed(routes, key = { _, route -> route }) { index, route ->
                 val link = telegramSettingLinks.first { it.route == route }
-                CompactSettingsRow(link.title, icon = SettingsIcons.route(route)) { onNavigate(SettingsRoutes.category(route)) }
+                SettingsGroup(first = index == 0, last = index == routes.lastIndex) {
+                    CompactSettingsRow(link.title, icon = SettingsIcons.route(route)) { onNavigate(SettingsRoutes.category(route)) }
+                }
             }
             if (group == "Communication") item("verification") {
                 SettingsExplanation("Encryption verification", "During a Telegram call, compare the four emojis in order with the other participant. Tap the emojis for details.")
@@ -145,7 +148,7 @@ internal fun RefreshTelegramSettings(repo: TelegramSettingsRepository, page: Str
                 "p2p" -> "Allow direct connections with"; "forward" -> "Who can link to my account?"; else -> setting.title
             }) }
             item("${setting.id}:audience") {
-                Column(Modifier.selectableGroup()) {
+                SettingsGroup(Modifier.selectableGroup()) {
                     listOf("Everybody", "My Contacts", "Nobody").filter { !setting.contactsOnly || it != "Nobody" }.forEach { label ->
                         SettingsRadioRow(label, PrivacyRules.audience(raw) == label, enabled = !state.busy) { repo.setAudience(setting.id, raw, label) }
                     }
@@ -249,16 +252,19 @@ internal fun RefreshTelegramSettings(repo: TelegramSettingsRepository, page: Str
     LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
         for (current in listOf(true, false)) {
             item { SettingsHeading(if (current) "Current device" else "Active sessions") }
-            items(sessions.filter { it.optBoolean("is_current") == current }, key = { it.getLong("id") }) { session ->
+            val devices = sessions.filter { it.optBoolean("is_current") == current }
+            itemsIndexed(devices, key = { _, session -> session.getLong("id") }) { index, session ->
                 val active = session.optLong("last_active_date").takeIf { it > 0 }?.let {
                     java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(it * 1000))
                 } ?: "Not provided"
                 val platform = session.optString("platform").lowercase()
+                SettingsGroup(first = index == 0, last = index == devices.lastIndex) {
                 CompactSettingsRow(session.optString("device_model").ifBlank { session.optString("platform").ifBlank { "Telegram session" } },
                     icon = if (listOf("windows", "mac", "linux", "web").any { it in platform }) SettingsIcons.Devices else SettingsIcons.Phone,
                     subtitle = "${session.optString("application_name")}\n${if (current) "Active now" else "Last active $active"}", subtitleLines = 2,
                     leading = { SettingsDeviceIcon(platform) },
                     enabled = !state.busy) { details = session }
+                }
             }
         }
         if (sessions.any { !it.optBoolean("is_current") }) item { DefaultAction("Terminate all other sessions", { all = true }, enabled = !state.busy, destructive = true) }
@@ -284,11 +290,10 @@ internal fun RefreshTelegramSettings(repo: TelegramSettingsRepository, page: Str
 }
 
 @Composable private fun SettingsDeviceIcon(platform: String) {
-    val colors = DefaultDesign.colors
     val desktop = listOf("windows", "mac", "linux", "web").any { it in platform }
-    Box(Modifier.size(35.dp).background(colors.accent.copy(alpha = .09f), DefaultDesign.controlShape),
+    Box(Modifier.size(DefaultDesign.iconSize),
         contentAlignment = androidx.compose.ui.Alignment.Center) {
-        DesignIcon(if (desktop) SettingsIcons.Devices else SettingsIcons.Phone, null, Modifier.size(19.dp), tint = colors.accent)
+        DesignIcon(if (desktop) SettingsIcons.Devices else MaterialSymbols.Smartphone, null, Modifier.size(DefaultDesign.iconSize), tint = SettingsIcons.tint(SettingsIcons.Devices))
     }
 }
 @Composable internal fun ConfirmSettingsAction(title: String, description: String, dismiss: () -> Unit, confirm: () -> Unit) {
@@ -434,7 +439,7 @@ internal fun TelegramNotificationScopes(repo: TelegramSettingsRepository, state:
         CompactSettingsRow("Preview", icon = VectorIcons.Chat, checked = previews, enabled = !state.busy) {
             repo.notification(key, raw, "show_preview", !previews)
         }
-        CompactSettingsRow("Sound & vibration", icon = VectorIcons.Music, subtitle = "Android channel · this device") {
+        CompactSettingsRow("Sound & vibration", icon = MaterialSymbols.GraphicEq, subtitle = "Android channel · this device") {
             try { context.startActivity(Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
                 .putExtra(Settings.EXTRA_CHANNEL_ID, if (index == 0) "messages_v1" else "groups_v1")) }
             catch (_: Exception) { error = "Android could not open this channel." }

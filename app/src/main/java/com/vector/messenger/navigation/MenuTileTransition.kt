@@ -64,15 +64,15 @@ internal fun MenuTileTransition(origin: MenuTileOrigin, toPage: Boolean, viewpor
                 cornerRadius = CornerRadius(18.dp.toPx() * (1f - fraction)),
             )
         }
-        DesignIcon(SettingsIcons.route(origin.section), null, Modifier.size(28.dp).offset {
+        DesignIcon(SettingsIcons.route(origin.section), null, Modifier.size(24.dp).offset {
             val fraction = progress.value
-            val half = 14.dp.toPx()
+            val half = 12.dp.toPx()
             IntOffset((lerp(bounds.center.x, viewport.width / 2f, fraction) - half).roundToInt(),
                 (lerp(iconStartY, iconEndY, fraction) - half).roundToInt())
         }.graphicsLayer {
             alpha = 1f - progress.value
             scaleX = 1f - progress.value * .18f
             scaleY = scaleX
-        })
+        }, tint = SettingsIcons.tint(SettingsIcons.route(origin.section)))
     }
 }

@@ -39,14 +39,17 @@ data class DefaultColors(
     val pressedAccent: Color = accent, val grid: Color = Color(0xFF06202D),
     val online: Color = Color(0xFF00E65C),
     val incoming: Color = panel,
+    val lavender: Color = Color(0xFFB3A0EF), val blue: Color = Color(0xFF8BAFFF),
+    val mint: Color = Color(0xFF7ECBB1), val amber: Color = Color(0xFFE8B678),
+    val cyan: Color = Color(0xFF79C5D8), val coral: Color = Color(0xFFEF898F),
     val isWhite: Boolean = false,
 )
 
 // Aurora: a near-black canvas lit by three slow colour fields; surfaces are hairline glass, never cards.
 private val Aurora = DefaultColors(
-    base = Color(0xFF070910), panel = Color(0xFF0E1220), raised = Color(0xFF161C2E),
-    accent = Color(0xFF7C8CFF), text = Color(0xFFF0F3FF), secondary = Color(0xFF8A93AC),
-    line = Color(0xFF2A3150), outgoing = Color(0xFF1B2A52), canvas = Color.Transparent,
+    base = Color(0xFF090B12), panel = Color(0xFF151822), raised = Color(0xFF1C202C),
+    accent = Color(0xFF7C8CFF), text = Color(0xFFF1F3F8), secondary = Color(0xFF9DA6BA),
+    line = Color(0xFF303442), outgoing = Color(0xFF1B2A52), canvas = Color.Transparent,
     active = Color(0xFFA6B0FF), secondaryAccent = Color(0xFF48E3C0),
     onAccent = Color(0xFF06121A), mediaCanvas = Color(0xFF04060C), mediaChrome = Color(0xFF0B0F1A),
     scrim = Color.Black.copy(alpha = .62f), grid = Color(0xFF1A2240), online = Color(0xFF48E3C0),
@@ -120,12 +123,20 @@ fun MusicPalette(enabled: Boolean = true, content: @Composable () -> Unit) {
 object DefaultDesign {
     val colors: DefaultColors @Composable get() = LocalDefaultColors.current
     val controlShape: Shape get() = CircleShape
-    val panelShape: Shape get() = RoundedCornerShape(24.dp)
-    val inputShape: Shape get() = RoundedCornerShape(28.dp)
-    val menuShape: Shape get() = RoundedCornerShape(28.dp)
-    val selectionShape: Shape get() = RoundedCornerShape(20.dp)
+    val panelShape: Shape = RoundedCornerShape(24.dp)
+    val inputShape: Shape = RoundedCornerShape(28.dp)
+    val menuShape: Shape = RoundedCornerShape(28.dp)
+    val selectionShape: Shape = RoundedCornerShape(20.dp)
     val avatarShape: Shape get() = CircleShape
-    val composerShape: Shape get() = RoundedCornerShape(28.dp)
+    val composerShape: Shape = RoundedCornerShape(28.dp)
+    val groupShape = RoundedCornerShape(22.dp)
+    val rowShape = RoundedCornerShape(14.dp)
+    val rowHeight = 56.dp
+    val iconSize = 22.dp
+    val secondaryIcon = 18.dp
+    val rowGap = 12.dp
+    val inputHeight = 52.dp
+    val separator = .5.dp
     val horizontalPadding = 20.dp
     val minimumTarget = 48.dp
     @Composable fun messageShape(position: MessageGroupPosition, outgoing: Boolean): Shape {
@@ -185,6 +196,8 @@ private fun whiteColors(appearance: AppearanceSettings, requested: Color): Defau
         important = Color(0xFF854B09), online = Color(0xFF147953),
         onAccent = if (appearanceContrast(Color.White, accent) >= appearanceContrast(text, accent)) Color.White else text,
         pressedAccent = lerp(accent, Color.Black, .12f),
+        lavender = Color(0xFF7054AB), blue = Color(0xFF365DAC), cyan = Color(0xFF14667A),
+        mint = Color(0xFF147953), amber = Color(0xFF854B09), coral = Color(0xFF9D2838),
         incoming = incoming,
         outgoing = when {
             appearance.bubbleTint == 0 -> incoming
@@ -212,8 +225,8 @@ fun DefaultTheme(content: @Composable () -> Unit) {
     val flat = appearance.transparency == 0 || appearance.interfaceStyle != InterfaceStyle.AuroraGlass
     val colors = remember(effectiveTheme, appearance.accent, appearance.customAccent, appearance.appBackground, appearance.customBackground, appearance.amoledBlack, appearance.bubbleTint) { personalizationColors(appearance.copy(theme = effectiveTheme)) }
     val scheme = remember(colors) {
-        (if (colors.isWhite) lightColorScheme(error = Color(0xFF9D2838), errorContainer = Color(0xFFFFE9EC),
-            onErrorContainer = Color(0xFF591723)) else darkColorScheme()).copy(
+        (if (colors.isWhite) lightColorScheme(error = colors.coral, errorContainer = Color(0xFFFFE9EC),
+            onErrorContainer = Color(0xFF591723)) else darkColorScheme(error = colors.coral)).copy(
             // The root canvas stays transparent so the Aurora field is visible through every screen.
             background = Color.Transparent,
             surface = colors.panel, surfaceContainer = colors.raised,
@@ -231,9 +244,14 @@ fun DefaultTheme(content: @Composable () -> Unit) {
             inversePrimary = colors.accent, scrim = colors.scrim,
         )
     }
-    CompositionLocalProvider(LocalDefaultColors provides colors, LocalFlatSurfaces provides flat,
+    val typography = remember(appearance.appFont) { appTypography(appearance.appFont) }
+    val messages = remember(appearance.messageFont, appearance.messageWeight, appearance.lineSpacing,
+        appearance.messageSp, appearance.messageTextSize, appearance.incomingStyle.textSize, appearance.outgoingStyle.textSize) {
+        messageStyles(appearance)
+    }
+    CompositionLocalProvider(LocalMessageStyles provides messages, LocalDefaultColors provides colors, LocalFlatSurfaces provides flat,
         LocalDensity provides Density(density.density, density.fontScale * appearance.typeScale / 100f)) {
-        MaterialTheme(colorScheme = scheme, typography = AuroraTypography, shapes = AuroraShapes) {
+        MaterialTheme(colorScheme = scheme, typography = typography, shapes = AuroraShapes) {
             GraphicsBudgetHost(enableSampling = appearance.glassBlur > 0) {
             FloatingBackdropHost {
             val auroraActivity = remember { AuroraActivity() }
@@ -254,32 +272,62 @@ fun DefaultTheme(content: @Composable () -> Unit) {
 }
 
 @OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
-private val Manrope = FontFamily(
+private fun variableFamily(resource: Int) = FontFamily(
     (200..800 step 100).map { weight ->
         Font(
-            resId = R.font.manrope,
+            resId = resource,
             weight = FontWeight(weight),
             variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
         )
     }
 )
 
-private val AuroraTypography = Typography().let { base -> base.copy(
-    displayLarge = base.displayLarge.copy(fontFamily = Manrope),
-    displayMedium = base.displayMedium.copy(fontFamily = Manrope),
-    displaySmall = base.displaySmall.copy(fontFamily = Manrope),
-    headlineLarge = base.headlineLarge.copy(fontFamily = Manrope),
-    headlineMedium = base.headlineMedium.copy(fontFamily = Manrope),
-    headlineSmall = base.headlineSmall.copy(fontFamily = Manrope, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
-    titleLarge = base.titleLarge.copy(fontFamily = Manrope, fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Medium),
-    titleMedium = base.titleMedium.copy(fontFamily = Manrope, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
-    titleSmall = base.titleSmall.copy(fontFamily = Manrope),
-    bodyLarge = base.bodyLarge.copy(fontFamily = Manrope, fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = base.bodyMedium.copy(fontFamily = Manrope, fontSize = 14.sp, lineHeight = 20.sp),
-    bodySmall = base.bodySmall.copy(fontFamily = Manrope),
-    labelLarge = base.labelLarge.copy(fontFamily = Manrope),
-    labelMedium = base.labelMedium.copy(fontFamily = Manrope),
-    labelSmall = base.labelSmall.copy(fontFamily = Manrope, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
-) }
+private val families = TypefaceChoice.entries.associateWith { face ->
+    when (face) {
+        TypefaceChoice.System -> FontFamily.Default
+        TypefaceChoice.Manrope -> variableFamily(R.font.manrope)
+        TypefaceChoice.Inter -> variableFamily(R.font.inter)
+        TypefaceChoice.Roboto -> variableFamily(R.font.roboto)
+        TypefaceChoice.Rubik -> variableFamily(R.font.rubik)
+        TypefaceChoice.NunitoSans -> variableFamily(R.font.nunitosans)
+        TypefaceChoice.Montserrat -> variableFamily(R.font.montserrat)
+    }
+}
+internal val TypefaceChoice.family get() = families.getValue(this)
+
+// Compensate for smaller x-heights without widening headings excessively.
+internal val TypefaceChoice.opticalScale get() = when (this) {
+    TypefaceChoice.NunitoSans -> 1.055f
+    TypefaceChoice.Rubik -> 1.02f
+    TypefaceChoice.Roboto -> 1.01f
+    else -> 1f
+}
+internal val TypefaceChoice.leading get() = when (this) {
+    TypefaceChoice.Inter -> 1.40f
+    TypefaceChoice.Roboto -> 1.42f
+    TypefaceChoice.NunitoSans, TypefaceChoice.Montserrat -> 1.48f
+    else -> 23f / 16f
+}
+
+private fun appTypography(face: TypefaceChoice): Typography {
+    val base = Typography()
+    fun style(size: Int, line: Int, weight: FontWeight = FontWeight.Normal) =
+        androidx.compose.ui.text.TextStyle(fontFamily = face.family, fontWeight = weight,
+            fontSize = (size * face.opticalScale).sp, lineHeight = (line * face.leading * 16f / 23f * face.opticalScale).sp)
+    return base.copy(
+        displayLarge = base.displayLarge.copy(fontFamily = face.family),
+        displayMedium = base.displayMedium.copy(fontFamily = face.family),
+        displaySmall = base.displaySmall.copy(fontFamily = face.family),
+        headlineLarge = base.headlineLarge.copy(fontFamily = face.family),
+        headlineMedium = base.headlineMedium.copy(fontFamily = face.family),
+        headlineSmall = style(24, 30, FontWeight.SemiBold),
+        titleLarge = style(21, 27, FontWeight.SemiBold),
+        titleMedium = style(16, 22, FontWeight.SemiBold),
+        titleSmall = style(15, 21, FontWeight.Medium),
+        bodyLarge = style(16, 23), bodyMedium = style(14, 20), bodySmall = style(13, 18),
+        labelLarge = style(14, 20, FontWeight.Medium), labelMedium = style(12, 17, FontWeight.Medium),
+        labelSmall = style(11, 16, FontWeight.Medium),
+    )
+}
 private val AuroraShapes = Shapes(extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(16.dp),
     medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp))

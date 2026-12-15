@@ -52,7 +52,7 @@ class AppearanceSettingsTest {
     @Test fun themeSwitchPreservesStoredCustomizationAndDarkDefaults() {
         val standard = AppearanceSettings()
         assertEquals(AppTheme.Dark, standard.theme)
-        assertEquals(Color(0xFF070910), personalizationColors(standard).base)
+        assertEquals(Color(0xFF090B12), personalizationColors(standard).base)
         val dark = standard.copy(amoledBlack = true, appBackground = AppBackground.Amoled,
             customAccent = 0xFFE05263, wallpaper = ChatWallpaper(WallpaperKind.Black),
             composer = ComposerAppearance(opacity = 80))

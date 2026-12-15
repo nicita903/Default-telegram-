@@ -83,7 +83,7 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
         data?.let { d ->
             if (!conversation && canMute)
                 MenuAction(if (d.muted) "Unmute notifications" else "Mute notifications", SettingsIcons.Bell, enabled = !working) { act("mute") }
-            if (d.unread > 0 || d.marked) MenuAction("Mark as read", VectorIcons.Check, enabled = !working) { act("read") }
+            if (d.unread > 0 || d.marked) MenuAction("Mark as read", MaterialSymbols.DoneAll, enabled = !working) { act("read") }
             else MenuAction("Mark as unread", VectorIcons.Chat, enabled = !working) { act("unread") }
         }
         if (conversation) ConversationDivider()
@@ -94,7 +94,7 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
         }
         data?.let { d ->
             if (d.deletable) {
-                MenuAction("Clear history", VectorIcons.Refresh, true, !working) { confirm = "clear" }
+                MenuAction("Clear history", MaterialSymbols.CleaningServices, true, !working) { confirm = "clear" }
                 MenuAction("Delete conversation", MaterialSymbols.Delete, true, !working) { confirm = "delete" }
             }
             if (d.canLeave) MenuAction("Leave conversation", MaterialSymbols.ArrowBack, true, !working) { confirm = "leave" }

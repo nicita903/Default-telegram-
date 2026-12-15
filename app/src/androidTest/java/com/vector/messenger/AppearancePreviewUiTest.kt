@@ -24,6 +24,64 @@ import org.junit.Test
 class AppearancePreviewUiTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun independentFontChoicesAndResetUpdateTheLivePreview() {
+        var settings by mutableStateOf(AppearanceSettings(reducedMotion = true))
+        compose.setContent {
+            CompositionLocalProvider(LocalAppearance provides settings) {
+                DefaultTheme {
+                    FontPreferences(settings, { settings = it(settings) }, initiallyOpen = true)
+                }
+            }
+        }
+        compose.onNodeWithText("Ana Popescu").assertIsDisplayed()
+        compose.onNodeWithText("Inter").performScrollTo().performClick()
+        compose.onNodeWithText("Messages").performScrollTo().performClick()
+        compose.onNodeWithText("Nunito Sans").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals(TypefaceChoice.Inter, settings.appFont)
+            assertEquals(TypefaceChoice.NunitoSans, settings.messageFont)
+        }
+        compose.onNodeWithText("Line spacing").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Reset typography").performScrollTo().performClick()
+        compose.runOnIdle { assertEquals(AppearanceSettings(reducedMotion = true), settings) }
+        compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Ana Popescu").assertDoesNotExist()
+    }
+
+    @Test fun narrowMultilingualSettingsKeepLabelsAndSwitchesAccessible() {
+        var settings by mutableStateOf(AppearanceSettings(reducedMotion = true))
+        val label = "Ștefan · Привет · Message notifications"
+        var hidden by mutableStateOf(false)
+        compose.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            CompositionLocalProvider(LocalAppearance provides settings,
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, 1.5f)) {
+                DefaultTheme {
+                    Column(Modifier.width(320.dp).verticalScroll(rememberScrollState())) {
+                        SettingsGroup {
+                            CompactSettingsRow(label, icon = SettingsIcons.Bell, checked = hidden) { hidden = !hidden }
+                            SettingsSegments("Icons", IconTone.entries.map { it.name }, 0) {}
+                        }
+                    }
+                }
+            }
+        }
+        for (face in TypefaceChoice.entries) {
+            compose.runOnIdle {
+                settings = settings.copy(appFont = face, messageFont = face,
+                    theme = if (face.ordinal % 3 == 1) AppTheme.White else AppTheme.Dark,
+                    amoledBlack = face.ordinal % 3 == 2)
+            }
+            compose.onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
+            compose.runOnIdle { assertEquals(face.ordinal % 2 == 0, hidden) }
+            val layouts = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+            compose.onNodeWithText(label, useUnmergedTree = true)
+                .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+            assertFalse(face.label, layouts.single().hasVisualOverflow)
+            compose.onNodeWithText("Monochrome").performScrollTo().assertIsDisplayed()
+        }
+    }
+
     @Test fun bothInputStylesAreSelectableAndKeepTheirOwnOrder() {
         var appearance by mutableStateOf(AppearanceSettings(reducedMotion = true,
             composer = ComposerAppearance(adaptiveOrder = DefaultComposerOrder.reversed())))
@@ -75,7 +133,7 @@ class AppearancePreviewUiTest {
             systemDark = true
         }
         compose.runOnIdle {
-            assertEquals(Color(0xFF070910), canvas)
+            assertEquals(Color(0xFF090B12), canvas)
             assertSame(initialIdentity, mountedIdentity)
         }
     }
