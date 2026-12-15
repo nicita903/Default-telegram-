@@ -111,6 +111,7 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
     var leaveChannel by remember { mutableStateOf(false) }
     var selected by rememberSaveable(chat) { mutableStateOf<Long?>(null) }
     var viewerCategory by rememberSaveable(chat) { mutableStateOf(SharedCategory.Media.name) }
+    TickOnChange(pager.settledPage, pager)
     LaunchedEffect(pager.settledPage, state.chat, directory) {
         if (!directory && state.chat == chat) {
             val category = SharedCategory.entries[pager.settledPage]
@@ -225,6 +226,7 @@ private fun ContactSharedContent(pager: PagerState, lists: List<LazyListState>, 
             if (duration > 0) current.settle(duration)
             if (current === reflow) reflow = null
         }
+        val gridTick = rememberLightTick()
         val zoom = if (grid && page.entries.isNotEmpty()) {
             Modifier.photoGridZoom(columns, minimum = 2, animateCells = true) { next, focus, scale ->
                 val transition = with(density) {
@@ -233,6 +235,7 @@ private fun ContactSharedContent(pager: PagerState, lists: List<LazyListState>, 
                 }
                 val anchor = transition.anchor(page.entries.size)
                 reflow = transition.takeIf { duration > 0 }
+                gridTick()
                 columns = next
                 list.requestScrollToItem(anchor.row, anchor.scrollOffset)
             }

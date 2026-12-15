@@ -46,6 +46,7 @@ import com.vector.messenger.feature.media.MediaPresentation
 import com.vector.core.media.MediaItem
 import com.vector.core.media.TelegramMedia
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.positionInRoot
 import kotlin.math.floor
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import com.vector.messenger.navigation.gesture.PullSearchState
@@ -80,7 +81,10 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .collect { last -> if (status.live && !status.loading && status.error == null && last >= 0 && last >= listState.layoutInfo.totalItemsCount - 5) viewModel.moreChats() }
     }
-    Column(Modifier.fillMaxSize()) {
+    Column(Modifier.fillMaxSize().onGloballyPositioned { coordinates ->
+        // The list owns the header inset. The outer navigation host starts at the status bar.
+        spatialPull?.anchorBelowHeader(coordinates.positionInRoot().y)
+    }) {
         if (spatialPull != null) {
             Spacer(Modifier.layout { measurable, constraints ->
                 val gap = (60.dp.toPx() * spatialPull.inputGap()).roundToInt()

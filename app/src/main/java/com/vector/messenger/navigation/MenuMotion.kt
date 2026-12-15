@@ -1,6 +1,8 @@
 package com.vector.messenger.navigation
 
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -67,7 +69,12 @@ internal class MenuMotion(initiallyOpen: Boolean) {
         val initialRetraction = retraction
         moving = true
         try {
-            val spec = VectorMotionSpec.menuTravel(open, distance, appearance)
+            val spec = if (verticalSearch) {
+                val full = if (open) 385 else 295
+                val millis = (full * distance).toInt().coerceAtLeast(145)
+                tween<Float>(VectorMotionSpec.duration(millis, appearance),
+                    easing = CubicBezierEasing(.24f, .04f, .2f, 1f))
+            } else VectorMotionSpec.menuTravel(open, distance, appearance)
             animate(start, target, animationSpec = spec) { value, _ ->
                 if (!dragging) {
                     val stage = (value - start) / (target - start)
@@ -106,15 +113,20 @@ internal fun Modifier.menuBackdrop(
         fun phase(progress: Float) = if (strength == 0f && progress < 1f) 0f else VectorMotionSpec.menuSpatialPhase(progress)
         val horizontal = phase(motion.progress)
         val searchProgress = vertical?.progress ?: 0f
-        val downward = phase(if (searchFromPull())
+        val lens = searchFromPull() && searchProgress > 0f
+        val downward = phase(if (lens)
             ((searchProgress - SearchArmedProgress) / (1f - SearchArmedProgress)).coerceAtLeast(0f)
         else searchProgress)
-        val displacement = maxOf(horizontal, downward)
+        // Keep the list close to its original position during the handoff. Move it out of
+        // hit testing only after it has faded away, so the search controls own touch input.
+        val displacement = maxOf(horizontal, if (lens) 0f else downward)
+        alpha = if (lens) 1f - downward * downward * (3f - 2f * downward) else 1f
         scaleX = 1f - .12f * displacement * strength
         scaleY = scaleX
         transformOrigin = if (downward > horizontal) TransformOrigin(.5f, 0f) else TransformOrigin(0f, .5f)
         translationX = size.width * horizontal
-        translationY = size.height * downward
+        translationY = if (lens && downward < 1f) 16.dp.toPx() * downward * strength
+            else size.height * downward
         shape = RoundedCornerShape((22 * displacement * strength).dp)
         clip = displacement > 0f && strength > 0f
     }

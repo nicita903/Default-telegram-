@@ -18,7 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.boundsInRoot
+import com.vector.messenger.design.TickOnChange
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import com.vector.messenger.design.spatialBackdropBlur
@@ -147,7 +147,9 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         searchScopeName = SearchScope.Chats.name
         searchOpen = true
     }
+    val searchBackTick = com.vector.messenger.design.rememberLightTick()
     fun searchBack() {
+        searchBackTick()
         if (searchScope != SearchScope.Chats) searchScopeName = SearchScope.Chats.name
         else closeSearch()
     }
@@ -159,6 +161,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     var directoryProfile by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
     var contactProfileChat by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
     var nameOrigin by remember(chatStatus.session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+    TickOnChange(profileOpen || directoryProfile != null || contactProfileChat != null, chatStatus.session)
     val searched by chats.searchedChat.collectAsStateWithLifecycle()
     val contact = allChats.find { it.id == entry?.arguments?.getLong("chatId") }
         ?: searched?.takeIf { it.first == chatStatus.session && it.second.id == entry?.arguments?.getLong("chatId") }?.second
@@ -174,8 +177,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     LaunchedEffect(entry?.id, contact?.userId, chatStatus.session) { if (conversation && chatStatus.live) chats.observePresence(contact?.userId) }
     val gesture = remember { VectorGestureController() }
     val blurStrength = VectorMotionSpec.strength(appearance)
-    val searchBlur = animateFloatAsState(if (searchPull.tracking && searchMotion.searchActivated) .36f else 0f,
-        VectorMotionSpec.transition(appearance), label = "Search blur")
     val menuBlur = animateFloatAsState(if (gesture.activated) .36f else 0f,
         VectorMotionSpec.transition(appearance), label = "Menu blur")
     val exclusions = remember { GestureExclusions() }
@@ -273,7 +274,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                         val searchTravel = VectorMotionSpec.menuSpatialPhase(searchProgress)
                         // The backdrop is outside the viewport once either spatial transition finishes.
                         if (menuProgress >= 1f || searchTravel >= 1f) 0f
-                        else blurStrength * maxOf(menuBlur.value, searchBlur.value, menuProgress, searchTravel)
+                        else {
+                            val lensBlur = if (searchPull.sharedIcon) .36f * lensReveal(searchMotion.progress) else 0f
+                            blurStrength * maxOf(menuBlur.value, lensBlur, menuProgress, searchTravel)
+                        }
                     }
                     .testTag("module_foreground")
                     .then(if (menuCoversScreen || searchVisible) Modifier.clearAndSetSemantics {} else Modifier)
@@ -418,11 +422,6 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 ) else padding
                 CompositionLocalProvider(LocalConversationHeaderInset provides if (overlayHeader) padding.calculateTopPadding() else 0.dp) {
                 Box(Modifier.fillMaxSize().padding(bodyPadding).consumeWindowInsets(padding)
-                    .onGloballyPositioned {
-                        if (!overlayHeader && searchMotion.progress == 0f && menuMotion.progress == 0f) {
-                            searchPull.headerBottom = it.boundsInRoot().top
-                        }
-                    }
                     .moduleGestureSurface(gesture, ModuleGestureSurface.Content).testTag("module_gesture_surface")) {
                     if (settingsOpen) {
                         holder.SaveableStateProvider(AppModule.Settings.name) {

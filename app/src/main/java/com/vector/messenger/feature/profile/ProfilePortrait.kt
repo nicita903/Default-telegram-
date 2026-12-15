@@ -168,6 +168,21 @@ internal fun ProfilePortraitLayout(
         val titleProgress = remember(scroll, titleStart, titleTravel) {
             { ((scroll.hidden - titleStart) / titleTravel).coerceIn(0f, 1f) }
         }
+        val tick = rememberLightTick()
+        LaunchedEffect(scroll, extra, titleStart, titleTravel) {
+            // Trigger once on arrival and re-arm only after leaving the stop.
+            var full = scroll.fullyOpen()
+            var compact = titleProgress() >= 1f
+            var pulled = pull > 0f
+            snapshotFlow { scroll.hidden }.collect { hidden ->
+                val nowFull = scroll.fullyOpen()
+                val nowCompact = titleProgress() >= 1f
+                if ((!full && nowFull) || (!compact && nowCompact) || (pulled && hidden >= 0f)) tick()
+                if (nowFull || pull < extra * .90f) full = nowFull
+                if (nowCompact || titleProgress() < .7f) compact = nowCompact
+                if (hidden >= 0f) pulled = false else if (pull > extra * .35f) pulled = true
+            }
+        }
         val rounding = remember(scroll, range, extra) {
             {
                 val hidden = scroll.hidden
@@ -283,6 +298,7 @@ private fun ExpandedPhotos(portrait: Portrait, expanded: Boolean, visible: Boole
             onDispose { selection.value = null }
         }
         val indexShown = pager.settledPage
+        TickOnChange(indexShown, pager)
         val chosen = history.pictures.getOrNull(indexShown)
         SideEffect {
             selection.value = if (indexShown > 0 && chosen != null) SelectedPortrait(chosen, session, indexShown) else null

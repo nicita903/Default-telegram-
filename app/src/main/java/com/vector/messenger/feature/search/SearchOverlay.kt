@@ -32,7 +32,8 @@ import com.vector.messenger.navigation.rememberMenuMotion
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import com.vector.messenger.navigation.gesture.rememberTouchExplorationEnabled
 import com.vector.messenger.navigation.gesture.PullSearchState
-import com.vector.messenger.navigation.gesture.SearchArmedProgress
+import com.vector.messenger.navigation.gesture.lensReveal
+import com.vector.messenger.navigation.gesture.searchFieldTravel
 
 @Composable
 internal fun SearchOverlay(
@@ -160,48 +161,61 @@ internal fun SearchField(
     val startCount = remember { pull?.armCount }
     LaunchedEffect(pull?.armCount) {
         if (pull?.armCount != startCount && VectorMotionSpec.strength(appearance) > 0f) {
-            pulse.animateTo(VectorMotionSpec.pressScale(.92f, appearance), VectorMotionSpec.press(true, appearance))
+            pulse.animateTo(VectorMotionSpec.pressScale(.968f, appearance), VectorMotionSpec.press(true, appearance))
             pulse.animateTo(1f, VectorMotionSpec.press(false, appearance))
         }
     }
-    fun expansion() = if (pull?.sharedIcon == true) (motion.progress / SearchArmedProgress).coerceIn(0f, 1f) else 1f
+    val floating = pull?.sharedIcon == true
+    val reduced = VectorMotionSpec.strength(appearance) == 0f
+    fun expansion() = if (floating) searchFieldTravel(motion.progress) else 1f
     MusicPalette {
         BoxWithConstraints(modifier, contentAlignment = Alignment.TopCenter) {
             val width = maxWidth
+            val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
             val topInset = WindowInsets.safeDrawing.getTop(LocalDensity.current)
             val field = (if (pull?.sharedIcon == true) Modifier else Modifier.menuItemReveal(
                 motion, VectorMotionSpec.strength(appearance), 30, 165, horizontal = 0, vertical = 7, scaleFrom = .96f
             )).layout { measurable, constraints ->
-                val min = 40.dp.roundToPx()
+                val min = DefaultDesign.inputHeight.roundToPx()
                 val available = width.roundToPx()
                 val current = (min + (available - min) * expansion()).toInt().coerceIn(0, available)
                 val placeable = measurable.measure(constraints.copy(minWidth = current, maxWidth = current))
                 layout(current, placeable.height) { placeable.place(0, 0) }
             }.graphicsLayer {
                 val p = motion.progress
-                if (pull?.sharedIcon == true) {
-                    val finalTop = 8.dp.toPx() + topInset.toFloat()
-                    val shift = VectorMotionSpec.menuCascadePhase(p, (SearchArmedProgress * 340).toInt(), 240)
-                    translationY = (pull.headerBottom + 4.dp.toPx() - finalTop) * (1f - shift)
-                    alpha = (expansion() * 4f).coerceIn(0f, 1f)
-                    scaleX = pulse.value
-                    scaleY = pulse.value
+                if (floating && pull != null) {
+                    val reveal = lensReveal(p)
+                    val shift = searchFieldTravel(p)
+                    val finalTop = 8.dp.toPx() + topInset
+                    // A round lens follows the gap. It widens only after the armed pull releases.
+                    val center = pull.headerBottom + 30.dp.toPx() * reveal
+                    val travel = (center - size.height / 2f - finalTop) * (1f - shift)
+                    translationY = if (reduced) (pull.headerBottom + 4.dp.toPx() - finalTop) * (1f - shift) else travel
+                    alpha = (reveal * 1.65f).coerceIn(0f, 1f)
+                    val lensScale = if (reduced) 1f else reveal * (.84f + .16f * shift)
+                    scaleX = pulse.value * lensScale
+                    scaleY = scaleX
                 }
             }
             DefaultInput(query, { viewModel.query(scope, it) },
                 if (scope == SearchScope.Music) "Search music" else "Search anything…",
-                field.clip(DefaultDesign.controlShape).testTag(if (enabled) "search_input" else "search_pull_icon"),
+                field.height(DefaultDesign.inputHeight).clip(DefaultDesign.controlShape).testTag(if (enabled) "search_input" else "search_pull_icon"),
                 enabled = enabled, framed = false,
                 leadingContent = {
                     DesignIcon(MaterialSymbols.Search, null, Modifier.fillMaxSize().graphicsLayer {
-                        translationX = (-3.dp.toPx()) * (1f - expansion())
+                        val collapsed = 1f - expansion()
+                        val sign = if (direction == androidx.compose.ui.unit.LayoutDirection.Ltr) 1f else -1f
+                        translationX = sign * 3.dp.toPx() * collapsed
+                        scaleX = 1f + .24f * collapsed
+                        scaleY = scaleX
                     }, tint = DefaultDesign.colors.secondary)
                 },
                 trailing = if (enabled && query.isNotEmpty()) ({
-                    DefaultIconControl(MaterialSymbols.Close, "Clear search", { viewModel.query(scope, "") }, quiet = true)
+                    DefaultIconControl(MaterialSymbols.Close, "Clear search", { viewModel.query(scope, "") },
+                        Modifier.graphicsLayer { alpha = ((expansion() - .68f) / .32f).coerceIn(0f, 1f) }, quiet = true)
                 }) else null,
                 surface = composerControlSurface(), shape = DefaultDesign.controlShape,
-                textOpacity = { ((expansion() - .28f) / .72f).coerceIn(0f, 1f) })
+                textOpacity = { ((expansion() - .62f) / .38f).coerceIn(0f, 1f) })
         }
     }
 }

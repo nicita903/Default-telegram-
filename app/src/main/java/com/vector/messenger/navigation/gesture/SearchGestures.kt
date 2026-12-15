@@ -7,11 +7,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import android.view.HapticFeedbackConstants
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -38,12 +38,25 @@ class PullSearchState internal constructor(
     internal var sharedIcon by mutableStateOf(false)
     internal var armCount by mutableIntStateOf(0)
     internal var headerBottom by mutableFloatStateOf(0f)
+        private set
+    internal fun anchorBelowHeader(top: Float) {
+        // Freeze the origin while the underlying chat surface translates and scales.
+        if (!tracking && progress() == 0f && top > 0f) headerBottom = top
+    }
     internal fun inputGap(): Float {
         if (!sharedIcon) return 0f
         val value = progress()
         return if (value <= SearchArmedProgress) value / SearchArmedProgress
-        else (1f - (value - SearchArmedProgress) / .32f).coerceIn(0f, 1f)
+        else 1f - searchFieldTravel(value)
     }
+}
+
+internal fun lensReveal(progress: Float): Float =
+    (progress / SearchArmedProgress).coerceIn(0f, 1f)
+
+internal fun searchFieldTravel(progress: Float): Float {
+    val t = ((progress - SearchArmedProgress) / .74f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
 }
 
 internal fun searchPullFraction(distance: Float, threshold: Float): Float =
@@ -62,7 +75,8 @@ fun Modifier.pullToSearch(
     val threshold = with(LocalDensity.current) { thresholdDp.dp.toPx() }
     val reverseTolerance = with(LocalDensity.current) { 22.dp.toPx() }
     val slop = LocalViewConfiguration.current.touchSlop
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
+    val strength by rememberUpdatedState(com.vector.messenger.feature.LocalAppearance.current.hapticStrength)
     val open by rememberUpdatedState(onOpen)
     val coordinates = remember { PullCoordinates() }
     onGloballyPositioned { coordinates.current = it }.pointerInput(list, state, enabled, threshold, slop, haptics, reverseTolerance) {
@@ -82,7 +96,11 @@ fun Modifier.pullToSearch(
                 if (machine.activate(SystemClock.uptimeMillis())) {
                     state.arm()
                     state.armCount++
-                    if (haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (haptics && strength > 0) view.performHapticFeedback(when {
+                        strength == 1 -> HapticFeedbackConstants.CLOCK_TICK
+                        android.os.Build.VERSION.SDK_INT >= 34 -> HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE
+                        else -> HapticFeedbackConstants.CONTEXT_CLICK
+                    })
                 }
             }
             try {
