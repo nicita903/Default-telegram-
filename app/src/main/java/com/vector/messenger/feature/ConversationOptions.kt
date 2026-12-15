@@ -48,7 +48,7 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 
 @Composable
 internal fun GhostMenuRow(
-    active: Boolean, editable: Boolean, toggle: () -> Unit, quickSettings: @Composable () -> Unit,
+    active: Boolean, editable: Boolean, toggle: (Boolean) -> Unit, quickSettings: @Composable () -> Unit,
 ) {
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
