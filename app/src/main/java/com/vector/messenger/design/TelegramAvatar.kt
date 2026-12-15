@@ -45,6 +45,12 @@ fun TelegramAvatar(name: String, photo: ProfilePhoto?, size: Dp, id: Long = 0, u
                 AvatarDiagnostics.record(AvatarStage.DecodeReady); avatars?.decoded(it.fileId)
             }
         }
+        val anchor = LocalAvatarAnchor.current
+        if (anchor != null) SideEffect {
+            anchor.image = bitmap?.bitmap?.asImageBitmap()
+            anchor.name = display.name
+            anchor.owner = if (id != 0L) id else name.hashCode().toLong()
+        }
         val interactive = onClick != null || (allowGallery && avatars != null && id != 0L && avatars.state.value.authenticated)
         Box(Modifier.size(size).clip(DefaultDesign.avatarShape)
             .then(if (interactive) Modifier.excludeModuleGestures().clickable(onClickLabel = if (onClick != null) "Open profile" else "View ${display.name} profile photo") {

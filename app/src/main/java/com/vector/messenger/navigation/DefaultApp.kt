@@ -3,6 +3,9 @@ package com.vector.messenger.navigation
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.graphics.graphicsLayer
+import com.vector.messenger.design.AvatarFlight
+import com.vector.messenger.design.TravelEase
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.background
@@ -17,6 +20,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import com.vector.messenger.design.spatialBackdropBlur
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.testTag
@@ -30,6 +34,11 @@ import com.vector.messenger.design.DefaultAction
 import com.vector.messenger.design.DefaultDesign
 import com.vector.messenger.design.DefaultDialog
 import com.vector.messenger.design.DefaultHeader
+import com.vector.messenger.design.AvatarAnchor
+import com.vector.messenger.design.AvatarMotion
+import com.vector.messenger.design.AvatarOverlay
+import com.vector.messenger.design.LocalAvatarMotion
+import com.vector.messenger.design.LocalHeaderAvatar
 import com.vector.messenger.design.ConversationHeaderStatus
 import com.vector.messenger.design.DefaultIconControl
 import com.vector.messenger.design.VectorMotionSpec
@@ -106,6 +115,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val route = entry?.destination?.route
     val settingsSection = entry?.arguments?.getString("section").orEmpty()
     val conversation = route == Routes.Conversation
+    val ownCard = profileOpen && !settingsOpen && (route == null || route == Routes.Profile)
     val settingsSearching = settingsOpen && route == SettingsRoutes.Search
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var searchScopeName by rememberSaveable { mutableStateOf(SearchScope.Chats.name) }
@@ -233,7 +243,18 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         menuViewport = size
     }) {
     com.vector.messenger.design.MusicPalette(enabled = !profileOpen && !settingsOpen && displayedModule == AppModule.Music) {
-    CompositionLocalProvider(LocalGestureExclusions provides exclusions) {
+    val avatarMotion = remember(chatStatus.session) { AvatarMotion() }
+    val headerAvatar = remember(chatStatus.session, contact?.id) { AvatarAnchor() }
+    fun popScreen() {
+        val returning = if (conversation && contact != null && nav.previousBackStackEntry?.destination?.route == AppModule.Chats.name &&
+            VectorMotionSpec.strength(appearance) > 0f) {
+            avatarMotion.flight?.takeIf { it.chat == contact.id && !it.returning }?.reverse()
+                ?: headerAvatar.frame()?.let { AvatarFlight(contact.id, it, returning = true) }
+        } else null
+        if (nav.popBackStack()) avatarMotion.flight = returning
+    }
+    CompositionLocalProvider(LocalGestureExclusions provides exclusions, LocalAvatarMotion provides avatarMotion,
+        LocalHeaderAvatar provides headerAvatar) {
         val openGesture = if ((searchCoversScreen && !searchPull.tracking) || menu || (!menuMotion.dragging && menuMotion.visible)) Modifier else
             Modifier.vectorModuleGestures(gesture, modulePolicy, release, config = gestureConfig, haptics = appearance.haptics,
                 enabled = !searchOwnsInput && !settingsSearching, scopeKey = gestureScope, contentEnabled = !conversation,
@@ -269,14 +290,22 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 snackbarHost = { SnackbarHost(snackbar) },
                 topBar = {
                     val internalBack = settingsOpen || profileOpen || nav.previousBackStackEntry != null
-                    Column {
+                    Column(if (ownCard) Modifier.statusBarsPadding() else Modifier) {
                         var titleBounds by remember(contact?.id) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-                        DefaultHeader(
-                            conversationNameModifier = Modifier.onGloballyPositioned { titleBounds = it.nameScreenBounds() },
+                        if (!ownCard) DefaultHeader(
+                            modifier = Modifier.graphicsLayer {
+                                val flight = avatarMotion.flight
+                                if (flight != null && conversation != flight.returning) {
+                                    alpha = (flight.progress.value * 1.65f).coerceIn(0f, 1f)
+                                } else alpha = 1f
+                            },
+                            conversationNameModifier = Modifier.graphicsLayer {
+                                alpha = if (avatarMotion.profileMoving) 0f else 1f
+                            }.onGloballyPositioned { titleBounds = it.nameScreenBounds() },
                             title = if (profileOpen && route == Routes.ProfileEdit) "EDIT PROFILE"
                                 else if (profileOpen && route == Routes.NewPost) "NEW POST"
                                 else if (profileOpen && route == Routes.Post) "POST"
-                                else if (profileOpen) "PROFILE"
+                                else if (profileOpen) ""
                                 else if (conversation) contact?.title ?: "Conversation"
                                 else if (settingsSearching) "Search settings"
                                 else if (settingsOpen && route == SettingsRoutes.Category) SettingsRoutes.title(settingsSection, entry?.arguments?.getString("focus").orEmpty())
@@ -298,13 +327,13 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             avatarPhoto = if (conversation) contact?.photo else null,
                             avatarId = if (conversation) contact?.let { it.userId ?: it.id } ?: 0 else 0,
                             avatarUser = conversation && contact?.userId != null,
-                            onContact = if (conversation && chatStatus.live && contact != null) ({ nameOrigin = titleBounds; contactProfileChat = contact.id }) else null,
+                            onContact = if (conversation && chatStatus.live && contact != null) ({ avatarMotion.flight = null; nameOrigin = titleBounds; contactProfileChat = contact.id }) else null,
                             // Root controls stay on the edges; nested screens retain their Back action.
                             leading = {
                                 if (internalBack || searchVisible || conversation) {
                                     DefaultIconControl(MaterialSymbols.ArrowBack,
                                         if (settingsOpen) "Back from settings" else if (profileOpen) "Back from profile" else if (searchVisible) "Close search" else if (conversation && displayedModule == AppModule.Contacts) "Back to contacts" else if (conversation) "Back to chats" else "Back within module",
-                                        { if (settingsOpen) settingsBack() else if (searchVisible) searchBack() else if (profileOpen) profileBack() else nav.popBackStack() },
+                                        { if (settingsOpen) settingsBack() else if (searchVisible) searchBack() else if (profileOpen) profileBack() else popScreen() },
                                         Modifier.excludeModuleGestures(), quiet = true)
                                 } else {
                                     DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
@@ -345,7 +374,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact)
                                         contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
                                     com.vector.messenger.feature.ConversationOptions(
-                                        contact, chats, onProfile = { nameOrigin = null; contactProfileChat = contact.id },
+                                        contact, chats, onProfile = { avatarMotion.flight = null; nameOrigin = titleBounds; contactProfileChat = contact.id },
                                         ghostMenu = { working ->
                                             val userId = contact.userId
                                             if (chatStatus.live && contact.kind == com.vector.core.ChatKind.Contact &&
@@ -380,7 +409,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
             ) { padding ->
                 val overlayHeader = conversation && !searchOwnsInput
                 val direction = LocalLayoutDirection.current
-                val bodyPadding = if (overlayHeader) PaddingValues(
+                // Each destination owns its top inset so the outgoing list stays still under the chat.
+                val chatHost = !settingsOpen && !profileOpen && (displayedModule == AppModule.Chats || displayedModule == AppModule.Contacts)
+                val listTop = padding.calculateTopPadding()
+                val bodyPadding = if (overlayHeader || chatHost) PaddingValues(
                     start = padding.calculateStartPadding(direction), end = padding.calculateEndPadding(direction),
                     bottom = padding.calculateBottomPadding(), top = 0.dp,
                 ) else padding
@@ -414,9 +446,9 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             Box(Modifier.fillMaxSize()) {
                                 // Keep the same Chats entry/list alive underneath Search.
                                 Box(Modifier.fillMaxSize().then(if (module == AppModule.Chats && searchOwnsInput) Modifier.clearAndSetSemantics {} else Modifier)) {
-                                    if (destination.first) ProfileNavigationHost(profileNav)
+                                    if (destination.first) ProfileNavigationHost(profileNav) { profileBack() }
                                     else VectorNavigationHost(module, controllers.getValue(module), chats, preferences,
-                                        soundHost, searchPull = searchPull, onDirectory = if (chatStatus.live) ({ id -> directoryProfile = id }) else null,
+                                        soundHost, listInset = if (chatHost && !overlayHeader) listTop else null, searchPull = searchPull, onDirectory = if (chatStatus.live) ({ id -> directoryProfile = id }) else null,
                                         onSearch = { openSearch(searchPull.tracking) })
                                 }
                             }
@@ -425,6 +457,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 }
             }
             }
+            AvatarOverlay(avatarMotion, headerAvatar, if (conversation) contact?.id else null)
             // System Back pops an internal screen first, then visit history. At the first root Android exits.
             BackHandler(enabled = !menu && (settingsOpen || profileOpen || searchVisible || transientChats || nav.previousBackStackEntry != null || navigation.history.canGoBack)) {
                 if (settingsOpen) {
@@ -439,7 +472,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     if (ViewCompat.getRootWindowInsets(view)?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
                         keyboard?.hide(); focusManager.clearFocus()
                     } else searchBack()
-                } else if (nav.previousBackStackEntry != null) nav.popBackStack() else previousModule()
+                } else if (nav.previousBackStackEntry != null) popScreen() else previousModule()
             }
             discardProfileEdit?.let { leave ->
                 DefaultDialog("Discard profile edits?", { discardProfileEdit = null }) {
@@ -532,26 +565,50 @@ private fun VectorNavigationHost(
     chats: ChatsViewModel,
     preferences: PreferencesViewModel,
     sounds: com.vector.messenger.sound.DefaultSounds?,
+    listInset: androidx.compose.ui.unit.Dp? = null,
     searchPull: PullSearchState? = null,
     onDirectory: ((Long) -> Unit)? = null,
     onSearch: () -> Unit,
 ) {
     val appearance = LocalAppearance.current
+    val inset by rememberUpdatedState(listInset)
+    val timing by rememberUpdatedState(VectorMotionSpec.duration(360, appearance))
     NavHost(navController = nav, startDestination = module.name,
         enterTransition = { VectorMotionSpec.screenEnter(appearance) }, exitTransition = { VectorMotionSpec.screenExit(appearance) },
         popEnterTransition = { VectorMotionSpec.screenEnter(appearance, backwards = true) },
         popExitTransition = { VectorMotionSpec.screenExit(appearance, backwards = true) }) {
         when (module) {
             AppModule.Chats, AppModule.Contacts -> {
-                composable(module.name) {
-                    val open: (Long) -> Unit = { id -> chats.open(id); nav.navigate(Routes.conversation(id)) { launchSingleTop = true } }
-                    if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch, spatialPull = searchPull)
-                    else {
-                        val allChats by chats.chats.collectAsStateWithLifecycle()
-                        ContactsScreen(allChats.filter { it.isContact }, onDirectory ?: open)
+                composable(module.name,
+                    exitTransition = { fadeOut(tween(timing, easing = TravelEase)) },
+                    popEnterTransition = { fadeIn(tween(timing, easing = TravelEase)) }
+                ) {
+                    var lastTop by remember { mutableStateOf(0.dp) }
+                    val top = inset ?: lastTop
+                    SideEffect { lastTop = top }
+                    Box(Modifier.fillMaxSize().padding(top = top)) {
+                        val open: (Long) -> Unit = { id -> chats.open(id); nav.navigate(Routes.conversation(id)) { launchSingleTop = true } }
+                        if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch, spatialPull = searchPull)
+                        else {
+                            val allChats by chats.chats.collectAsStateWithLifecycle()
+                            ContactsScreen(allChats.filter { it.isContact }, onDirectory ?: open)
+                        }
                     }
                 }
-                composable(Routes.Conversation, arguments = listOf(navArgument("chatId") { type = NavType.LongType })) { entry ->
+                composable(Routes.Conversation,
+                    arguments = listOf(navArgument("chatId") { type = NavType.LongType }),
+                    enterTransition = {
+                        fadeIn(tween(timing, easing = TravelEase)) +
+                            scaleIn(tween(timing, easing = TravelEase),
+                                initialScale = 1f - .026f * VectorMotionSpec.strength(appearance))
+                    },
+                    popExitTransition = {
+                        fadeOut(tween(timing, easing = TravelEase)) +
+                            scaleOut(tween(timing, easing = TravelEase),
+                                targetScale = 1f - .026f * VectorMotionSpec.strength(appearance))
+                    },
+                    popEnterTransition = { VectorMotionSpec.screenEnter(appearance, backwards = true) }
+                ) { entry ->
                     ConversationScreen(entry.arguments!!.getLong("chatId"), chats, openLinkedChat = { id ->
                         chats.open(id)
                         nav.navigate(Routes.conversation(id)) { launchSingleTop = true }
@@ -591,13 +648,13 @@ private fun VectorNavigationHost(
 }
 
 @Composable
-private fun ProfileNavigationHost(nav: androidx.navigation.NavHostController) {
+private fun ProfileNavigationHost(nav: androidx.navigation.NavHostController, onBack: () -> Unit) {
     val appearance = LocalAppearance.current
     NavHost(navController = nav, startDestination = Routes.Profile,
         enterTransition = { VectorMotionSpec.screenEnter(appearance) }, exitTransition = { VectorMotionSpec.screenExit(appearance) },
         popEnterTransition = { VectorMotionSpec.screenEnter(appearance, backwards = true) }, popExitTransition = { VectorMotionSpec.screenExit(appearance, backwards = true) }) {
         composable(Routes.Profile) {
-            ProfileModuleHome(requireNotNull(LocalProfileModuleViewModel.current),
+            ProfileModuleHome(requireNotNull(LocalProfileModuleViewModel.current), onBack = onBack,
                 onEdit = { nav.navigate(Routes.ProfileEdit) { launchSingleTop = true } },
                 onNew = { nav.navigate(Routes.NewPost) { launchSingleTop = true } },
                 onPost = { nav.navigate("profile/post/$it") { launchSingleTop = true } })

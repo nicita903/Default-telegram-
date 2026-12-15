@@ -72,17 +72,20 @@ fun ContactProfileScreen(chat: Long, onClose: () -> Unit, onSearch: () -> Unit,
     val colors = DefaultDesign.colors
     val canvas = colors.canvas.compositeOver(colors.base.copy(alpha = 1f))
     val settings = LocalAppearance.current
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false,
+    var closing by remember(chat) { mutableStateOf(false) }
+    val shared = nameOrigin != null && VectorMotionSpec.strength(settings) > 0f
+    val dismiss: () -> Unit = { if (shared) closing = true else onClose() }
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
         decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy(state.chat != chat || state.details?.protectedContent != false))) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         DisposableEffect(window, canvas, settings.reducedMotion, settings.intensity, nameOrigin) {
-            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(canvas.toArgb()))
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (shared) android.graphics.Color.TRANSPARENT else canvas.toArgb()))
             window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
             window?.setWindowAnimations(if (nameOrigin != null || VectorMotionSpec.strength(settings) == 0f) 0 else R.style.DefaultFloatingWindowAnimation)
             onDispose { }
         }
-        ContactNameTransition(nameOrigin) {
-            ContactProfileContent(chat, state, presence, media, canvas, onClose, onSearch, vm::mute, vm::refresh, vm::load,
+        ContactNameTransition(nameOrigin, closing, onClose) {
+            ContactProfileContent(chat, state, presence, media, canvas, dismiss, onSearch, vm::mute, vm::refresh, vm::load,
                 onMembership = vm::channelMembership, onDiscussion = onDiscussion,
                 onMessage = onMessage, directory = directory, conversation = conversation, chatModel = chatModel)
         }
@@ -124,8 +127,8 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
         val portrait = Portrait(detail?.name ?: conversation?.title.orEmpty(), AvatarOwner(user ?: chat, user != null),
             if (detail != null) detail.photo else conversation?.photo)
         ProfilePortraitLayout(portrait,
-            Modifier.background(canvas).safeDrawingPadding().excludeModuleGestures().testTag("contact_profile"),
-            back = onClose, menu = { menu = true },
+            Modifier.then(LocalProfileEntrance.current?.backdrop(canvas) ?: Modifier.background(canvas)).safeDrawingPadding().excludeModuleGestures().testTag("contact_profile"),
+            back = onClose, onPullDismiss = onClose, menu = { menu = true },
             compactSubtitle = {
                 if (detail?.user != null) ContactPresence(presence,
                     if (portrait.photo != null) Color.White else DefaultDesign.colors.secondary)

@@ -183,6 +183,21 @@ class ContactProfileRefinementUiTest {
         }
     }
 
+    @Test fun onlyASeparateDownwardSwipeFromFullSizeClosesContact() {
+        details.value = details.value.copy(photo = com.vector.core.profile.ProfilePhoto(42))
+        open()
+        val surface = compose.onNodeWithTag("contact_profile")
+        fun pull() = surface.performTouchInput {
+            swipe(Offset(width * .5f, height * .21f), Offset(width * .5f, height * .84f), 400)
+        }
+        pull()
+        compose.runOnIdle { assertFalse(returned) }
+        surface.performTouchInput { swipeLeft() }
+        compose.runOnIdle { assertFalse(returned) }
+        pull()
+        compose.runOnIdle { assertTrue(returned) }
+    }
+
     private fun open(directory: Boolean = false) {
         val pages = SharedCategory.entries.filterNot { it == SharedCategory.All }.associateWith { category ->
             val entries = if (category in listOf(SharedCategory.Media, SharedCategory.Circles)) List(30) { index ->

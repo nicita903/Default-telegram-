@@ -164,6 +164,8 @@ private fun ChatRow(chat: Chat, onClick: () -> Unit, onLongClick: (() -> Unit)?,
     val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(VectorMotionSpec.RowPress) else 1f,
         VectorMotionSpec.press(pressed, appearance), label = "Conversation compression")
     val rowShape = composerControlShape()
+    val motion = LocalAvatarMotion.current
+    val anchor = remember(chat.id) { AvatarAnchor() }
     val divider = colors.line.copy(alpha = .4f)
     Row(modifier.fillMaxWidth().graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .drawBehind {
@@ -177,10 +179,17 @@ private fun ChatRow(chat: Chat, onClick: () -> Unit, onLongClick: (() -> Unit)?,
             if (enabled) drawLine(divider, Offset(72.dp.toPx(), size.height - .5f),
                 Offset(size.width - 18.dp.toPx(), size.height - .5f), strokeWidth = 1f)
         }
-        .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false)
+        .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = {
+            if (motion != null && VectorMotionSpec.strength(appearance) > 0f) {
+                motion.flight = anchor.frame()?.let { AvatarFlight(chat.id, it) }
+            }
+            onClick()
+        }, onLongClick = onLongClick, hapticFeedbackEnabled = false)
         .heightIn(min = if (appearance.compact) 62.dp else 70.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(18.dp))
-        TelegramAvatar(chat.title, chat.photo, 42.dp, chat.userId ?: chat.id, user = chat.userId != null, allowGallery = enabled)
+        MovingAvatar(if (enabled) anchor else null, chat.id, header = false) {
+            TelegramAvatar(chat.title, chat.photo, 42.dp, chat.userId ?: chat.id, user = chat.userId != null, allowGallery = enabled)
+        }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
