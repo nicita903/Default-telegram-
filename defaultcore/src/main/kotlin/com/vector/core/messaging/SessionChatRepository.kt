@@ -66,6 +66,9 @@ class SessionChatRepository(
     private val listJobs = mutableMapOf<Boolean, Job>()
     private val avatarRequests = mutableSetOf<Int>()
     private val visibleReads = mutableSetOf<Long>()
+    private val withheldViewportReads = mutableSetOf<Long>()
+    private var viewportPolicyRevision = 0L
+    private var currentViewportReads: List<Long> = emptyList()
     private val pendingSendReceipts = mutableMapOf<Pair<Long, Long>, Long>()
     private val interactionReads = mutableMapOf<Long, Long>()
     private val interactionInFlight = mutableSetOf<Long>()
@@ -85,7 +88,8 @@ class SessionChatRepository(
             authentication.state.map { it.step == AuthStep.Ready }.distinctUntilChanged().collectLatest { ready ->
                 epoch++; live = ready; active = null; retainedChat = null; atLatest = true; seenArrivals.clear(); viewportNearLatest = true; viewportScrolling = false; historyGeneration++
                 records.clear(); projections.clear(); access.clear(); window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); reactionRequests.clear(); reactionErrorState.value = null
-                pendingSendReceipts.clear(); interactionReads.clear(); interactionInFlight.clear()
+                pendingSendReceipts.clear(); interactionReads.clear(); interactionInFlight.clear(); currentViewportReads = emptyList()
+                withheldViewportReads.clear()
                 reactingChatsState.value = emptySet()
                 orderDirty = true; ordered = emptyList()
                 sends.clear(); retries.clear(); photoCancellations.clear(); deleting.clear(); avatarRequests.clear(); listJobs.clear(); publish = null; historyJob = null
@@ -102,6 +106,11 @@ class SessionChatRepository(
                             awaitCancellation()
                         } else {
                             launch(start = CoroutineStart.UNDISPATCHED) { client.updates.collect(::reduce) }
+                            launch { client.readPolicyChanges.collect {
+                                viewportPolicyRevision++
+                                withheldViewportReads.clear()
+                                active?.let { chat -> viewMessages(chat, currentViewportReads) }
+                            } }
                             launch { client.connection.collect { connection ->
                                 if (connection != ProfileConnection.Ready) pendingSendReceipts.clear()
                                 statusState.update { it.copy(connection = connection) }
@@ -194,6 +203,7 @@ class SessionChatRepository(
         val bounded = window.values.toList()
         historyState.update { it.copy(atLatest = atLatest) }
         visibleReads.retainAll(window.keys)
+        withheldViewportReads.retainAll(window.keys)
         if (versions.size > WINDOW * 3) versions.keys.retainAll(window.keys)
         val wasEmpty = messageState.value.isEmpty()
         messageState.value = bounded
@@ -342,12 +352,13 @@ class SessionChatRepository(
         if (!live || active == chatId) return
         val restore = retainedChat == chatId
         val old = active; active = chatId; retainedChat = chatId
+        currentViewportReads = emptyList()
         automaticReadJob?.cancel()
         automaticReadJob = sessionScope?.coroutineContext?.get(Job)?.let { SupervisorJob(it) }
         if (!restore) { atLatest = true; viewportNearLatest = true; viewportScrolling = false; seenArrivals.clear() }
         historyGeneration++; historyJob?.cancel()
         if (!restore) {
-            window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); messageState.value = emptyList()
+            window.clear(); versions.clear(); replaced.clear(); visibleReads.clear(); withheldViewportReads.clear(); messageState.value = emptyList()
             historyState.value = HistoryState(chatId, loading = true, initializing = true)
         } else {
             historyState.update { it.copy(loading = false, initialMessageId = null, unreadMessageId = null, initialUnreadCount = 0) }
@@ -751,14 +762,29 @@ class SessionChatRepository(
     }
     override fun viewMessages(chatId: Long, messageIds: List<Long>) {
         if (!live || active != chatId || history.value.initializing) return
+        currentViewportReads = messageIds.take(100)
         val readJob = automaticReadJob ?: return
-        val ids = messageIds.filter { it in window && window[it]?.outgoing == false && window[it]?.localCopy != true && it !in visibleReads && window[it]?.delivery !in listOf(Delivery.Sending, Delivery.Failed) }.take(100)
+        val ids = messageIds.filter { it in window && window[it]?.outgoing == false && window[it]?.localCopy != true &&
+            it !in visibleReads && it !in withheldViewportReads && window[it]?.delivery !in listOf(Delivery.Sending, Delivery.Failed) }.take(100)
         if (ids.isEmpty()) return
         visibleReads += ids
         sessionScope?.launch(readJob) {
-            try { client.view(chatId, ids) }
+            val session = epoch
+            val policyRevision = viewportPolicyRevision
+            var reported = false
+            try {
+                reported = client.reportViewportRead(chatId, ids)
+                if (!reported && session == epoch && retainedChat == chatId && policyRevision == viewportPolicyRevision)
+                    withheldViewportReads.addAll(ids)
+            }
             catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { visibleReads.removeAll(ids.toSet()) }
+            catch (_: Exception) { }
+            finally {
+                if (!reported && session == epoch && retainedChat == chatId) {
+                    visibleReads.removeAll(ids.toSet())
+                    if (policyRevision != viewportPolicyRevision && active == chatId) viewMessages(chatId, currentViewportReads)
+                }
+            }
         }
     }
 

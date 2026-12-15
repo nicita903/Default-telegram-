@@ -83,6 +83,8 @@ interface TelegramMessagingClient {
     suspend fun openChat(chatId: Long)
     suspend fun closeChat(chatId: Long)
     suspend fun view(chatId: Long, ids: List<Long>)
+    suspend fun reportViewportRead(chatId: Long, ids: List<Long>): Boolean { view(chatId, ids); return true }
+    val readPolicyChanges: kotlinx.coroutines.flow.Flow<Long> get() = kotlinx.coroutines.flow.emptyFlow()
     suspend fun reportReadInteraction(chatId: Long, id: Long, origin: com.vector.core.ghost.ReadReportOrigin): Boolean = false
     suspend fun pin(chatId: Long, archived: Boolean, pinned: Boolean)
     suspend fun archive(chatId: Long, archived: Boolean)

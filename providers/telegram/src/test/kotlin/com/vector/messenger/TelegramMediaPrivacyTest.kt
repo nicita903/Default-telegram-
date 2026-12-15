@@ -13,6 +13,8 @@ class TelegramMediaPrivacyTest {
         }
         assertEquals("1,19,;0,-305,", encoded)
         assertEquals("1,,;1,,", telegramNativeUploadPolicy(emptyMap()) { _, _ -> false })
+        assertEquals("0,-305,;0,-305,", telegramNativeUploadPolicy(chats, setOf(-305)) { _, _ -> true })
+        assertEquals("1,19,;1,19,", telegramNativeUploadPolicy(chats, setOf(-305)) { peer, _ -> peer > 0 })
     }
     @Test fun contentReportsAreClassifiedWithoutAffectingTransferOrSyncRequests() {
         for (type in listOf("messageVoiceNote", "messageVideoNote"))

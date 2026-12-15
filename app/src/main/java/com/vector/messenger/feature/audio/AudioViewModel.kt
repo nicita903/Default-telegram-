@@ -11,12 +11,19 @@ import kotlinx.coroutines.flow.*
 val LocalAudioViewModel = staticCompositionLocalOf<AudioViewModel?> { null }
 
 @HiltViewModel
-class AudioViewModel @Inject constructor(val engine: SharedMediaPlayer, private val files: MediaRepository) : ViewModel() {
+class AudioViewModel @Inject constructor(val engine: SharedMediaPlayer, private val files: MediaRepository,
+    private val telegram: com.vector.messenger.telegram.TdlibClientManager) : ViewModel() {
     val state = engine.state
     private var pending: Job? = null
     init {
         viewModelScope.launch { files.state.map { it.session }.distinctUntilChanged().collect { pending?.cancel(); engine.clearTelegramAudio() } }
         viewModelScope.launch { state.map { it.item == null }.distinctUntilChanged().collect { if (it) pending?.cancel() } }
+        viewModelScope.launch {
+            state.map { playback -> playback.item?.takeIf { playback.phase == AudioPhase.Playing }?.let { it.chatId to it.messageId } }
+                .distinctUntilChanged().collectLatest { target ->
+                    if (target != null) telegram.reportContentOpened(target.first, target.second)
+                }
+        }
     }
     fun observe(item: MediaItem): Flow<AudioPlaybackState> = state.map {
         if (it.item?.chatId == item.chatId && it.item.messageId == item.messageId) it else AudioPlaybackState()

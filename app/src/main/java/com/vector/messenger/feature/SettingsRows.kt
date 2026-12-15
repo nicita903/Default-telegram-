@@ -37,7 +37,7 @@ internal val LocalSettingsHighlight = staticCompositionLocalOf { "" }
 internal fun CompactSettingsRow(title: String, value: String = "", icon: ImageVector = SettingsIcons.Controls,
     subtitle: String? = null, checked: Boolean? = null, enabled: Boolean = true, chevron: Boolean = checked == null,
     selected: Boolean = false, highlighted: Boolean = LocalSettingsHighlight.current == title,
-    leading: (@Composable () -> Unit)? = null, subtitleLines: Int = 1, onClick: () -> Unit) {
+    leading: (@Composable () -> Unit)? = null, subtitleLines: Int = 1, materialSwitch: Boolean = false, onClick: () -> Unit) {
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
     val haptic = LocalHapticFeedback.current
@@ -64,7 +64,10 @@ internal fun CompactSettingsRow(title: String, value: String = "", icon: ImageVe
         }
         if (value.isNotEmpty()) Text(value, Modifier.widthIn(max = 120.dp), color = if (checked == true || selected) colors.accent else colors.secondary,
             style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (checked != null) {
+        if (checked != null && materialSwitch) {
+            androidx.compose.material3.Switch(checked, onCheckedChange = null, enabled = enabled,
+                colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.onAccent))
+        } else if (checked != null) {
             val fraction by animateFloatAsState(if (checked) 1f else 0f, VectorMotionSpec.transition(appearance), label = "Setting toggle")
             Canvas(Modifier.size(32.dp, 20.dp)) {
                 drawRoundRect(if (checked) colors.accent.copy(alpha = .23f) else colors.secondary.copy(alpha = .15f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height / 2))

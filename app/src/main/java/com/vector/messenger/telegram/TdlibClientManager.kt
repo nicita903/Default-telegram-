@@ -123,22 +123,154 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     internal fun installChatActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) { actionPolicy = policy }
     @Volatile private var onlinePolicy:(AccountId)->Boolean={false}
     internal fun installOnlinePolicy(policy:(AccountId)->Boolean){onlinePolicy=policy}
+    @Volatile private var presenceForeground = false
+    private val presenceChanges = Channel<Unit>(Channel.CONFLATED)
+    private val presenceInteraction = java.util.concurrent.atomic.AtomicBoolean()
+    private val presence = com.vector.messenger.telegram.provider.TelegramPresence()
+    private var presenceCheckedAt = -1L
+    private var presenceCheckedSession: Pair<Long, Long>? = null
+    internal fun setPresenceForeground(value: Boolean) {
+        presenceForeground = value
+        refreshPresence(verify = true)
+        if (!value) refreshUploadPolicy()
+    }
+    internal fun refreshPresence(verify: Boolean = false) {
+        if (verify) presenceInteraction.set(true)
+        presenceChanges.trySend(Unit)
+    }
+    init {
+        scope.launch(Dispatchers.IO) {
+            for (event in presenceChanges) {
+                val owner = messagingAccount
+                val epoch = sessionEpoch
+                val verify = presenceInteraction.getAndSet(false)
+                if (owner <= 0 || !authorized) continue
+                val session = owner to epoch
+                val now = android.os.SystemClock.elapsedRealtime()
+                try {
+                    withTimeoutOrNull(5_000) {
+                        if (presenceCheckedSession != session || verify && now - presenceCheckedAt >= 500) {
+                            val actual = send(request("getOption", "name" to "online"), expectedOwner = owner, expectedEpoch = epoch)
+                            if (actual.optString("@type") == "optionValueBoolean") {
+                                presence.observed(owner, epoch, actual.getBoolean("value"))
+                                presenceCheckedSession = session
+                                presenceCheckedAt = now
+                            }
+                        }
+                        val online = presence.desired(owner, epoch, presenceForeground,
+                            onlinePolicy(TelegramIds.account(owner))) ?: return@withTimeoutOrNull
+                        presence.invalidate()
+                        val result = send(request("setOption", "name" to "online",
+                            "value" to request("optionValueBoolean", "value" to online)), expectedOwner = owner, expectedEpoch = epoch)
+                        if (result.optString("@type") == "ok" && !result.optBoolean("@default_online_suppressed"))
+                            presence.observed(owner, epoch, online)
+                    }
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { /* Lifecycle, policy or reconnect will reconcile again. */ }
+            }
+        }
+    }
     internal fun installReadReportingPolicy(policy: (AccountId, Long) -> Boolean) { readPolicy = policy }
     internal fun installReadInteractionPolicy(policy: (AccountId, Long, ReadReportOrigin) -> Boolean) { readInteractionPolicy = policy }
     private val uploadPolicyLock = Mutex()
     private var nativeUploadPolicy: Pair<Long, String>? = null
+    // TDLib emits upload hints without using sendChatAction. Keep its transfer running on exit.
+    private val quietUploadChats = ConcurrentHashMap<Long, Long>()
+    private val possibleUploadAnnouncements = ConcurrentHashMap<Long, Long>()
     private val uploadPolicyChanges = Channel<Unit>(Channel.CONFLATED)
+    private val ghostActivityLock = Mutex()
+    private val announcedActivities = mutableMapOf<Long, GhostActivity>()
+    private var activityEpoch = -1L
+    internal val readPolicyRevision = MutableStateFlow(0L)
     init { scope.launch(Dispatchers.IO) {
-        for (change in uploadPolicyChanges) withTimeoutOrNull(1_500) { syncUploadPolicy(messagingAccount, sessionEpoch) }
+        for (change in uploadPolicyChanges) {
+            withTimeoutOrNull(1_500) { syncUploadPolicy(messagingAccount, sessionEpoch) }
+            try { withTimeoutOrNull(2_000) { clearDisallowedActivity() } }
+            catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { /* An unacknowledged cancel can be retried on reconnect. */ }
+        }
     } }
     internal fun refreshUploadPolicy() { uploadPolicyChanges.trySend(Unit) }
+    internal fun refreshGhostActivity() {
+        readPolicyRevision.value++
+        refreshUploadPolicy()
+        refreshPresence()
+    }
+
+    private fun resetActivityEpoch(epoch: Long) {
+        if (activityEpoch != epoch) { announcedActivities.clear(); activityEpoch = epoch }
+    }
+
+    private fun permitsActivity(owner: Long, epoch: Long, chat: Long, action: GhostActivity): Boolean =
+        presenceForeground && connection.value == ProfileConnection.Ready && actionTargets[chat]?.let {
+            it.account == owner && it.epoch == epoch && actionPolicy(TelegramIds.account(owner), it.peer, action)
+        } == true
+
+    internal suspend fun broadcastGhostActivity(owner: Long, chat: Long, action: GhostActivity, type: String): Boolean {
+        val epoch = sessionEpoch
+        return withTimeoutOrNull(3_000) {
+            ghostActivityLock.withLock {
+                if (owner <= 0 || owner != messagingAccount || epoch != sessionEpoch || !authorized) return@withLock false
+                resetActivityEpoch(epoch)
+                if (action == GhostActivity.Cancel) return@withLock cancelAnnouncement(owner, epoch, chat)
+                if (!presenceForeground || connection.value != ProfileConnection.Ready) return@withLock false
+                if (!hasActionTarget(chat)) send(request("getChat", "chat_id" to chat), expectedOwner = owner, expectedEpoch = epoch)
+                if (!permitsActivity(owner, epoch, chat, action)) return@withLock false
+                // Remember an attempted announcement even if its response times out, so stop can clear it.
+                announcedActivities[chat] = action
+                val result = send(activityRequest(chat, type), expectedOwner = owner, expectedEpoch = epoch)
+                result.optString("@type") == "ok" && !result.optBoolean("@default_suppressed")
+            }
+        } ?: false
+    }
+
+    private fun activityRequest(chat: Long, type: String) = request("sendChatAction", "chat_id" to chat,
+        "topic_id" to null, "business_connection_id" to "", "action" to request(type))
+
+    private suspend fun cancelAnnouncement(owner: Long, epoch: Long, chat: Long, includeUpload: Boolean = false): Boolean {
+        if (chat !in announcedActivities && !includeUpload) return false
+        val result = send(activityRequest(chat, "chatActionCancel"), expectedOwner = owner, expectedEpoch = epoch)
+        if (result.optString("@type") == "ok") { announcedActivities.remove(chat); return true }
+        return false
+    }
+
+    private suspend fun clearDisallowedActivity() = ghostActivityLock.withLock {
+        val epoch = sessionEpoch
+        val owner = messagingAccount
+        resetActivityEpoch(epoch)
+        if (owner <= 0 || connection.value != ProfileConnection.Ready) return@withLock
+        val chats = announcedActivities.filter { (chat, action) -> !permitsActivity(owner, epoch, chat, action) }.keys
+        for (chat in chats) cancelAnnouncement(owner, epoch, chat)
+    }
+
+    internal suspend fun conversationExited(owner: Long, chat: Long) {
+        val epoch = sessionEpoch
+        if (owner <= 0 || owner != messagingAccount) return
+        val hadUpload = possibleUploadAnnouncements.remove(chat, epoch)
+        if (hadUpload) {
+            quietUploadChats[chat] = epoch
+            refreshUploadPolicy()
+        }
+        try {
+            if (hadUpload) withTimeoutOrNull(1_500) { syncUploadPolicy(owner, epoch) }
+            withTimeoutOrNull(3_000) {
+                ghostActivityLock.withLock {
+                    if (owner != messagingAccount || epoch != sessionEpoch) return@withLock
+                    resetActivityEpoch(epoch)
+                    cancelAnnouncement(owner, epoch, chat, includeUpload = hadUpload)
+                }
+            }
+        }
+        finally { if (owner == messagingAccount) refreshPresence(verify = true) }
+    }
 
     private suspend fun syncUploadPolicy(owner: Long, epoch: Long) = uploadPolicyLock.withLock {
         if (owner <= 0L || owner != messagingAccount || epoch != sessionEpoch || !authorized) return@withLock
         val account = TelegramIds.account(owner)
         val chats = actionTargets.entries.asSequence().filter { (_, target) -> target.account == owner && target.epoch == epoch }
             .associate { (chat, target) -> chat to target.peer }
-        val value = telegramNativeUploadPolicy(chats) { peer, action -> actionPolicy(account, peer, action) }
+        val quiet = quietUploadChats.filterValues { it == epoch }.keys
+        val value = telegramNativeUploadPolicy(chats, quiet) { peer, action -> actionPolicy(account, peer, action) }
         if (nativeUploadPolicy == (epoch to value)) return@withLock
         try {
             val result = send(request("setOption", "name" to "default_upload_activity", "value" to
@@ -150,6 +282,24 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     @Volatile private var privacyReportPolicy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision={_,_,_,_,_->PrivacyReportDecision.Block}
     internal fun installPrivacyReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision){privacyReportPolicy=policy}
     private val storyReportLeases=com.vector.messenger.telegram.provider.TelegramStoryReportLeases()
+    private data class ContentOpen(val epoch: Long, val chat: Long, val message: Long)
+    private val contentReports = object : LinkedHashMap<ContentOpen, Boolean>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ContentOpen, Boolean>?) = size > 1_024
+    }
+    internal suspend fun reportContentOpened(chat: Long, message: Long) {
+        if (!presenceForeground || connection.value != ProfileConnection.Ready || chat == 0L || message <= 0L) return
+        val owner = messagingAccount
+        if (owner <= 0) return
+        val key = ContentOpen(sessionEpoch, chat, message)
+        if (synchronized(contentReports) { contentReports.putIfAbsent(key, true) != null }) return
+        var handled = false
+        try {
+            val result = messagingRequest(request("openMessageContent", "chat_id" to chat, "message_id" to message), owner)
+            handled = result.optString("@type") == "ok"
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: Exception) { /* Reports never block playback or retry in the background. */ }
+        finally { if (!handled) synchronized(contentReports) { contentReports.remove(key) } }
+    }
     internal fun hasActionTarget(chatId: Long) = actionTargets[chatId]?.let { it.account == messagingAccount && it.epoch == sessionEpoch } == true
     private fun cacheActionTarget(chat: JSONObject) {
         val type = chat.optJSONObject("type") ?: return
@@ -238,6 +388,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                                     else -> SessionEvent.ConnectionWaiting
                                 })
                                 connectionState.value = next
+                                if (next == ProfileConnection.Ready) { refreshPresence(verify = true); refreshUploadPolicy() }
                             }
                         }
                         if (context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0 && json.optString("@type") in setOf("updateNewMessage", "updateActiveNotifications", "updateNotificationGroup"))
@@ -246,6 +397,7 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                             if (authorized) notificationEvents.send(NotificationEnvelope(sessionEpoch, json))
                             else if (json.optString("@type") in pushNotificationTypes) restoringNotificationUpdates.addLast(json)
                         }
+                        if (authorized && json.optString("@type") == "updateMessageSendSucceeded") refreshPresence(verify = true)
                         if (authorized && json.optString("@type") in messagingTypes) messagingEvents.send(MessagingEnvelope(sessionEpoch, json, if (debugUpdateTiming) android.os.SystemClock.elapsedRealtime() else 0L))
                         if (authorized && json.optString("@type") in mediaTypes) mediaEvents.emit(json)
                         if (authorized && json.optString("@type") in expressionTypes) expressionEvents.emit(AvatarEnvelope(sessionEpoch, json))
@@ -264,6 +416,9 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                         if (!authorized) {
                             sessionEpoch++; selfId = 0; selfPhotoId = 0
                             storyReportLeases.clear()
+                            quietUploadChats.clear()
+                            possibleUploadAnnouncements.clear()
+                            synchronized(contentReports) { contentReports.clear() }
                             coreAccountState.value = null
                             actionTargets.clear()
                             while (messagingEvents.tryReceive().isSuccess) { /* Discard prior-session account data. */ }
@@ -410,7 +565,9 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
     private suspend fun publishCurrentUser(json: JSONObject) {
         // A malformed optional profile must never terminate the authentication receive loop.
         val profile = try { mapProfile(json, files, database) } catch (_: Exception) { return }
+        val ownerChanged = selfId != profile.id
         selfId = profile.id; selfPhotoId = profile.photo?.fileId ?: 0; profileRevision++
+        if (ownerChanged) refreshPresence()
         if (authorized) coreAccountState.value = profile.id.takeIf { it > 0 }
         profileEvents.emit(ProfileUpdate.CurrentUser(profile))
     }
@@ -446,7 +603,9 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         if (connection.value != ProfileConnection.Ready) return false
         val result = messagingRequest(request("viewMessages", "chat_id" to chat, "message_ids" to JSONArray().put(id),
             "source" to request("messageSourceChatHistory"), "force_read" to true), owner, origin)
-        return result.optString("@type") == "ok" && !result.optBoolean("@default_read_suppressed")
+        return (result.optString("@type") == "ok" && !result.optBoolean("@default_read_suppressed")).also {
+            if (it) refreshPresence(verify = true)
+        }
     }
 
     private suspend fun messagingRequest(payload: JSONObject, expectedAccount: Long?, readOrigin: ReadReportOrigin): JSONObject = withContext(Dispatchers.IO) {
@@ -497,6 +656,12 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
             val value=send(request("getMessage","chat_id" to chat,"message_id" to id),expectedOwner=owner,expectedEpoch=epoch)
             if(value.optString("@type")!="message")return request("error","code" to 503,"message" to "Unable to verify media privacy")
             val content=value.optJSONObject("content")
+            // These playback UI paths do not implement view-once or self-destruct sequencing.
+            if (value.optJSONObject("self_destruct_type") != null || value.optJSONObject("ephemeral_content") != null ||
+                value.optDouble("self_destruct_in", 0.0) > 0 || content?.optBoolean("is_secret") == true)
+                return request("error", "code" to 403, "message" to "Ephemeral content requires a dedicated viewer")
+            if (value.optBoolean("is_outgoing") || content?.optBoolean("is_listened") == true || content?.optBoolean("is_viewed") == true)
+                return request("ok")
             protected=protected || restricted(value) || value.optJSONObject("self_destruct_type")!=null || value.optJSONObject("ephemeral_content")!=null ||
                 value.optDouble("self_destruct_in",0.0)>0 || value.optDouble("auto_delete_in",0.0)>0 || content?.optBoolean("is_secret")==true
             val properties=send(request("getMessageProperties","chat_id" to chat,"message_id" to id),expectedOwner=owner,expectedEpoch=epoch)
@@ -529,15 +694,26 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: Exception) { }
                 }
+                if (reportOwner > 0L && reportOwner == messagingAccount && reportEpoch == sessionEpoch && chat != 0L) {
+                    quietUploadChats.remove(chat, reportEpoch)
+                    val target = actionTargets[chat]?.takeIf { it.account == reportOwner && it.epoch == reportEpoch }
+                    if (target != null && listOf(GhostActivity.Uploading, GhostActivity.UploadingRecording).any {
+                            actionPolicy(TelegramIds.account(reportOwner), target.peer, it)
+                        }) possibleUploadAnnouncements[chat] = reportEpoch
+                }
                 withTimeoutOrNull(1_500) { syncUploadPolicy(reportOwner, reportEpoch) }
             }
         }
         guardPrivacyReport(payload,reportOwner,reportEpoch)?.let {return it}
+        if (type == "openMessageContent" && (!presenceForeground || connection.value != ProfileConnection.Ready))
+            return request("error", "code" to 503)
         if((type=="openStory" || type=="closeStory" || type=="openMessageContent") && (reportOwner!=messagingAccount || reportEpoch!=sessionEpoch))
             throw com.vector.core.messaging.MessagingException(com.vector.core.messaging.MessagingFailure.Unavailable,com.vector.core.provider.ProviderError.AccountUnavailable,false)
-        if(type=="setOption" && payload.optString("name")=="online" && payload.optJSONObject("value")?.optBoolean("value")==true) {
+        val onlineValue = payload.optJSONObject("value")
+        if(type=="setOption" && payload.optString("name")=="online" &&
+            com.vector.messenger.telegram.provider.telegramEnablesOnline(onlineValue?.optString("@type"), onlineValue?.optBoolean("value") == true)) {
             val owner=messagingAccount
-            if(owner==0L || !onlinePolicy(TelegramIds.account(owner)))return request("ok","@default_online_suppressed" to true)
+            if(owner==0L || !presenceForeground || !onlinePolicy(TelegramIds.account(owner)))return request("ok","@default_online_suppressed" to true)
         }
         if (!telegramMayReportRead(type, readOrigin) {
                 val owner = messagingAccount
@@ -553,7 +729,8 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
             val owner = messagingAccount
             val epoch = sessionEpoch
             val target = actionTargets[payload.optLong("chat_id")]?.takeIf { it.account == owner && it.epoch == epoch }
-            if (owner == 0L || !actionPolicy(AccountId(TelegramIds.provider, owner.toString()), target?.peer ?: -1L, activity) ||
+            if (!presenceForeground || connection.value != ProfileConnection.Ready || owner == 0L ||
+                !actionPolicy(AccountId(TelegramIds.provider, owner.toString()), target?.peer ?: -1L, activity) ||
                 owner != messagingAccount || epoch != sessionEpoch) return request("ok", "@default_suppressed" to true)
         }
         currentCoroutineContext().ensureActive()
@@ -569,7 +746,9 @@ class TdlibClientManager(private val context: Context, private val scope: Corout
         var accepted=false
         return try {
             JsonClient.send(expectedClient, payload.put("@extra", id).toString())
-            withTimeout(45_000) { deferred.await() }.also {accepted=it.optString("@type")!="error"}
+            withTimeout(45_000) { deferred.await() }.also {
+                accepted = it.optString("@type") != "error"
+            }
         } finally {
             pending.remove(id)
             if(openedStory!=null && !accepted)scope.launch(Dispatchers.IO) {

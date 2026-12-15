@@ -111,11 +111,15 @@ fun telegramGhostActivity(requestType: String, action: String?): GhostActivity? 
 
 /** Format consumed by the pinned TDLib upload timer: default bit and inverted chat IDs,
  * first for files, then for voice and video. IDs are Telegram chat IDs, not user IDs. */
-fun telegramNativeUploadPolicy(chats: Map<Long, Long>, allows: (Long, GhostActivity) -> Boolean): String {
+fun telegramNativeUploadPolicy(chats: Map<Long, Long>, quietChats: Set<Long> = emptySet(),
+    allows: (Long, GhostActivity) -> Boolean): String {
     fun rule(action: GhostActivity): String {
         val defaultHidden = !allows(0, action)
-        return chats.entries.asSequence().filter { (_, peer) -> !allows(peer, action) != defaultHidden }
-            .map { it.key }.sorted().joinToString(",", prefix = if (defaultHidden) "1," else "0,", postfix = ",")
+        val exceptions = chats.entries.asSequence().filter { (chat, peer) ->
+            (chat in quietChats || !allows(peer, action)) != defaultHidden
+        }.map { it.key }.toSet()
+        val all = if (defaultHidden) exceptions else exceptions + quietChats
+        return all.sorted().joinToString(",", prefix = if (defaultHidden) "1," else "0,", postfix = ",")
     }
     val rules = "${rule(GhostActivity.Uploading)};${rule(GhostActivity.UploadingRecording)}"
     return rules.takeIf { it.length <= 65_536 } ?: "1"

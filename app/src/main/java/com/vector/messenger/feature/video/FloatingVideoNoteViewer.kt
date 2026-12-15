@@ -164,6 +164,9 @@ private fun FloatingCircleContent(item: MediaItem, media: MediaViewModel, player
     val settings = LocalAppearance.current
     val haptic = LocalHapticFeedback.current
     val active = playback.key == key
+    LaunchedEffect(key, active && playback.playing) {
+        if (active && playback.playing) media.reportOpened(item)
+    }
     val position = if (active) playback.position else 0L
     val duration = if (active && playback.duration > 0) playback.duration else item.media.duration * 1000L
     Box(Modifier.size(diameter)) {

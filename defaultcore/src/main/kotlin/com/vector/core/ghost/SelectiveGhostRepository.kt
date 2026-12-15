@@ -82,8 +82,17 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
         }
         client.installOnlinePolicy {identity ->
             val state=mutable.value
-            identity==account && state.initialized && !requested().managed &&
-                state.saved.journal.applied==null && state.saved.journal.pending==null
+            if (identity != account || !state.initialized) false else {
+                val desired = requested()
+                val applied = state.saved.journal.applied
+                val previous = journalRequest(state.saved.journal)
+                when {
+                    !desired.managed -> state.saved.journal.pending == null && (applied == null || !previous.restrictAll)
+                    // This is an account-wide signal. A per-contact exception only changes provider rules.
+                    desired.restrictAll -> false
+                    else -> state.confirmed && state.requestedOnline == desired
+                }
+            }
         }
         client.installActionPolicy { identity, peer, action ->
             val current = mutable.value
@@ -128,6 +137,28 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                                 }
                             } }
                         }
+                        launch(start = CoroutineStart.UNDISPATCHED) {
+                            client.reconnects.conflate().collect {
+                                state.first { !it.busy }
+                                operation(requireInitialized = false, kind = GhostOperation.Loading) {
+                                    if (!state.value.initialized) initialize()
+                                    else {
+                                        client.refreshActivityPolicy()
+                                        if (quietFailed) { quietAttempted = false; quietFailed = false }
+                                        if (PrivacyCapability.LastSeenAndOnline in client.privacyCapabilities) {
+                                            mutable.update { it.copy(confirmed = false) }
+                                            readRules()
+                                            reconcilePending(requireNotNull(account))
+                                            syncGlobalOnline()
+                                        }
+                                        if (!state.value.contactsLoaded) {
+                                            val contacts = clientContacts()
+                                            mutable.update { it.copy(contacts = contacts, contactsLoaded = true) }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         initialize()
                         launch { policies.settings.collect { client.refreshActivityPolicy(); if (!mutable.value.busy) reconcileDisplay() } }
                         awaitCancellation()
@@ -148,7 +179,8 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             }
             policies.prepare(id)
             currentCoroutineContext().ensureActive()
-            mutable.update { it.copy(saved = saved, initialized = true) }
+            mutable.update { it.copy(saved = saved, initialized = true, accountId = id,
+                globalEnabled = policies.settings.value[GhostPolicyScope.Global]?.master) }
             client.refreshActivityPolicy()
             try { val contacts = clientContacts(); mutable.update { it.copy(contacts = contacts, contactsLoaded = true) } }
             catch (cancelled: CancellationException) { throw cancelled }
@@ -226,6 +258,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             rules!=null && client.statusRulesMatch(journal.applied ?: rules,rules,requested)
         mutable.value = state.copy(serverLoaded = rules != null, conflict = conflict, suppressedActivity = activity,
             requestedOnline=requested,confirmedRules=rules,accountId=identity,
+            configuredSuppression = if (identity == null) emptySet() else client.privacyCapabilities.filterTo(mutableSetOf()) { policies.configured(identity, it) },
             scopePolicies = scopePolicies, contactPolicies = contactPolicies, accountSuppression = accountSuppression,
             globalEnabled = global?.master, readMode = global?.readMode ?: GhostReadMode.AfterSending,
             onlineOverrides=policies.settings.value.mapValues {it.value.policy.online},onlineStatus=when {
@@ -244,6 +277,7 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
                     VisibilityDecision.Unknown -> CapabilityStatus.Unsupported
                 }
             })
+        client.refreshPresence()
         if (identity != null && supported && state.initialized && requested.managed && !quietAttempted) {
             val started = generation
             quietAttempted = true
@@ -287,6 +321,8 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
     override fun enabled(value: Boolean) = operation { persist(mutable.value.saved.copy(enabled = value)) }
     override fun globalEnabled(value: Boolean) = operation {
         policies.setMaster(value)
+        mutable.update { it.copy(globalEnabled = value, confirmed = false) }
+        client.refreshActivityPolicy()
         syncGlobalOnline()
     }
     override fun readMode(mode: GhostReadMode) = operation { policies.setReadMode(mode) }
@@ -364,7 +400,11 @@ class SelectiveGhostRepository(authentication: AuthenticationRepository, private
             try { val contacts = clientContacts(); mutable.update { it.copy(contacts = contacts, contactsLoaded = true) } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { mutable.update { it.copy(error = "Failed to refresh contacts; privacy rules are checked separately.") } }
-            if (PrivacyCapability.LastSeenAndOnline in client.privacyCapabilities) { readRules(); reconcilePending(account!!) }
+            if (PrivacyCapability.LastSeenAndOnline in client.privacyCapabilities) {
+                readRules()
+                reconcilePending(requireNotNull(account))
+                syncGlobalOnline()
+            }
         }
     }
     private suspend fun reconcilePending(id: AccountId) {

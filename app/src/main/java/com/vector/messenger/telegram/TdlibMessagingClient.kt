@@ -346,15 +346,22 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
     override suspend fun closeChat(chatId: Long) {
         val owner = account()
         val epoch = manager.expressionEpoch
-        nativeDialogs.withLock {
-            if (owner == 0L || owner != manager.messagingAccount || epoch != manager.expressionEpoch) return@withLock
-            synchronizeNativeDialogs(owner, epoch)
-            // TDLib can flush earlier accepted reads on close. A private visit has no native open to balance.
-            if (openedChats.remove(chatId)) call(request("closeChat", "chat_id" to chatId), owner)
+        try {
+            nativeDialogs.withLock {
+                if (owner == 0L || owner != manager.messagingAccount || epoch != manager.expressionEpoch) return@withLock
+                synchronizeNativeDialogs(owner, epoch)
+                // TDLib can flush earlier accepted reads on close. A private visit has no native open to balance.
+                if (openedChats.remove(chatId)) call(request("closeChat", "chat_id" to chatId), owner)
+            }
+        } finally {
+            if (owner > 0 && epoch == manager.expressionEpoch) manager.conversationExited(owner, chatId)
         }
     }
 
-    override suspend fun view(chatId: Long, ids: List<Long>) {
+    override val readPolicyChanges = manager.readPolicyRevision.asStateFlow()
+    override suspend fun view(chatId: Long, ids: List<Long>) { reportViewportRead(chatId, ids) }
+
+    override suspend fun reportViewportRead(chatId: Long, ids: List<Long>): Boolean {
         val owner = account()
         val epoch = manager.expressionEpoch
         val opened = nativeDialogs.withLock {
@@ -362,8 +369,10 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
             synchronizeNativeDialogs(owner, epoch)
             ensureNativeChatOpen(chatId, owner)
         }
-        if (opened && epoch == manager.expressionEpoch) call(request("viewMessages", "chat_id" to chatId,
+        if (!opened || epoch != manager.expressionEpoch) return false
+        val result = call(request("viewMessages", "chat_id" to chatId,
             "message_ids" to JSONArray(ids), "source" to request("messageSourceChatHistory"), "force_read" to false), owner)
+        return !result.optBoolean("@default_read_suppressed")
     }
     override suspend fun reportReadInteraction(chatId: Long, id: Long, origin: com.vector.core.ghost.ReadReportOrigin): Boolean {
         val owner = account()

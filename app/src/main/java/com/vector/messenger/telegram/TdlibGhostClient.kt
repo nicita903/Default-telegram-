@@ -73,7 +73,14 @@ class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
         check(result.optString("@type") != "error") { "Telegram privacy request failed" }
         return result
     }
-    override suspend fun accountId() = call(request("getMe")).getLong("id")
+    override val reconnects = manager.connection.drop(1)
+        .filter { it == com.vector.core.profile.ProfileConnection.Ready }.map { Unit }
+
+    override suspend fun accountId(): Long {
+        // Authorization can precede the first profile update. The profile request bootstraps
+        // the owner, whereas scoped messaging requests already require an established owner.
+        return manager.coreAccount.value ?: manager.getMe().id.also { check(it == manager.messagingAccount) }
+    }
     override suspend fun contacts(): List<GhostContact> = withContext(Dispatchers.IO) {
         val owner = manager.messagingAccount
         val users = call(request("getContacts"), owner).getJSONArray("user_ids")
@@ -102,12 +109,13 @@ class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
     override fun statusRulesMatch(expected:List<PrivacyRule>,actual:List<PrivacyRule>,request:OnlinePrivacyRequest)=telegramStatusRulesMatch(expected,actual,request)
     override fun installOnlinePolicy(policy:(AccountId)->Boolean)=manager.installOnlinePolicy(policy)
     override suspend fun quietOnline(account:AccountId) {
-        call(request("setOption","name" to "online","value" to request("optionValueBoolean","value" to false)),owner(account))
+        if (owner(account) == manager.messagingAccount) manager.refreshPresence()
     }
+    override fun refreshPresence() = manager.refreshPresence()
     override fun installActionPolicy(policy: (AccountId, Long, GhostActivity) -> Boolean) = manager.installChatActionPolicy(policy)
     override fun installReadPolicy(policy: (AccountId, Long) -> Boolean) = manager.installReadReportingPolicy(policy)
     override fun installReadInteractionPolicy(policy: (AccountId, Long, ReadReportOrigin) -> Boolean) = manager.installReadInteractionPolicy(policy)
-    override fun refreshActivityPolicy() = manager.refreshUploadPolicy()
+    override fun refreshActivityPolicy() = manager.refreshGhostActivity()
     override fun installReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision)=manager.installPrivacyReportPolicy(policy)
     override suspend fun chatAction(account: AccountId, chatId: Long, action: GhostActivity): Boolean {
         if (account.providerId != providerId) return false
@@ -120,8 +128,6 @@ class TdlibGhostClient(private val manager: TdlibClientManager) : GhostClient {
             GhostActivity.Cancel -> "chatActionCancel"
             GhostActivity.Uploading, GhostActivity.UploadingRecording -> return false // Upload hints need the file type and progress.
         }
-        if (action != GhostActivity.Cancel && !manager.hasActionTarget(chatId)) call(request("getChat", "chat_id" to chatId), owner)
-        val result = call(request("sendChatAction", "chat_id" to chatId, "topic_id" to null, "business_connection_id" to "", "action" to request(type)), owner)
-        return !result.optBoolean("@default_suppressed")
+        return manager.broadcastGhostActivity(owner, chatId, action, type)
     }
 }

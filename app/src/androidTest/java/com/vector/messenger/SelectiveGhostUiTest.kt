@@ -1,7 +1,7 @@
 package com.vector.messenger
 
 import androidx.compose.runtime.*
-import androidx.compose.ui.semantics.SemanticsActions
+import com.vector.messenger.feature.GhostShortcut
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.vector.core.ghost.*
@@ -36,7 +36,7 @@ class SelectiveGhostUiTest {
             CompositionLocalProvider(LocalAppearance provides AppearanceSettings(theme = theme, reducedMotion = true)) {
                 DefaultTheme {
                     SelectiveGhostScreen(state.value,
-                        enabled = { state.value = state.value.copy(saved = state.value.saved.copy(enabled = it)) },
+                        enabled = { state.value = state.value.copy(globalEnabled = it) },
                         selectContacts = { ids ->
                             selection(ids)
                             state.value = state.value.copy(saved = state.value.saved.copy(contacts =
@@ -54,12 +54,29 @@ class SelectiveGhostUiTest {
         compose.onNodeWithTag("privacy_scroll").performScrollToNode(hasText(text))
     }
 
+    @Test fun shortcutHoldDoesNotToggle() {
+        var active by mutableStateOf(false)
+        var opens = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalAppearance provides AppearanceSettings(haptics = false)) {
+                DefaultTheme { GhostShortcut(active, true, { active = !active }, { opens++ }) }
+            }
+        }
+        val shortcut = compose.onNodeWithTag("ghost_shortcut")
+        shortcut.performTouchInput { longClick() }
+        shortcut.assertIsOff()
+        shortcut.performTouchInput { click() }
+        shortcut.assertIsOn()
+        compose.runOnIdle { assertEquals(1, opens) }
+    }
+
     @Test fun pickerSearchesRealContactRowsAndConfirmsBothSelectionsTogether() {
         val state = mutableStateOf(initial)
         var confirmed = emptySet<Long>()
         screen(state, AppTheme.White, selection = { confirmed = it })
         compose.onNodeWithText("Ghost Mode").performClick().assertIsOn()
-        scrollTo("Select contacts")
+        scrollTo("Contact exceptions")
+        compose.onNodeWithText("Contact exceptions").performClick()
         compose.onNodeWithText("Select contacts").performClick()
         val search = compose.onNodeWithContentDescription("Search contacts")
         search.performTextInput("fixture_a")
@@ -88,23 +105,24 @@ class SelectiveGhostUiTest {
                 saved = state.value.saved.copy(contacts = mapOf(id to legacy.copy(
                     inheritedActivity = if (value == null) setOf(feature) else emptySet()))))
         }, online = { _, value -> online += value })
+        scrollTo("Contact exceptions")
+        compose.onNodeWithText("Contact exceptions").performClick()
         scrollTo("Fixture A")
         compose.onNodeWithText("Fixture A").performClick()
         val policyList = compose.onNodeWithTag("ghost_contact_policies")
-        policyList.performScrollToNode(hasText("Typing"))
-        for (choice in listOf("Inherit", "Allow", "Hide")) {
-            compose.onNode(hasText(choice) and hasAnyAncestor(hasTestTag("ghost_policy_Typing")))
-                .performSemanticsAction(SemanticsActions.OnClick)
-        }
+        policyList.performScrollToNode(hasText("Hide typing"))
+        compose.onNodeWithText("Hide typing").assertIsOn().performClick()
+        compose.onNodeWithText("Hide typing").assertIsOff().performClick()
         compose.runOnIdle {
-            assertEquals(listOf(null, false, true), choices.map { it.third })
+            assertEquals(listOf(false, true), choices.map { it.third })
             assertTrue(choices.all { it.first == 10L && it.second == PrivacyCapability.Typing })
             assertTrue(online.isEmpty())
         }
-        policyList.performScrollToNode(hasText("Story views"))
+        policyList.performScrollToNode(hasText("Hide story views"))
         compose.onNode(hasText("Remote behavior unverified") and hasAnyAncestor(hasTestTag("ghost_policy_StoryViewReporting"))).assertIsDisplayed()
-        compose.onNodeWithText("Media consumption").assertDoesNotExist()
+        compose.onNodeWithText("Hide media consumption").assertDoesNotExist()
         compose.onNodeWithText("Done").performClick()
+        compose.onNodeWithText("Back to Ghost Mode").performClick()
         scrollTo("Apply privacy changes")
         compose.onNodeWithText("Apply privacy changes").assertIsEnabled()
     }

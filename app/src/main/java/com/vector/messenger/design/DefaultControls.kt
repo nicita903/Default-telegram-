@@ -39,6 +39,7 @@ import com.vector.messenger.feature.LocalAppearance
 fun DefaultIconControl(
     icon: ImageVector, description: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, enabled: Boolean = true, emphasized: Boolean = false, quiet: Boolean = false,
+    onLongClick: (() -> Unit)? = null,
     iconContent: (@Composable (androidx.compose.ui.graphics.Color) -> Unit)? = null,
 ) {
     val colors = DefaultDesign.colors
@@ -55,7 +56,11 @@ fun DefaultIconControl(
         // deferred-color benefit is retained for normal filled controls.
         .then(if (quiet) Modifier.background(fill.value) else Modifier.drawBehind { drawRect(fill.value) })
         .border(1.dp, if (focused) ink else Color.Transparent, DefaultDesign.controlShape)
-        .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick), contentAlignment = Alignment.Center) {
+        .then(if (onLongClick == null) Modifier.clickable(interactionSource = interaction, indication = null,
+            enabled = enabled, role = Role.Button, onClick = onClick)
+        else Modifier.combinedClickable(interactionSource = interaction, indication = null, enabled = enabled,
+            role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = settings.haptics)),
+        contentAlignment = Alignment.Center) {
         val tint = if (!enabled) colors.secondary.copy(alpha = .5f) else if (emphasized) colors.onAccent else colors.text
         if (iconContent == null) Icon(icon, description, Modifier.size(21.dp), tint = tint)
         else Box(Modifier.size(21.dp).semantics { contentDescription = description }) { iconContent(tint) }

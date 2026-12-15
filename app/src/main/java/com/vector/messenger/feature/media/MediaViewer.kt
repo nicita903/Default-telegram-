@@ -60,6 +60,11 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
     }
     val canExport = item.exportAllowed && (loadActions == null || actions?.canExport == true)
     val gallery = item.media.kind in listOf(MediaKind.Photo, MediaKind.Video)
+    val readyToView = file?.let { it.complete && it.path != null } == true ||
+        item.media.kind == MediaKind.Photo && item.media.thumbnail?.id?.let { state.files[it]?.path } != null
+    LaunchedEffect(currentId, state.session, readyToView) {
+        if (readyToView && item.media.kind in listOf(MediaKind.Photo, MediaKind.Video, MediaKind.Animation)) viewModel.reportOpened(item)
+    }
     val failed = state.downloads.any { it.item.media.file.id == item.media.file.id && it.phase == DownloadPhase.Failed }
     fun share() { sharing = true }
     fun save() = viewModel.saveGallery(context, item)

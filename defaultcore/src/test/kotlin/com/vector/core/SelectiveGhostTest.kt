@@ -14,6 +14,24 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SelectiveGhostTest {
+    @Test fun confirmedContactExceptionCannotEnableTheAccountWideOptionWhileGlobalHideIsActive() = runTest {
+        val auth = Auth(); val client = Client(allow)
+        client.planner = { _, request ->
+            listOf(PrivacyRule.AllowUsers(request.allowedUsers),
+                PrivacyRule.Other("""{"@type":"userPrivacySettingRuleRestrictAll"}""", predicate = PrivacyPredicate.DenyAll))
+        }
+        val repo = SelectiveGhostRepository(auth, client, Store(), DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent(); repo.select(10); runCurrent()
+        repo.onlinePolicy(GhostPolicyScope.Global, true); runCurrent()
+        repo.onlineContact(10, false); runCurrent()
+        repo.applyPrivacy(); runCurrent()
+        assertTrue(repo.state.value.confirmed)
+        assertEquals(VisibilityDecision.Allowed, visibilityDecision(client.rules(), 10))
+        assertEquals(VisibilityDecision.Restricted, visibilityDecision(client.rules(), 11))
+        val writes = client.setCalls
+        repeat(4) { assertFalse(client.onlinePolicy(AccountId(client.providerId, "1"))) }
+        assertEquals(writes, client.setCalls)
+    }
     @Test fun globalMasterAppliesWithoutContactsAndSurvivesAccountSwitchAndRestart() = runTest {
         val auth = Auth(); val store = Store(); val client = Client(allow)
         val first = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
@@ -33,6 +51,28 @@ class SelectiveGhostTest {
         val account = AccountId(client.providerId, "2")
         restarted.prepare(account)
         assertTrue(restarted.allows(account, null, GhostActivity.Uploading, client.privacyCapabilities))
+    }
+
+    @Test fun reconnectRestoresLocalPolicyAndRetriesRulesWithoutPublishingActivity() = runTest {
+        val auth = Auth(); val store = Store(); val client = Client(allow)
+        GhostPolicies(store).setMaster(true)
+        store.fail = true
+        val repo = SelectiveGhostRepository(auth, client, store, DemoGhostRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        assertFalse(repo.state.value.initialized)
+        assertFalse(client.actionPolicy(10, GhostActivity.Typing))
+        store.fail = false; client.failRules = true
+        client.reconnects.emit(Unit); runCurrent()
+        assertEquals(true, repo.state.value.globalEnabled)
+        assertFalse(client.actionPolicy(10, GhostActivity.Typing))
+        assertFalse(repo.state.value.confirmed)
+        client.failRules = false
+        client.reconnects.emit(Unit); runCurrent()
+        assertTrue(repo.state.value.confirmed)
+        assertEquals(0, client.setCalls)
+        repo.globalEnabled(false); runCurrent()
+        assertTrue(PrivacyCapability.Typing in repo.state.value.configuredSuppression)
+        assertTrue(client.actionPolicy(10, GhostActivity.Typing))
     }
 
     @Test fun readModesNeverAllowViewportReportingAndKeepExplicitReadAvailable() = runTest {
@@ -168,6 +208,7 @@ class SelectiveGhostTest {
         override suspend fun save(scope: GhostPolicyScope, record: GhostPolicyRecord) { scopeWrites++; scoped[scope] = record; scopeCommitGate?.await() }
     }
     private class Client(initial: List<PrivacyRule>) : GhostClient {
+        override val reconnects = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         override val providerId = ProviderId("fixture")
         var onlineSupported=true
         var reportsSupported=false

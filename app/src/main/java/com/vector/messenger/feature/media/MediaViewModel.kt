@@ -25,9 +25,11 @@ internal fun documentTransfer(file: MediaFile, phase: DownloadPhase? = null) = D
 
 @HiltViewModel
 class MediaViewModel internal constructor(private val repository: MediaRepository,
-    private val automaticAllowed: suspend (MediaItem) -> Boolean = { false }, val sharing: com.vector.messenger.telegram.MediaSharing? = null) : ViewModel() {
+    private val automaticAllowed: suspend (MediaItem) -> Boolean = { false }, val sharing: com.vector.messenger.telegram.MediaSharing? = null,
+    private val telegram: com.vector.messenger.telegram.TdlibClientManager? = null) : ViewModel() {
     @Inject constructor(repository: MediaRepository, telegramSettings: com.vector.messenger.feature.TelegramSettingsRepository,
-        @dagger.hilt.android.qualifiers.ApplicationContext appContext: Context, sharing: com.vector.messenger.telegram.MediaSharing) : this(repository, { telegramSettings.allowAutomatic(it, appContext) }, sharing)
+        @dagger.hilt.android.qualifiers.ApplicationContext appContext: Context, sharing: com.vector.messenger.telegram.MediaSharing,
+        telegram: com.vector.messenger.telegram.TdlibClientManager) : this(repository, { telegramSettings.allowAutomatic(it, appContext) }, sharing, telegram)
     val state = repository.state
     private val errorState = MutableStateFlow<String?>(null)
     val error = errorState.asStateFlow()
@@ -48,6 +50,9 @@ class MediaViewModel internal constructor(private val repository: MediaRepositor
         }.distinctUntilChanged()) } finally { release() }
     }
     fun download(item: MediaItem) { errorState.value = null; repository.request(item) }
+    internal suspend fun reportOpened(item: MediaItem) {
+        if (state.value.authenticated) telegram?.reportContentOpened(item.chatId, item.messageId)
+    }
     internal fun observeDocument(item: MediaItem): Flow<DocumentTransfer> = flow {
         val id = item.media.file.id
         val release = repository.retainFiles(listOf(id))

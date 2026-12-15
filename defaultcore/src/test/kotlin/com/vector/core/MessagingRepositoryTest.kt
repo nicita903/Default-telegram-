@@ -13,6 +13,22 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessagingRepositoryTest {
+    @Test fun changingReadPolicyRetriesOnlyTheCurrentViewport() = runTest {
+        val auth = Auth()
+        val client = Client().apply { pages[0] = listOf(message(10), message(20)); suppressViews = true }
+        val repo = SessionChatRepository(auth, client, DemoChatRepository(), backgroundScope)
+        auth.ready(true); runCurrent()
+        client.event(ChatUpdate.Snapshot(chat().let { it.copy(chat = it.chat.copy(unread = 0)) })); runCurrent()
+        repo.openConversation(-100); runCurrent()
+        repo.viewMessages(-100, listOf(10)); runCurrent()
+        repo.viewMessages(-100, listOf(20)); runCurrent()
+        assertTrue(client.reportedViewport.isEmpty())
+        client.suppressViews = false; client.readPolicyChanges.value++; runCurrent()
+        assertEquals(listOf(20L), client.reportedViewport)
+        repo.closeConversation(-100); runCurrent()
+        client.readPolicyChanges.value++; runCurrent()
+        assertEquals(listOf(20L), client.reportedViewport)
+    }
     @Test fun channelMetadataUpdatesKeepMessageIdentityAndNeverReportReads() = runTest {
         val auth = Auth()
         val poll = MessagePoll(40, "Choose", listOf(MessagePollOption("One", false, 0)), null, false, true)
@@ -122,6 +138,14 @@ class MessagingRepositoryTest {
         var sendGate: CompletableDeferred<Unit>? = null
         var viewGate: CompletableDeferred<Unit>? = null
         var suppressViews = false
+        override val readPolicyChanges = MutableStateFlow(0L)
+        val reportedViewport = mutableListOf<Long>()
+        override suspend fun reportViewportRead(chatId: Long, ids: List<Long>): Boolean {
+            if (suppressViews) return false
+            view(chatId, ids)
+            reportedViewport += ids
+            return true
+        }
         var failure = false
         var sent = message(1000, Delivery.Sending)
         override suspend fun loadChats(archived: Boolean, limit: Int): Boolean { calls += "load:$archived"; return false }

@@ -42,8 +42,12 @@ class MainActivity : ComponentActivity() {
     @javax.inject.Inject lateinit var sounds: com.vector.messenger.sound.DefaultSounds
     @javax.inject.Inject lateinit var notifications: com.vector.messenger.notifications.TelegramNotifications
     @javax.inject.Inject lateinit var appLock: com.vector.messenger.feature.AppPasscode
-    override fun onStart() { super.onStart(); appLock.foreground(); notifications.foreground = true; sounds.foreground(true) }
-    override fun onStop() { preferences.personalization.flush(); if (!isChangingConfigurations) appLock.background(); notifications.foreground = false; sounds.foreground(false); frameMetrics?.report(); super.onStop() }
+    @javax.inject.Inject lateinit var telegram: com.vector.messenger.telegram.TdlibClientManager
+    override fun onStart() { super.onStart(); telegram.setPresenceForeground(true); appLock.foreground(); notifications.foreground = true; sounds.foreground(true) }
+    override fun onStop() { preferences.personalization.flush(); if (!isChangingConfigurations) {
+        appLock.background()
+        telegram.setPresenceForeground(false)
+    }; notifications.foreground = false; sounds.foreground(false); frameMetrics?.report(); super.onStop() }
     private val chats: ChatsViewModel by viewModels()
     private val preferences: PreferencesViewModel by viewModels()
     private val authentication: AuthenticationViewModel by viewModels()

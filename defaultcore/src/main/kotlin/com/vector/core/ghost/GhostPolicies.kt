@@ -136,6 +136,14 @@ class GhostPolicies(private val store: GhostPolicyStore) {
             current[GhostPolicyScope.Provider(account.providerId)], current[GhostPolicyScope.Global])
     }
 
+    /** Saved switch positions, even while the master is paused. */
+    internal fun configured(account: AccountId, feature: PrivacyCapability): Boolean {
+        val current = records.value
+        return resolve(feature, null, null, current[GhostPolicyScope.Account(account)],
+            current[GhostPolicyScope.Provider(account.providerId)],
+            (current[GhostPolicyScope.Global] ?: GhostPolicyRecord()).copy(master = true))
+    }
+
     private fun resolve(feature: PrivacyCapability, contact: CoreUserId?, inheritedContactOverride: Boolean?,
         accountRecord: GhostPolicyRecord?, providerRecord: GhostPolicyRecord?, globalRecord: GhostPolicyRecord?): Boolean {
         if (globalRecord?.master == false) return false

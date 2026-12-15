@@ -165,6 +165,9 @@ fun VideoNoteMessage(item: MediaItem, media: MediaViewModel, visible: Boolean, a
         if (item.media.file.complete) media.preview(item)
     }
     if (!previewOnly) {
+    LaunchedEffect(key, playback.playing, playback.automatic) {
+        if (playback.playing && !playback.automatic) media.reportOpened(item)
+    }
     LaunchedEffect(visible, autoCandidate, autoplay, reduced, path, pendingPlay, viewerOpen) {
         if (viewerOpen) { pendingPlay = false; vm.playback.stop(key) }
         else if (!visible) { pendingPlay = false; vm.playback.stop(key) }

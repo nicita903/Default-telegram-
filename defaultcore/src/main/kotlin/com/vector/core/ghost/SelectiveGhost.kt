@@ -77,6 +77,7 @@ data class GhostState(val authenticated: Boolean = false, val initialized: Boole
     val capabilitySupport:Map<PrivacyCapability,PrivacySupport> = emptyMap(),
     val scopePolicies: Map<GhostPolicyScope, GhostPolicy> = emptyMap(),
     val contactPolicies: Map<Long, GhostPolicy> = emptyMap(),
+    val configuredSuppression: Set<PrivacyCapability> = emptySet(),
     val accountSuppression: Set<PrivacyCapability> = emptySet(),
     val globalEnabled: Boolean? = null, val readMode: GhostReadMode = GhostReadMode.AfterSending) {
     override fun toString() = "GhostState(authenticated=$authenticated, initialized=$initialized, busy=$busy, confirmed=$confirmed, conflict=$conflict)"
@@ -113,6 +114,7 @@ interface GhostClient {
     val privacyCapabilities: Set<PrivacyCapability>
     val capabilitySupport:Map<PrivacyCapability,PrivacySupport> get()=PrivacyCapability.entries.associateWith {if(it in privacyCapabilities)PrivacySupport.Supported else PrivacySupport.Unsupported}
     val events: Flow<GhostEvent>
+    val reconnects: Flow<Unit> get() = kotlinx.coroutines.flow.emptyFlow()
     suspend fun accountId(): Long
     suspend fun contacts(): List<GhostContact>
     suspend fun rules(): List<PrivacyRule>
@@ -135,6 +137,7 @@ interface GhostClient {
     fun installReadPolicy(policy: (AccountId, Long) -> Boolean) {}
     fun installReadInteractionPolicy(policy: (AccountId, Long, ReadReportOrigin) -> Boolean) {}
     fun refreshActivityPolicy() {}
+    fun refreshPresence() {}
     /** Target is an opaque provider identifier, not content. Protected/ephemeral requests
      * must be blocked rather than silently bypassing their required reporting semantics. */
     fun installReportPolicy(policy:suspend (AccountId,Long,PrivacyCapability,String,Boolean)->PrivacyReportDecision) {}
