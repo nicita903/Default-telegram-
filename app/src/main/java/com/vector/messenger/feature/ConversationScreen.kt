@@ -6,8 +6,6 @@ import androidx.core.net.toUri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
@@ -70,9 +68,6 @@ import com.vector.messenger.telegram.channelPinned
 import com.vector.messenger.telegram.channelSearch
 import com.vector.messenger.telegram.mapTelegramChat
 import com.vector.messenger.telegram.voteInChannelPoll
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Star
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -620,7 +615,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         pinnedPost?.let { post ->
             Box(Modifier.align(Alignment.TopCenter).padding(top = headerInset).height(42.dp)
                 .fillMaxWidth().padding(horizontal = 12.dp).excludeModuleGestures().testTag("channel_pinned_post")) {
-                ComposerControl(Icons.Default.Star, "Open pinned post", { autoScroll.jumpToRemote(post.id) },
+                ComposerControl(MaterialSymbols.Star, "Open pinned post", { autoScroll.jumpToRemote(post.id) },
                     enabled = !selection.active, label = "Pinned post", inset = { 0.dp })
             }
         }
@@ -648,7 +643,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 (fileError ?: channel?.notice)?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = colors.secondary,
                     style = MaterialTheme.typography.labelSmall) }
                 Box(Modifier.fillMaxWidth().height(54.dp).padding(horizontal = 12.dp)) {
-                    ComposerControl(if (joined) Icons.Default.Notifications else Icons.Default.Add, label, {
+                    ComposerControl(if (joined) MaterialSymbols.Notifications else MaterialSymbols.Add, label, {
                         scope.launch {
                             channelBusy = true
                             try {

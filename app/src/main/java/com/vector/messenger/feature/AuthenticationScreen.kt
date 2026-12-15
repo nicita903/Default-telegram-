@@ -1,13 +1,13 @@
 package com.vector.messenger.feature
 
+import com.vector.messenger.design.MaterialSymbols
+
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -59,7 +59,7 @@ internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Uni
     Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Telegram account", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-            DefaultIconControl(Icons.Default.Close, "Close account", { input = ""; onClose() }, quiet = true)
+            DefaultIconControl(MaterialSymbols.Close, "Close account", { input = ""; onClose() }, quiet = true)
         }
         when (step) {
             AuthStep.Starting -> { CircularProgressIndicator(Modifier.size(28.dp)); Text("Restoring your Telegram session…") }

@@ -4,8 +4,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -61,7 +59,7 @@ internal fun SelectionToolbar(enabled:Boolean,forward:Boolean,onForward:()->Unit
     Row(Modifier.fillMaxWidth().padding(horizontal=8.dp,vertical=6.dp).clip(RoundedCornerShape(24.dp))
         .background(if(LocalAppearance.current.amoledBlack)colors.panel else colors.panel.copy(alpha=.88f)),verticalAlignment=Alignment.CenterVertically) {
         if(forward)DefaultAction("Forward",onForward,Modifier.weight(1f),icon=VectorIcons.Forward,enabled=enabled,compact=false)
-        DefaultAction("Delete",onDelete,Modifier.weight(1f),icon=Icons.Default.Delete,destructive=true,enabled=enabled,compact=false)
+        DefaultAction("Delete",onDelete,Modifier.weight(1f),icon=MaterialSymbols.Delete,destructive=true,enabled=enabled,compact=false)
     }
     }
 }

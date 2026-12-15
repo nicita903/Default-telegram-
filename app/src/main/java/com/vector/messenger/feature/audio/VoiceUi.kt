@@ -10,8 +10,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -116,7 +114,7 @@ fun FloatingAudioPlayer(onOpen: (Long) -> Unit) {
             LinearProgressIndicator(progress = { if (state.duration > 0) state.position.toFloat() / state.duration else 0f }, Modifier.fillMaxWidth(), color = DefaultDesign.colors.accent)
         }
         DefaultAction(if (state.phase == AudioPhase.Playing) "Pause" else if (state.phase == AudioPhase.Loading) "Stop loading" else "Play", { vm.toggle(item) }, compact = true)
-        DefaultIconControl(Icons.Default.Close, "Stop audio", vm::stop, quiet = true)
+        DefaultIconControl(MaterialSymbols.Close, "Stop audio", vm::stop, quiet = true)
     }
 }
 

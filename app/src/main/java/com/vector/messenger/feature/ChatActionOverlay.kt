@@ -1,9 +1,6 @@
 package com.vector.messenger.feature
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -73,9 +70,9 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
         data?.let { d ->
             if(d.deletable) {
                 MenuAction("Clear history",VectorIcons.Refresh,true,!working) { confirm="clear" }
-                MenuAction("Delete conversation",Icons.Default.Delete,true,!working) { confirm="delete" }
+                MenuAction("Delete conversation",MaterialSymbols.Delete,true,!working) { confirm="delete" }
             }
-            if(d.canLeave)MenuAction("Leave conversation",Icons.AutoMirrored.Filled.ArrowBack,true,!working) { confirm="leave" }
+            if(d.canLeave)MenuAction("Leave conversation",MaterialSymbols.ArrowBack,true,!working) { confirm="leave" }
             if (d.canJoin) MenuAction(if (chat.kind == com.vector.core.ChatKind.Channel) "Join channel" else "Join group",
                 VectorIcons.PersonPlus, enabled = !working && notice == null) { act("join") }
             if(d.user!=null)MenuAction(if(d.blocked)"Unblock" else "Block",SettingsIcons.Lock,enabled=!working) { if(d.blocked)act("unblock") else confirm="block" }

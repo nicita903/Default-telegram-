@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -125,7 +123,7 @@ fun PhotoGalleryPanel(
                             }
                         }
                         if (onDocument != null) DefaultAction("Files", { if (!busy && !closing) onDocument() }, compact = true)
-                        DefaultIconControl(Icons.Default.Close, "Close gallery", ::dismiss, enabled = !busy, quiet = true)
+                        DefaultIconControl(MaterialSymbols.Close, "Close gallery", ::dismiss, enabled = !busy, quiet = true)
                     }
                     if (state.access != GalleryAccess.Full) Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (state.access == GalleryAccess.Limited) "Selected photos only" else "Allow access to local photos",

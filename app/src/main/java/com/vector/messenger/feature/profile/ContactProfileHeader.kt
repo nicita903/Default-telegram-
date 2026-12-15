@@ -6,13 +6,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -51,8 +44,8 @@ internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence:
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 12.dp, bottom = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            DefaultIconControl(Icons.AutoMirrored.Filled.ArrowBack, "Back to conversation", onBack, quiet = true)
-            DefaultIconControl(Icons.Default.MoreVert, "Contact actions", onMenu, quiet = true)
+            DefaultIconControl(MaterialSymbols.ArrowBack, "Back to conversation", onBack, quiet = true)
+            DefaultIconControl(MaterialSymbols.MoreVert, "Contact actions", onMenu, quiet = true)
         }
         if (detail != null) {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
@@ -81,23 +74,23 @@ internal fun ContactProfileHeader(chat: Long, detail: ContactDetails?, presence:
             }
             if (detail?.channel?.canJoin == true && onJoin != null) {
                 Box(Modifier.weight(1f).height(48.dp)) {
-                    ComposerControl(Icons.Default.Add, "Join channel", onJoin, enabled = !busy, inset = { 0.dp },
+                    ComposerControl(MaterialSymbols.Add, "Join channel", onJoin, enabled = !busy, inset = { 0.dp },
                         label = "Join channel", customColor = composer.buttons)
                 }
             }
             if (detail?.canMute == true) {
                 Box(Modifier.weight(1f).height(48.dp)) {
-                    ComposerControl(if (detail.muted) VectorIcons.Muted else Icons.Default.Notifications,
+                    ComposerControl(if (detail.muted) VectorIcons.Muted else MaterialSymbols.Notifications,
                         if (detail.muted) "Unmute notifications" else "Mute notifications", onMute, enabled = !busy,
                         inset = { 0.dp }, customColor = composer.buttons, animateIcon = true)
                 }
             }
         }
         detail?.let {
-            it.username?.takeIf(String::isNotBlank)?.let { username -> ContactInfoRow(Icons.Default.AccountCircle, "@$username", "username") }
-            it.channel?.publicLink?.let { link -> ContactInfoRow(Icons.Default.Info, link, "public link") }
+            it.username?.takeIf(String::isNotBlank)?.let { username -> ContactInfoRow(MaterialSymbols.AccountCircle, "@$username", "username") }
+            it.channel?.publicLink?.let { link -> ContactInfoRow(MaterialSymbols.Info, link, "public link") }
             it.phone?.takeIf(String::isNotBlank)?.let { phone -> ContactInfoRow(CallIcons.Phone, "+${phone.trimStart('+')}", "phone number") }
-            it.bio?.takeIf(String::isNotBlank)?.let { bio -> ContactInfoRow(Icons.Default.Info, bio) }
+            it.bio?.takeIf(String::isNotBlank)?.let { bio -> ContactInfoRow(MaterialSymbols.Info, bio) }
         }
         if (error != null) {
             Text(error, style = MaterialTheme.typography.bodySmall, color = colors.secondary)

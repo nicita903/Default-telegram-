@@ -12,11 +12,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.lazy.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -180,7 +175,7 @@ private fun SearchSettings(onNavigate: (String) -> Unit) {
     val results = remember(query) { searchSettings(query) }
     Column(Modifier.fillMaxSize().excludeModuleGestures().padding(horizontal = 20.dp).testTag("settings_search")) {
         DefaultInput(query, { query = it }, "Search settings…",
-            Modifier.fillMaxWidth().focusRequester(requester), leadingIcon = Icons.Default.Search,
+            Modifier.fillMaxWidth().focusRequester(requester), leadingIcon = MaterialSymbols.Search,
             framed = false, surface = Color.Transparent)
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 24.dp)) {
             if (results.isEmpty()) item { SettingsNote("No matching settings") }
@@ -251,7 +246,7 @@ private fun SoundSettingsPage(vm: PreferencesViewModel, engine: DefaultSounds?, 
 private fun SoundToggle(title: String, checked: Boolean, engine: DefaultSounds?, cue: DefaultSounds.Cue, change: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         if (engine != null) {
-            DefaultIconControl(Icons.Default.PlayArrow, "Preview $title", onClick = { engine.preview(cue) })
+            DefaultIconControl(MaterialSymbols.PlayArrow, "Preview $title", onClick = { engine.preview(cue) })
         }
         Box(Modifier.weight(1f)) { SettingToggle(title, checked, change) }
     }

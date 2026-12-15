@@ -6,8 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
@@ -47,7 +45,7 @@ internal fun AntiDeleteSettings(store: AntiDeleteStore, inline: Boolean = false)
             SettingsExplanation("About local retention", "Default only retains eligible incoming messages received while enabled. Telegram still deletes the originals. Already downloaded photos up to 2 MB can be preserved; other media keep text and metadata only. Protected, expiring, view-once and Secret Chat content is excluded.")
             SettingsHeading("Preserved data")
             Text("${state.copies} deleted copies · ${android.text.format.Formatter.formatShortFileSize(androidx.compose.ui.platform.LocalContext.current,state.bytes)}",color=DefaultDesign.colors.secondary,style=MaterialTheme.typography.bodySmall)
-            CompactSettingsRow("Clear preserved messages",icon=Icons.Default.Delete) { confirmClear=true }
+            CompactSettingsRow("Clear preserved messages",icon=MaterialSymbols.Delete) { confirmClear=true }
         }
         state.error?.let { Text(it,color=MaterialTheme.colorScheme.error) }
     }

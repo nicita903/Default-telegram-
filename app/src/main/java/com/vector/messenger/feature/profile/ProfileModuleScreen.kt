@@ -13,11 +13,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import com.vector.messenger.telegram.TelegramPost
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -103,14 +98,14 @@ internal fun PersonalProfileHeader(identity: ProfileIdentity, showProvider: Bool
             style = MaterialTheme.typography.labelSmall)
         if (edit != null || share != null || create != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                if (edit != null) ProfileAction(Icons.Default.Edit, "Edit profile", edit, Modifier.weight(1f), editEnabled)
+                if (edit != null) ProfileAction(MaterialSymbols.Edit, "Edit profile", edit, Modifier.weight(1f), editEnabled)
                 if (share != null) ProfileAction(VectorIcons.Share, "Share profile", share, Modifier.weight(1f))
                 if (create != null) ProfileAction(VectorIcons.Plus, "Create post", create, Modifier.weight(1f))
             }
         }
-        identity.username?.takeIf(String::isNotBlank)?.let { ContactInfoRow(Icons.Default.AccountCircle, "@$it", "username") }
+        identity.username?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.AccountCircle, "@$it", "username") }
         phone?.takeIf(String::isNotBlank)?.let { ContactInfoRow(com.vector.messenger.calling.CallIcons.Phone, "+${it.trimStart('+')}", "phone number") }
-        identity.biography?.takeIf(String::isNotBlank)?.let { ContactInfoRow(Icons.Default.Info, it) }
+        identity.biography?.takeIf(String::isNotBlank)?.let { ContactInfoRow(MaterialSymbols.Info, it) }
     }
 }
 
@@ -521,7 +516,7 @@ private fun StoryViewerActions(stories: TelegramStories, post: TelegramPost, dow
             }, Modifier.width(48.dp), enabled = !exporting)
         }
         if (post.canRemove || post.canDelete) Box {
-            ProfileAction(Icons.Default.MoreVert, "Story actions", { menu = true }, Modifier.width(48.dp))
+            ProfileAction(MaterialSymbols.MoreVert, "Story actions", { menu = true }, Modifier.width(48.dp))
             DefaultActionMenu(menu, { menu = false }) {
                 if (post.canRemove) DefaultAction("Remove from profile", { menu = false; confirm(false) }, compact = true, enabled = !busy)
                 if (post.canDelete) DefaultAction("Delete Story", { menu = false; confirm(true) }, destructive = true, compact = true, enabled = !busy)

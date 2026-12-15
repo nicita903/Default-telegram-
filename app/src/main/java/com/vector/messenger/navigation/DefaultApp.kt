@@ -1,5 +1,7 @@
 package com.vector.messenger.navigation
 
+import com.vector.messenger.design.MaterialSymbols
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.ui.zIndex
@@ -7,11 +9,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -306,12 +303,12 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                         // Root controls stay on the edges; nested screens retain their Back action.
                         leading = {
                             if (internalBack || searchVisible || conversation) {
-                                DefaultIconControl(Icons.AutoMirrored.Filled.ArrowBack,
+                                DefaultIconControl(MaterialSymbols.ArrowBack,
                                     if (settingsOpen) "Back from settings" else if (profileOpen) "Back from profile" else if (searchVisible) "Close search" else if (conversation && displayedModule == AppModule.Contacts) "Back to contacts" else if (conversation) "Back to chats" else "Back within module",
                                     { if (settingsOpen) settingsBack() else if (searchVisible) searchBack() else if (profileOpen) profileBack() else nav.popBackStack() },
                                     Modifier.excludeModuleGestures(), quiet = true)
                             } else {
-                                DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
+                                DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
                                     Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
                             }
                         },
@@ -336,10 +333,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
                                 com.vector.messenger.feature.ConversationOptions(contact, chats, onProfile = { contactProfileChat = contact.id })
                             }
-                            else if (settingsOpen && !settingsSearching) DefaultIconControl(Icons.Default.Search, "Search settings", {
+                            else if (settingsOpen && !settingsSearching) DefaultIconControl(MaterialSymbols.Search, "Search settings", {
                                 nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }
                             }, Modifier.excludeModuleGestures(), quiet = true)
-                            else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
+                            else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
                                 Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
                         },
                         titleModifier = Modifier.moduleGestureSurface(gesture, ModuleGestureSurface.Header).testTag("header_gesture_surface"),

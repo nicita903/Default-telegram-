@@ -21,11 +21,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -157,9 +152,9 @@ fun VoiceCallHost() {
                 val avatarSize = minOf(160.dp, (maxHeight * .34f).coerceAtLeast(80.dp))
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
-                    CallControl(Icons.AutoMirrored.Filled.ArrowBack, if (terminal) "Close call" else "Minimize call",
+                    CallControl(MaterialSymbols.ArrowBack, if (terminal) "Close call" else "Minimize call",
                         { if (terminal) calls.dismiss() else minimized = true }, diameter = 48.dp, quiet = true)
-                    if (controllable) CallControl(Icons.Default.MoreVert, "Call audio options", { options = true }, diameter = 48.dp, quiet = true)
+                    if (controllable) CallControl(MaterialSymbols.MoreVert, "Call audio options", { options = true }, diameter = 48.dp, quiet = true)
                 }
                 Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 64.dp, bottom = 24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally) {
@@ -208,7 +203,7 @@ fun VoiceCallHost() {
                                 if (!state.video) CallControl(CallIcons.Phone, "Accept call", ::answer, diameter = 64.dp, accepting = true,
                                     enabled = state.phase == VoiceCallPhase.Incoming, feedback = CallFeedback.Confirm)
                             }
-                            CallActionStage.Terminal -> CallControl(Icons.Default.Check, "Close call", calls::dismiss, diameter = 56.dp, quiet = true)
+                            CallActionStage.Terminal -> CallControl(MaterialSymbols.Check, "Close call", calls::dismiss, diameter = 56.dp, quiet = true)
                             CallActionStage.Calling -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
                                     CallControl(if (state.muted) CallIcons.MicrophoneOff else VectorIcons.Microphone,
@@ -233,7 +228,7 @@ fun VoiceCallHost() {
                 }
                 Text("Compare these four emojis with the person you're calling. If they match, it helps confirm that your call uses the same encryption key on both devices.",
                     color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodyMedium)
-                DefaultIconControl(Icons.Default.Close, "Close security information", { securityInfo = false }, quiet = true)
+                DefaultIconControl(MaterialSymbols.Close, "Close security information", { securityInfo = false }, quiet = true)
             }
             if (options && controllable) DefaultDialog("Audio output", { options = false }) {
                 Text(route, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)

@@ -17,9 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -136,7 +133,7 @@ internal fun ContactCreationForm(
                                 feedback()
                                 choosePhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             }.padding(9.dp), color = DefaultDesign.colors.accent)
-                        if (photo != null) DefaultIconControl(Icons.Default.Close, "Remove photo",
+                        if (photo != null) DefaultIconControl(MaterialSymbols.Close, "Remove photo",
                             { feedback(); photo = null }, enabled = editable, quiet = true)
                     }
                 }
@@ -224,7 +221,7 @@ internal fun MemberSelectionMark(selected: Boolean) {
         .background(if (selected) colors.accent else androidx.compose.ui.graphics.Color.Transparent, DefaultDesign.controlShape)
         .border(1.dp, if (selected) colors.accent else colors.secondary, DefaultDesign.controlShape),
         contentAlignment = Alignment.Center) {
-        if (selected) DesignIcon(Icons.Default.Check, null, Modifier.size(15.dp), tint = colors.onAccent)
+        if (selected) DesignIcon(MaterialSymbols.Check, null, Modifier.size(15.dp), tint = colors.onAccent)
     }
 }
 
@@ -237,7 +234,7 @@ internal fun SelectedContactChip(
         TelegramAvatar(name, photo, 26.dp, id, true, allowGallery = false)
         Text(name, Modifier.weight(1f, fill = false).padding(start = 6.dp),
             color = DefaultDesign.colors.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        DefaultIconControl(Icons.Default.Close, "Remove $name", remove, enabled = enabled, quiet = true)
+        DefaultIconControl(MaterialSymbols.Close, "Remove $name", remove, enabled = enabled, quiet = true)
     }
 }
 

@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
@@ -99,7 +97,7 @@ fun FloatingVideoNoteViewer(items: List<MediaItem>, initialId: Long, media: Medi
             .semantics { paneTitle = "Video circle viewer" }, contentAlignment = Alignment.Center) {
             // Constraints already exclude system bars; reserve room for the existing controls.
             val diameter = minOf(330.dp, maxWidth - 32.dp, maxHeight - 240.dp).coerceAtLeast(1.dp)
-            DefaultIconControl(Icons.Default.Close, "Close video viewer", onClose,
+            DefaultIconControl(MaterialSymbols.Close, "Close video viewer", onClose,
                 Modifier.align(Alignment.TopStart).padding(12.dp), quiet = true)
             val activeDot = when { notes.size <= 1 -> 1; index == 0 -> 0; index == notes.size - 1 -> 2; else -> 1 }
             Column(Modifier.align(Alignment.TopEnd).padding(top = 20.dp, end = 20.dp).semantics {

@@ -7,8 +7,6 @@ import android.provider.OpenableColumns
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -64,7 +62,7 @@ internal fun DocumentDrafts(documents: List<DocumentDraft>, enabled: Boolean, re
                         color = colors.text, style = MaterialTheme.typography.bodyMedium)
                     Text(fileSize(document.size), color = colors.secondary, style = MaterialTheme.typography.labelSmall)
                 }
-                DefaultIconControl(Icons.Default.Close, "Remove ${document.name}", { remove(document) },
+                DefaultIconControl(MaterialSymbols.Close, "Remove ${document.name}", { remove(document) },
                     enabled = enabled, quiet = true)
             }
         }

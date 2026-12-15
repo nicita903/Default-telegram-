@@ -7,8 +7,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -95,7 +93,7 @@ private fun AvatarViewerDialog(avatars: AvatarViewModel, state: AvatarViewerStat
             } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { ChatAvatar(state.identity.name, 120.dp, state.identity.userId ?: state.identity.owner.id) }
             AnimatedVisibility(controls, modifier = Modifier.align(Alignment.TopCenter), enter = VectorMotionSpec.lockEnter(appearance), exit = VectorMotionSpec.lockExit(appearance)) {
                 Row(Modifier.fillMaxWidth().safeDrawingPadding().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DefaultIconControl(Icons.Default.Close, "Close profile photo", avatars::close, enabled = !edit.busy, quiet = true)
+                    DefaultIconControl(MaterialSymbols.Close, "Close profile photo", avatars::close, enabled = !edit.busy, quiet = true)
                     Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
                         Text(state.identity.name, color = colors.text, style = MaterialTheme.typography.titleMedium)
                         Text(if (state.pictures.isEmpty()) "No available profile photo" else "${index + 1} / ${state.pictures.size}${if (state.more) "+" else ""}", color = colors.secondary)

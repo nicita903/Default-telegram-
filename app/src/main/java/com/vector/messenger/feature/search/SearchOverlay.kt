@@ -4,11 +4,6 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -89,7 +84,7 @@ internal fun SearchOverlay(
 
             Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                ComposerControl(Icons.Default.Add, "New chat", { feedback(); expanded = !expanded }, inputEnabled,
+                ComposerControl(MaterialSymbols.Add, "New chat", { feedback(); expanded = !expanded }, inputEnabled,
                     selectedSurface = expanded, label = "New chat", shape = DefaultDesign.controlShape,
                     modifier = Modifier.weight(1f).height(50.dp)
                         .menuItemReveal(spatial, strength, 50, 184, horizontal = 0, vertical = 7, scaleFrom = .96f)
@@ -146,7 +141,7 @@ internal fun SearchOverlay(
                 contentAlignment = Alignment.Center) {
                 Box(Modifier.size(52.dp).testTag("search_exit")
                     .menuItemReveal(spatial, strength, 100, 260, horizontal = 0, vertical = 7, scaleFrom = .96f)) {
-                    ComposerControl(Icons.Default.KeyboardArrowUp, "Close search", ::dismiss, inputEnabled,
+                    ComposerControl(MaterialSymbols.KeyboardArrowUp, "Close search", ::dismiss, inputEnabled,
                         shape = DefaultDesign.controlShape)
                 }
             }
@@ -198,12 +193,12 @@ internal fun SearchField(
                 field.clip(DefaultDesign.controlShape).testTag(if (enabled) "search_input" else "search_pull_icon"),
                 enabled = enabled, framed = false,
                 leadingContent = {
-                    DesignIcon(Icons.Default.Search, null, Modifier.fillMaxSize().graphicsLayer {
+                    DesignIcon(MaterialSymbols.Search, null, Modifier.fillMaxSize().graphicsLayer {
                         translationX = (-3.dp.toPx()) * (1f - expansion())
                     }, tint = DefaultDesign.colors.secondary)
                 },
                 trailing = if (enabled && query.isNotEmpty()) ({
-                    DefaultIconControl(Icons.Default.Close, "Clear search", { viewModel.query(scope, "") }, quiet = true)
+                    DefaultIconControl(MaterialSymbols.Close, "Clear search", { viewModel.query(scope, "") }, quiet = true)
                 }) else null,
                 surface = composerControlSurface(), shape = DefaultDesign.controlShape,
                 textOpacity = { ((expansion() - .28f) / .72f).coerceIn(0f, 1f) })

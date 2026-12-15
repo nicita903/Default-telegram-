@@ -7,9 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
 import com.vector.messenger.design.DesignIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -126,7 +123,7 @@ private fun ChatSearchResults(viewModel: SearchViewModel, query: String, listSta
                     }
                 }
                 items(recents, key = { "recent:$it" }, contentType = { "recent_search" }) { recent ->
-                    SearchResultRow(recent, "", Icons.Default.Search) {
+                    SearchResultRow(recent, "", MaterialSymbols.Search) {
                         listState.requestScrollToItem(0)
                         viewModel.query(SearchScope.Chats, recent)
                     }
@@ -205,7 +202,7 @@ private fun MusicSearchResults(viewModel: SearchViewModel, query: String, listSt
         }
         library.error?.let { item { SearchCaption(it) } }
         openError?.let { item { SearchCaption(it) } }
-        if (collection != null) item { DefaultAction("All ${category.lowercase()}", { collection = null }, Modifier, icon = Icons.AutoMirrored.Filled.ArrowBack) }
+        if (collection != null) item { DefaultAction("All ${category.lowercase()}", { collection = null }, Modifier, icon = MaterialSymbols.ArrowBack) }
         if (collection == null && category in listOf("Albums", "Artists", "Playlists")) {
             items(names, key = { "collection:${it.first}" }, contentType = { "search_collection" }) { (id, name) -> SearchResultRow(name, category.dropLast(1), VectorIcons.Music) { collection = id } }
             if (names.isEmpty()) item { SearchCaption("No ${category.lowercase()} found") }
@@ -247,7 +244,7 @@ private fun SearchChoices(options: List<String>, selected: String, equalWidth: B
 }
 
 @Composable
-internal fun SearchResultRow(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector = Icons.Default.Person, avatar: String? = null, avatarPhoto: com.vector.core.profile.ProfilePhoto? = null, avatarId: Long = 0, avatarUser: Boolean = false, onClick: () -> Unit) {
+internal fun SearchResultRow(title: String, subtitle: String, icon: androidx.compose.ui.graphics.vector.ImageVector = MaterialSymbols.Person, avatar: String? = null, avatarPhoto: com.vector.core.profile.ProfilePhoto? = null, avatarId: Long = 0, avatarUser: Boolean = false, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth().clickable(interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, indication = null, onClick = onClick)
         .heightIn(min = 52.dp).padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         if (avatar != null) TelegramAvatar(avatar, avatarPhoto, 40.dp, avatarId, avatarUser)

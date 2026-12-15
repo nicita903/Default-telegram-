@@ -20,6 +20,9 @@ import com.vector.messenger.feature.InterfaceStyle
 import com.vector.messenger.feature.*
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontVariation
+import com.vector.messenger.R
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 
@@ -250,13 +253,33 @@ fun DefaultTheme(content: @Composable () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private val Manrope = FontFamily(
+    (200..800 step 100).map { weight ->
+        Font(
+            resId = R.font.manrope,
+            weight = FontWeight(weight),
+            variationSettings = FontVariation.Settings(FontVariation.weight(weight)),
+        )
+    }
+)
+
 private val AuroraTypography = Typography().let { base -> base.copy(
-    headlineSmall = base.headlineSmall.copy(fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
-    titleLarge = base.titleLarge.copy(fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Medium),
-    titleMedium = base.titleMedium.copy(fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
-    bodyLarge = base.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp),
-    bodyMedium = base.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-    labelSmall = base.labelSmall.copy(fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
+    displayLarge = base.displayLarge.copy(fontFamily = Manrope),
+    displayMedium = base.displayMedium.copy(fontFamily = Manrope),
+    displaySmall = base.displaySmall.copy(fontFamily = Manrope),
+    headlineLarge = base.headlineLarge.copy(fontFamily = Manrope),
+    headlineMedium = base.headlineMedium.copy(fontFamily = Manrope),
+    headlineSmall = base.headlineSmall.copy(fontFamily = Manrope, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Medium),
+    titleLarge = base.titleLarge.copy(fontFamily = Manrope, fontSize = 21.sp, lineHeight = 27.sp, fontWeight = FontWeight.Medium),
+    titleMedium = base.titleMedium.copy(fontFamily = Manrope, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp),
+    titleSmall = base.titleSmall.copy(fontFamily = Manrope),
+    bodyLarge = base.bodyLarge.copy(fontFamily = Manrope, fontSize = 16.sp, lineHeight = 23.sp),
+    bodyMedium = base.bodyMedium.copy(fontFamily = Manrope, fontSize = 14.sp, lineHeight = 20.sp),
+    bodySmall = base.bodySmall.copy(fontFamily = Manrope),
+    labelLarge = base.labelLarge.copy(fontFamily = Manrope),
+    labelMedium = base.labelMedium.copy(fontFamily = Manrope),
+    labelSmall = base.labelSmall.copy(fontFamily = Manrope, fontSize = 11.sp, lineHeight = 16.sp, letterSpacing = 0.sp),
 ) }
 private val AuroraShapes = Shapes(extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(16.dp),
     medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp))
