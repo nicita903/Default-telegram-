@@ -32,66 +32,63 @@ internal fun DirectoryStories(chat: Long) {
     val vm = LocalContactProfileViewModel.current ?: return
     val stories = LocalProfileModuleViewModel.current?.stories ?: return
     key(chat) {
-        DirectoryStrip(chat, true, vm, stories)
-        DirectoryStrip(chat, false, vm, stories)
+        DirectoryStrip(chat, vm, stories)
     }
 }
 
 @Composable
-private fun DirectoryStrip(chat: Long, active: Boolean, vm: ContactProfileViewModel, stories: TelegramStories) {
+private fun DirectoryStrip(chat: Long, vm: ContactProfileViewModel, stories: TelegramStories) {
     var entries by remember { mutableStateOf(emptyList<ContactStoryRef>()) }
-    var cursor by remember { mutableIntStateOf(0) }
-    var next by remember { mutableIntStateOf(0) }
     var retry by remember { mutableIntStateOf(0) }
     var loading by remember { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<Int?>(null) }
-    LaunchedEffect(chat, cursor, retry) {
+    LaunchedEffect(chat, retry) {
         loading = true
         failed = false
         try {
-            val result = vm.stories(chat, active, cursor)
+            val result = vm.stories(chat, true, 0, stories)
             entries = (entries + result.entries).distinctBy { it.id }
-            next = result.next
         } catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { failed = true }
         finally { loading = false }
     }
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
-    val title = if (active) "Stories" else "Posts"
+    if (!loading && !failed && entries.isEmpty()) return
     Column(Modifier.fillMaxWidth().background(colors.panel)
         .animateContentSize(VectorMotionSpec.feedback(settings)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DesignIcon(if (active) MaterialSymbols.AutoStories else MaterialSymbols.PhotoLibrary,
+            DesignIcon(MaterialSymbols.AutoStories,
                 null, Modifier.size(21.dp), tint = colors.accent)
-            Text(title, style = MaterialTheme.typography.titleSmall, color = colors.text)
+            Text("Stories", style = MaterialTheme.typography.titleSmall, color = colors.text)
             if (loading) Text("Loading…", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
             else if (failed) DefaultAction("Retry", { retry++ }, compact = true)
-            else if (entries.isEmpty()) Text(if (active) "No active stories" else "No public posts",
-                color = colors.secondary, style = MaterialTheme.typography.bodySmall)
         }
         if (entries.isNotEmpty()) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             itemsIndexed(entries, key = { _, ref -> ref.id }) { index, ref ->
                 val date = remember(ref.date) { Instant.ofEpochSecond(ref.date).atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern(if (active) "HH:mm" else "d MMM yy")) }
+                    .format(DateTimeFormatter.ofPattern("HH:mm")) }
                 Column(Modifier.background(colors.raised, RoundedCornerShape(16.dp))
-                    .clickable(onClickLabel = "View ${if (active) "story" else "post"} ${index + 1}") { selected = index }
+                    .clickable(onClickLabel = "View story ${index + 1}") { selected = index }
                     .padding(horizontal = 16.dp, vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    DesignIcon(if (active) VectorIcons.Play else MaterialSymbols.PhotoLibrary, null,
+                    DesignIcon(VectorIcons.Play, null,
                         Modifier.size(24.dp), tint = colors.accent)
                     Text(date, style = MaterialTheme.typography.labelSmall, color = colors.text)
                 }
             }
-            if (next != 0 && !loading && !failed) item {
-                DefaultAction("More", { cursor = next }, compact = true)
-            }
         }
     }
+    DirectoryViewer(chat, entries, selected, vm, stories) { selected = it }
+}
+
+@Composable
+internal fun DirectoryViewer(chat: Long, entries: List<ContactStoryRef>, selected: Int?,
+    vm: ContactProfileViewModel, stories: TelegramStories, select: (Int?) -> Unit) {
     selected?.let { index ->
         val id = entries.getOrNull(index)?.id ?: return@let
-        val close = { selected = null }
+        val close = { select(null) }
         key(id) {
             var post by remember { mutableStateOf<TelegramPost?>(null) }
             var unavailable by remember { mutableStateOf(false) }
@@ -111,7 +108,7 @@ private fun DirectoryStrip(chat: Long, active: Boolean, vm: ContactProfileViewMo
                             .collectAsStateWithLifecycle(file)
                         PersonalStoryMedia(current, loaded.localPath, current.thumbnail?.localPath, controls,
                             PaddingValues(12.dp), { controls = !controls }, close) { delta ->
-                            if (index + delta in entries.indices) selected = index + delta else close()
+                            if (index + delta in entries.indices) select(index + delta) else close()
                         }
                         if (controls && current.caption.isNotBlank()) Text(current.caption, Modifier.align(Alignment.BottomCenter)
                             .background(Color.Black.copy(alpha = .65f)).padding(16.dp), color = Color.White, maxLines = 4)

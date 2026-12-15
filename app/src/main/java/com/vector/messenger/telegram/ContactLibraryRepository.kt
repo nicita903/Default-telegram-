@@ -28,7 +28,7 @@ internal fun contactRegistration(info: JSONObject?): String? {
         .format(java.time.format.DateTimeFormatter.ofPattern("MMMM yyyy")) else year.toString()
 }
 
-internal data class ContactStoryRef(val id: Int, val date: Long)
+internal data class ContactStoryRef(val id: Int, val date: Long, val post: TelegramPost? = null)
 internal data class ContactStoryPage(val entries: List<ContactStoryRef>, val next: Int = 0)
 
 data class ContactDetails(val chat: Long, val name: String, val user: Long? = null, val username: String? = null,
@@ -48,14 +48,20 @@ data class SharedPage(val entries: List<SharedEntry>, val next: Long)
 class ContactLibraryRepository @Inject constructor(private val manager: TdlibClientManager, private val avatars: TdlibAvatarClient) {
     val updates = manager.contactLibraryUpdates
     private suspend fun call(account: Long, value: JSONObject) = avatars.call(value, account)
-    internal suspend fun contactStories(account: Long, chat: Long, active: Boolean, from: Int): ContactStoryPage {
+    internal suspend fun contactStories(account: Long, chat: Long, active: Boolean, from: Int,
+        mapPost: suspend (JSONObject) -> TelegramPost): ContactStoryPage {
         val result = call(account, if (active) request("getChatActiveStories", "chat_id" to chat)
             else request("getChatPostedToChatPageStories", "chat_id" to chat, "from_story_id" to from, "limit" to 24))
         val raw = result.optJSONArray("stories")?.objects().orEmpty()
         val entries = raw.mapNotNull { json ->
             val id = json.optInt(if (active) "story_id" else "id")
             if (id <= 0 || json.optBoolean("is_live") || json.optBoolean("is_being_posted")) null
-            else ContactStoryRef(id, json.optLong("date"))
+            else if (active) ContactStoryRef(id, json.optLong("date"))
+            else {
+                val post = mapPost(json)
+                if (post.chat != chat || post.id != id || post.pending || post.file == null) null
+                else ContactStoryRef(id, post.date, post)
+            }
         }
         val last = raw.lastOrNull()?.optInt("id") ?: 0
         return ContactStoryPage(entries, if (!active && last != from && raw.size >= 24) last else 0)
