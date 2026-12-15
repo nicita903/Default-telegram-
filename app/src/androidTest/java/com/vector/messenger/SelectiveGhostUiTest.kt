@@ -1,6 +1,13 @@
 package com.vector.messenger
 
 import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.vector.messenger.design.DefaultHeader
 import com.vector.messenger.feature.GhostShortcut
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -66,6 +73,39 @@ class SelectiveGhostUiTest {
         shortcut.performTouchInput { longClick() }
         shortcut.assertIsOff()
         shortcut.performTouchInput { click() }
+        shortcut.assertIsOn()
+        compose.runOnIdle { assertEquals(1, opens) }
+    }
+
+    @Test fun compactChatKeepsAllThreeHeaderTargets() {
+        compose.setContent {
+            DefaultTheme {
+                Box(Modifier.width(320.dp)) {
+                    DefaultHeader(
+                        title = "A long conversation name", subtitle = "Online",
+                        compactConversation = true,
+                        trailing = {
+                            GhostShortcut(false, true, {}, {})
+                            Box(Modifier.size(48.dp).testTag("call_target"))
+                            Box(Modifier.size(48.dp).testTag("more_target"))
+                        },
+                    )
+                }
+            }
+        }
+        for (tag in listOf("ghost_shortcut", "call_target", "more_target")) {
+            compose.onNodeWithTag(tag).assertIsDisplayed().assertWidthIsEqualTo(48.dp)
+        }
+    }
+
+    @Test fun busyShortcutKeepsSettingsAccessibleWithoutToggling() {
+        var opens = 0
+        compose.setContent {
+            DefaultTheme { GhostShortcut(true, false, { fail("Unexpected toggle") }, { opens++ }) }
+        }
+        val shortcut = compose.onNodeWithTag("ghost_shortcut")
+        shortcut.performTouchInput { click() }
+        shortcut.performTouchInput { longClick() }
         shortcut.assertIsOn()
         compose.runOnIdle { assertEquals(1, opens) }
     }

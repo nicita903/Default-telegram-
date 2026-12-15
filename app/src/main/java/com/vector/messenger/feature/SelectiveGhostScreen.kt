@@ -14,8 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -222,8 +220,12 @@ internal fun SelectiveGhostScreen(
 
 @Composable
 private fun GhostSurface(content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxWidth().clip(DefaultDesign.controlShape).background(composerControlSurface())
-        .padding(horizontal = 10.dp), content = content)
+    // Draw the rounded background without masking the first and last rows of tall sections.
+    Column(
+        Modifier.fillMaxWidth().background(composerControlSurface(), DefaultDesign.panelShape)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        content = content,
+    )
 }
 
 private fun androidx.compose.foundation.lazy.LazyListScope.ghostSections(
@@ -236,9 +238,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ghostSections(
     sections.forEachIndexed { index, (title, capabilities) ->
         val features = capabilities.filter(state::supports)
         if (features.isNotEmpty()) item(title) {
-            val opacity = androidx.compose.animation.core.animateFloatAsState(if (paused) .72f else 1f,
-                VectorMotionSpec.transition(LocalAppearance.current), label = "Ghost policies")
-            Column(Modifier.ghostReveal(motion, index + 1).graphicsLayer { alpha = opacity.value }) {
+            Column(Modifier.ghostReveal(motion, index + 1)) {
                 SettingsHeading(title)
                 GhostSurface {
                     for (feature in features) {
@@ -246,15 +246,15 @@ private fun androidx.compose.foundation.lazy.LazyListScope.ghostSections(
                         val scoped = id?.let { state.contactPolicies[it]?.value(feature) }
                         val hidden = scoped ?: saved?.overrideFor(feature) ?: (feature in state.configuredSuppression)
                         val subtitle = when {
-                            online && id != null && state.confirmed && state.serverFilter(id) == CapabilityStatus.Enabled -> "Provider rule · Hidden"
-                            online && id != null && state.confirmed && state.serverFilter(id) == CapabilityStatus.Disabled -> "Provider rule · Allowed"
+                            online && id != null && state.confirmed && state.serverFilter(id) == CapabilityStatus.Enabled -> "Provider rule Â· Hidden"
+                            online && id != null && state.confirmed && state.serverFilter(id) == CapabilityStatus.Disabled -> "Provider rule Â· Allowed"
                             online -> state.serverStatus()
                             feature == PrivacyCapability.UploadActivity && scoped == null && saved != null && saved.uploading == null &&
                                 feature !in saved.inheritedActivity && (saved.legacyRecordingUploads ?: saved.recording) ->
                                 "Earlier setting hides recording uploads only"
                             paused -> null
                             id != null -> state.localStatus(feature, state.localFilter(id, feature) == CapabilityStatus.Enabled)
-                            state.capabilitySupport[feature] == PrivacySupport.Unverified -> "Local filter · remote behavior unverified"
+                            state.capabilitySupport[feature] == PrivacySupport.Unverified -> "Local filter Â· remote behavior unverified"
                             else -> null
                         }
                         Box(Modifier.testTag("ghost_policy_${feature.name}")) {

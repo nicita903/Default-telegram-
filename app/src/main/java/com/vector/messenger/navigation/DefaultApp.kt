@@ -7,11 +7,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -42,6 +37,7 @@ import com.vector.messenger.design.LocalConversationHeaderInset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import com.vector.messenger.feature.*
 import com.vector.messenger.feature.profile.*
+import com.vector.messenger.design.MaterialSymbols
 import com.vector.messenger.design.VectorIcons
 import com.vector.messenger.navigation.gesture.*
 import kotlinx.coroutines.launch
@@ -88,7 +84,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val menuScrollPosition = rememberSaveable { mutableIntStateOf(0) }
     var menuViewport by remember { mutableStateOf(IntSize.Zero) }
     var tileOrigin by remember { mutableStateOf<MenuTileOrigin?>(null) }
-    fun openSettings(destination: String) = leaveProfileEditor {
+    var returnToMenu by rememberSaveable { mutableStateOf(true) }
+    fun openSettings(destination: String, fromMenu: Boolean = true) = leaveProfileEditor {
+        returnToMenu = fromMenu
+        if (!fromMenu) tileOrigin = null
         settingsDestination = destination
         profileOpen = false
         menu = false
@@ -99,7 +98,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         if (previous == null || previous == Routes.Settings || !settingsNav.popBackStack()) {
             settingsDestination = null
             settingsOpen = false
-            menu = true
+            menu = returnToMenu
         }
     }
     val nav = if (settingsOpen) settingsNav else if (profileOpen) profileNav else controllers.getValue(displayedModule)
@@ -306,16 +305,30 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                         // Root controls stay on the edges; nested screens retain their Back action.
                         leading = {
                             if (internalBack || searchVisible || conversation) {
-                                DefaultIconControl(Icons.AutoMirrored.Filled.ArrowBack,
+                                DefaultIconControl(MaterialSymbols.ArrowBack,
                                     if (settingsOpen) "Back from settings" else if (profileOpen) "Back from profile" else if (searchVisible) "Close search" else if (conversation && displayedModule == AppModule.Contacts) "Back to contacts" else if (conversation) "Back to chats" else "Back within module",
                                     { if (settingsOpen) settingsBack() else if (searchVisible) searchBack() else if (profileOpen) profileBack() else nav.popBackStack() },
                                     Modifier.excludeModuleGestures(), quiet = true)
                             } else {
-                                DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
+                                DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
                                     Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
                             }
                         },
                         trailing = {
+                            val chatsRoot = !internalBack && !conversation && displayedModule == AppModule.Chats
+                            if ((chatsRoot || (conversation && contact != null)) && !searchCoversScreen &&
+                                !settingsOpen && !profileOpen) {
+                                val privacy by preferences.ghostState.collectAsStateWithLifecycle()
+                                if (privacy.authenticated) {
+                                    val active = privacy.globalEnabled == true
+                                    GhostShortcut(
+                                        active = active,
+                                        editable = privacy.initialized && !privacy.busy,
+                                        toggle = { preferences.ghostEnabled(!active) },
+                                        settings = { openSettings(SettingsRoutes.category("tg_ghost"), fromMenu = false) },
+                                    )
+                                }
+                            }
                             if (profileOpen) {
                                 val editor = profileModule
                                 if (route == Routes.NewPost && editor != null) {
@@ -336,10 +349,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     contact.userId?.takeIf { it > 0 }?.let { com.vector.messenger.calling.VoiceCallButton(it) }
                                 com.vector.messenger.feature.ConversationOptions(contact, chats, onProfile = { contactProfileChat = contact.id })
                             }
-                            else if (settingsOpen && !settingsSearching) DefaultIconControl(Icons.Default.Search, "Search settings", {
+                            else if (settingsOpen && !settingsSearching) DefaultIconControl(MaterialSymbols.Search, "Search settings", {
                                 nav.navigate(SettingsRoutes.Search) { launchSingleTop = true }
                             }, Modifier.excludeModuleGestures(), quiet = true)
-                            else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(Icons.Default.Menu, "Open navigation", { menu = true },
+                            else if (!settingsOpen && internalBack && !conversation) DefaultIconControl(MaterialSymbols.Menu, "Open navigation", { menu = true },
                                 Modifier.excludeModuleGestures(), quiet = true, iconContent = { MenuGestureIcon(gesture, it) })
                         },
                         titleModifier = Modifier.moduleGestureSurface(gesture, ModuleGestureSurface.Header).testTag("header_gesture_surface"),

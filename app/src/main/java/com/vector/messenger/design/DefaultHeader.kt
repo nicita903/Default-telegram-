@@ -118,7 +118,7 @@ private fun CompactConversationHeader(
                 TelegramAvatar(avatarName, avatarPhoto, 34.dp, avatarId, avatarUser, onClick = onContact)
             }
         }
-        Row(Modifier.width(96.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically,
+        Row(Modifier.widthIn(min = 96.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End, content = trailing)
         Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .then(if (onContact != null) Modifier.clickable(onClickLabel = "Open contact profile", onClick = onContact) else Modifier),
@@ -137,12 +137,15 @@ private fun CompactConversationHeader(
         val edges = constraints.copy(minWidth = 0, minHeight = 0)
         val left = children[0].measure(edges)
         val right = children[1].measure(edges)
-        val reserved = 96.dp.roundToPx() + 6.dp.roundToPx()
-        val center = children[2].measure(edges.copy(maxWidth = (constraints.maxWidth - reserved * 2).coerceAtLeast(0)))
+        // A direct chat can have Ghost, Call and More. Leave each its full touch target.
+        val gap = 6.dp.roundToPx()
+        val start = left.width + gap
+        val end = constraints.maxWidth - right.width - gap
+        val center = children[2].measure(edges.copy(maxWidth = (end - start).coerceAtLeast(0)))
         layout(constraints.maxWidth, constraints.maxHeight) {
             left.placeRelative(0, (constraints.maxHeight - left.height) / 2)
             right.placeRelative(constraints.maxWidth - right.width, (constraints.maxHeight - right.height) / 2)
-            center.placeRelative((constraints.maxWidth - center.width) / 2, (constraints.maxHeight - center.height) / 2)
+            center.placeRelative(start + (end - start - center.width).coerceAtLeast(0) / 2, (constraints.maxHeight - center.height) / 2)
         }
     }
 }

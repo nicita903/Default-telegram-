@@ -30,7 +30,7 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 internal fun GhostShortcut(active: Boolean, editable: Boolean, toggle: () -> Unit, settings: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val appearance = LocalAppearance.current
-    DefaultIconControl(SettingsIcons.Ghost, "Ghost Mode", {
+    DefaultIconControl(SettingsIcons.Ghost, "Global Ghost Mode", {
         if (editable) {
             if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             toggle()
