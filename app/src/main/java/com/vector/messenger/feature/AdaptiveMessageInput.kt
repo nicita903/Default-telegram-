@@ -79,14 +79,15 @@ fun AdaptiveMessageInput(
     onCoreHeight: (Int) -> Unit = {},
     onBackdropHeight: (Int) -> Unit = {},
     attachmentContent: (@Composable () -> Unit)? = null,
+    textOnly: Boolean = false,
 ) {
-    val video = com.vector.messenger.feature.video.LocalVideoNotes.current
+    val video = if (textOnly) null else com.vector.messenger.feature.video.LocalVideoNotes.current
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val settings = LocalAppearance.current
     val colors = DefaultDesign.colors
     val sendScope = rememberCoroutineScope()
     val showSend = editing || value.text.isNotEmpty() || attachmentName != null
-    val showMic = !showSend || recording
+    val showMic = !textOnly && (!showSend || recording)
     var emojiOpen by rememberSaveable(chatId, session) { mutableStateOf(false) }
     var libraryOpen by rememberSaveable(chatId, session) { mutableStateOf(false) }
     var returnToEmoji by rememberSaveable(chatId, session) { mutableStateOf(false) }
@@ -95,8 +96,8 @@ fun AdaptiveMessageInput(
     var keyboardHandoff by remember(chatId, session) { mutableStateOf(false) }
     var compactBounds by remember(chatId, session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     var libraryOrigin by remember(chatId, session) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    val pickerPreferences = androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("telegram_media_library", android.content.Context.MODE_PRIVATE)
-    var emojiTab by rememberSaveable(session) { mutableIntStateOf(pickerPreferences.getInt("tab", 1).coerceIn(0, 2)) }
+    val pickerPreferences = if (textOnly) null else androidx.compose.ui.platform.LocalContext.current.getSharedPreferences("telegram_media_library", android.content.Context.MODE_PRIVATE)
+    var emojiTab by rememberSaveable(session) { mutableIntStateOf(pickerPreferences?.getInt("tab", 1)?.coerceIn(0, 2) ?: 1) }
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val focus = remember { FocusRequester() }
@@ -143,7 +144,7 @@ fun AdaptiveMessageInput(
         returnToEmoji = emojiOpen
         returnToKeyboard = imeVisible && !emojiOpen
         keyboardHandoff = false; emojiOpen = false
-        emojiTab = tab; pickerPreferences.edit().putInt("tab", tab).apply()
+        emojiTab = tab; pickerPreferences?.edit()?.putInt("tab", tab)?.apply()
         keyboard?.hide(); libraryOpen = true
     }
     fun closeLibrary() {
@@ -155,8 +156,8 @@ fun AdaptiveMessageInput(
     BackHandler(emojiOpen && !libraryOpen) { emojiOpen = false; keyboardHandoff = false; keyboard?.hide() }
     val actionAlpha = animateFloatAsState(if (showMic) 0f else 1f,
         VectorMotionSpec.transition(settings), label = "Composer action")
-    ConversationMediaLibrary(libraryOpen, chatId, emojiTab, {
-        emojiTab = it; pickerPreferences.edit().putInt("tab", it).apply()
+    if (!textOnly) ConversationMediaLibrary(libraryOpen, chatId, emojiTab, {
+        emojiTab = it; pickerPreferences?.edit()?.putInt("tab", it)?.apply()
     }, ::closeLibrary, onInsert = { emoji, id ->
         if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id))
     }, onSend = onSendExpression, canSend = live && enabled && !busy && !recording && !editing, onEmoji = ::openEmoji, originBounds = libraryOrigin)
@@ -165,8 +166,10 @@ fun AdaptiveMessageInput(
     Column(Modifier.fillMaxWidth()) {
     Column(Modifier.fillMaxWidth().onSizeChanged { onBackdropHeight(it.height) }.excludeModuleGestures().padding(horizontal = if (settings.composer.style == ComposerStyle.Message) MessageBubbleMetrics.conversationMargin else 8.dp, vertical = 6.dp)) {
         // Never put recording UI in an animated/disposable branch of the text editor.
-        VoiceRecordingPanel(chatId)
-        com.vector.messenger.feature.video.VideoNoteRecorderPanel(chatId)
+        if (!textOnly) {
+            VoiceRecordingPanel(chatId)
+            com.vector.messenger.feature.video.VideoNoteRecorderPanel(chatId)
+        }
         AnimatedContent(contextTitle?.let { it to contextText }, transitionSpec = {
             (androidx.compose.animation.fadeIn(ChatMotion.fade(settings)) togetherWith androidx.compose.animation.fadeOut(ChatMotion.fade(settings)))
                 .using(SizeTransform { _, _ -> ChatMotion.geometry(settings) })
@@ -240,9 +243,9 @@ fun AdaptiveMessageInput(
                             CustomEmojiEditorOverlays(value, editorLayout, emojiMedia)
                         }
                     })
-                ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
+                if (textOnly) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
                     enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.attachmentColor ?: settings.composer.buttons, inset = { 3.dp * (1f - morph.value) })
-                ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
+                if (textOnly) Spacer(Modifier.size(0.dp)) else ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
                     if (emojiOpen) "Show keyboard" else "Choose emoji, stickers or GIFs", {
                         if (emojiOpen) openKeyboard() else openEmoji()
                     }, enabled = enabled && !busy && !recording, customColor = settings.composer.emojiColor ?: settings.composer.buttons, animateIcon = true, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
@@ -253,7 +256,8 @@ fun AdaptiveMessageInput(
                     // Do not dispose recording jobs when the send action takes over.
                     Box(Modifier.size(if (showMic) 48.dp else 0.dp).graphicsLayer { alpha = 1f - actionAlpha.value }
                         .then(if (!showMic) Modifier.clearAndSetSemantics {} else Modifier)) {
-                        if (live && videoMode) com.vector.messenger.feature.video.VideoNoteButton(chatId, replyTo, enabled && showMic && !busy, composerStyle = true)
+                        if (textOnly) Unit
+                        else if (live && videoMode) com.vector.messenger.feature.video.VideoNoteButton(chatId, replyTo, enabled && showMic && !busy, composerStyle = true)
                         else if (live) VoiceMicrophone(chatId, replyTo, enabled && showMic && !busy,
                             onTap = { if (!recording) video?.mode(true) }, composerStyle = true)
                         else ComposerControl(VectorIcons.Microphone, "Voice messages require Telegram", {}, enabled = false)
@@ -277,7 +281,7 @@ fun AdaptiveMessageInput(
         }
     }
     // This is the second child of the owning Column, below the persistent editor.
-    ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, libraryOpen && returnToEmoji, { keyboardHandoff = false },
+    if (!textOnly) ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, libraryOpen && returnToEmoji, { keyboardHandoff = false },
         onTab = { if (it == 0) openEmoji() else openLibrary(it) }, chatId = chatId,
         onInsert = { emoji, id -> if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id)) },
         onBounds = { compactBounds = it })

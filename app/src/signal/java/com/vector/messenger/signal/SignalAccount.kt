@@ -18,6 +18,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.provider.ProviderRegistry
 import com.vector.messenger.design.*
@@ -26,28 +27,42 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private object Session {
-    @Volatile private var instance: SignalLink? = null
-    @Synchronized fun get(context: Context): SignalLink = instance
+    var instance by mutableStateOf<SignalLink?>(null)
+    lateinit var engine: com.vector.core.messaging.MessagingEngine
+    fun get(context: Context): SignalLink = instance
         ?: SignalLink(SignalKeyStore(context.applicationContext)).also { instance = it }
 }
 
 @Composable
-internal fun SignalSession(registry: ProviderRegistry) {
+internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.core.messaging.MessagingEngine,
+    preferences: com.vector.messenger.feature.PreferencesViewModel) {
     val context = LocalContext.current.applicationContext
+    Session.engine = messaging
     LaunchedEffect(registry) {
-        withContext(Dispatchers.IO) {
-            val engine = Session.get(context)
-            if (registry[engine.provider.providerId] == null) registry.register(engine.provider)
-            if (SignalKeyStore(context).exists()) engine.restore()
+        if (Session.instance == null && withContext(Dispatchers.IO) { SignalKeyStore(context).exists() }) {
+            Session.get(context).restore()
         }
+    }
+    val link = Session.instance ?: return
+    val active by link.inbox.collectAsStateWithLifecycle()
+    val inbox = active ?: return
+    val ghost by preferences.ghostState.collectAsStateWithLifecycle()
+    SideEffect { inbox.setGhost(ghost.globalEnabled == true || !ghost.initialized && ghost.globalEnabled == null) }
+    DisposableEffect(registry, inbox) {
+        if (registry[link.provider.providerId] == null) registry.register(link.provider)
+        onDispose { registry.unregister(link.provider.providerId) }
+    }
+    LifecycleStartEffect(inbox) {
+        inbox.setForeground(true)
+        onStopOrDispose { inbox.setForeground(false) }
     }
 }
 
 @Composable
 internal fun SignalAccount() {
     val context = LocalContext.current
-    val engine = remember { Session.get(context) }
-    val state by engine.state.collectAsStateWithLifecycle()
+    val existing = Session.instance
+    val state = existing?.state?.collectAsStateWithLifecycle()?.value ?: LinkState.Idle
     val haptic = LocalHapticFeedback.current
     var open by remember { mutableStateOf(false) }
     HorizontalDivider()
@@ -55,9 +70,11 @@ internal fun SignalAccount() {
     DefaultAction(if (state == LinkState.Idle) "Connect Signal" else "Manage Signal", {
         haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
         open = true
-        if (state == LinkState.Linked) engine.restore()
+        Session.get(context)
     })
     if (!open) return
+    val engine = existing ?: return
+    val inbox by engine.inbox.collectAsStateWithLifecycle()
     fun close() { engine.cancel(); open = false }
     DisposableEffect(engine) { onDispose { engine.cancel() } }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { engine.cancel() }
@@ -66,6 +83,9 @@ internal fun SignalAccount() {
     )) {
         FloatingBackdropHost {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                if (state == LinkState.Linked && inbox != null) {
+                    SignalWorkspace(inbox!!, Session.engine, engine, ::close)
+                } else {
                 Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding()
                     .verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -112,6 +132,7 @@ internal fun SignalAccount() {
                         }
                     }
                 }
+                }
             }
         }
     }
@@ -122,7 +143,7 @@ internal fun SignalAccount() {
     Text(text)
 }
 
-@Composable private fun RemoveAction(engine: SignalLink, local: Boolean) {
+@Composable internal fun RemoveAction(engine: SignalLink, local: Boolean) {
     var confirm by remember { mutableStateOf(false) }
     val label = if (local) "Erase local data" else "Unlink device"
     DefaultAction(label, { confirm = true }, destructive = true)

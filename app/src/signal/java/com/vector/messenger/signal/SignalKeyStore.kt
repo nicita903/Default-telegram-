@@ -15,6 +15,8 @@ import javax.crypto.spec.GCMParameterSpec
 internal class SignalKeyStore(context: Context) : SignalVault {
     private val alias = "DEFAULT.Signal.link.v1"
     private val file = AtomicFile(File(context.noBackupFilesDir, "signal/link.v1"))
+    private val database = File(context.noBackupFilesDir, "signal/messages.v1")
+    override fun journal(localId: String): SignalJournal = EncryptedSignalJournal(database, localId, key())
     private val store get() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
     private fun key() = checkNotNull(store.getKey(alias, null) as? SecretKey)
     private fun cipher() = Cipher.getInstance("AES/GCM/NoPadding")
@@ -62,7 +64,8 @@ internal class SignalKeyStore(context: Context) : SignalVault {
 
     override fun erase() {
         store.deleteEntry(alias)
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(database)
         file.delete()
-        check(!exists() && !store.containsAlias(alias))
+        check(!exists() && !database.exists() && !store.containsAlias(alias))
     }
 }

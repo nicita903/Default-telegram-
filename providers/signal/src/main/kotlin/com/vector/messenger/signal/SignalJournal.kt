@@ -1,0 +1,57 @@
+package com.vector.messenger.signal
+
+import org.json.JSONObject
+import java.io.Closeable
+import java.security.MessageDigest
+import java.util.Base64
+
+/** Single owner on the account's IO queue. All values are encrypted before SQLite sees them. */
+interface SignalJournal : Closeable {
+    operator fun get(key: String): ByteArray?
+    operator fun set(key: String, bytes: ByteArray?)
+    fun keys(prefix: String, before: String? = null, limit: Int = 100): List<String>
+    fun page(prefix: String, before: String?, limit: Int): List<ByteArray> =
+        keys(prefix, before, limit).map { checkNotNull(get(it)) }
+    fun <T> atomic(block: () -> T): T
+}
+
+internal fun SignalJournal.json(key: String) = get(key)?.let { JSONObject(it.decodeToString()) }
+internal fun SignalJournal.put(key: String, json: JSONObject) {
+    val bytes = json.toString().encodeToByteArray()
+    try { set(key, bytes) } finally { bytes.fill(0) }
+}
+internal fun String.unbase() = Base64.getDecoder().decode(this)
+internal fun token(value: String): String = Base64.getUrlEncoder().withoutPadding()
+    .encodeToString(MessageDigest.getInstance("SHA-256").digest(value.encodeToByteArray()))
+internal fun index(timestamp: Long) = timestamp.toString().padStart(16, '0')
+internal fun messagePrefix(peer: String) = "m/${token(peer)}/"
+internal fun rowId(timestamp: Long, outgoing: Boolean) = index(timestamp) + if (outgoing) "s" else "r"
+
+enum class SignalStatus { Received, Sending, Sent, Delivered, Read, Failed }
+
+class SignalRow internal constructor(internal val data: JSONObject) {
+    val peer = data.getString("peer")
+    val timestamp = data.getLong("time")
+    val outgoing = data.getBoolean("out")
+    val body = data.getString("text")
+    val status get() = SignalStatus.valueOf(data.getString("status"))
+    val replyId = data.optString("reply").ifEmpty { null }
+    val id = rowId(timestamp, outgoing)
+    internal val key = messagePrefix(peer) + id
+
+    internal constructor(peer: String, time: Long, out: Boolean, text: String, reply: String?) :
+        this(JSONObject().put("peer", peer).put("time", time).put("out", out).put("text", text)
+            .put("reply", reply).put("status", if (out) "Sending" else "Received"))
+}
+
+internal fun SignalJournal.row(peer: String, id: String) = json(messagePrefix(peer) + id)?.let(::SignalRow)
+internal fun SignalJournal.record(row: SignalRow) = put(row.key, row.data)
+internal fun SignalJournal.advance(peer: String, time: Long, status: SignalStatus) {
+    val row = row(peer, rowId(time, true)) ?: return
+    if (row.status == SignalStatus.Read || (row.status == SignalStatus.Delivered && status != SignalStatus.Read)) return
+    row.data.put("status", status.name)
+    record(row)
+    if (status in listOf(SignalStatus.Read, SignalStatus.Delivered, SignalStatus.Sent)) {
+        this["out/" + index(time)] = null
+    }
+}

@@ -7,6 +7,7 @@ import org.json.JSONObject
 import java.io.IOException
 
 interface SignalVault {
+    fun journal(localId: String): SignalJournal? = null
     fun exists(): Boolean
     fun prepare()
     fun read(): ByteArray
@@ -38,6 +39,8 @@ class SignalLink internal constructor(
 
     private val current = MutableStateFlow<LinkState>(LinkState.Idle)
     val state = current.asStateFlow()
+    private val active = MutableStateFlow<SignalInbox?>(null)
+    val inbox = active.asStateFlow()
     val provider: com.vector.core.provider.MessagingProvider get() = SignalProvider
     private var operation: Job? = null
 
@@ -62,7 +65,9 @@ class SignalLink internal constructor(
         }
     }
 
-    private fun errorState(reason: String) {
+    private suspend fun errorState(reason: String) {
+        active.value?.close()
+        active.value = null
         SignalProvider.verified(null)
         val warning = if (current.value == LinkState.Registering)
             " Linking may have reached Signal. Check Linked Devices on your phone before retrying." else ""
@@ -114,6 +119,8 @@ class SignalLink internal constructor(
     }
 
     fun unlink(localOnly: Boolean = false) = start(LinkState.Removing) {
+        active.value?.close()
+        active.value = null
         if (!localOnly) service.unlink(load())
         SignalProvider.verified(null)
         vault.erase()
@@ -125,10 +132,13 @@ class SignalLink internal constructor(
         return try { JSONObject(data.decodeToString()) } finally { data.fill(0) }
     }
 
-    private fun verify(record: JSONObject) {
+    private suspend fun verify(record: JSONObject) {
         current.value = LinkState.Checking
         service.verify(record)
-        SignalProvider.verified(record.getString("localId"))
+        val id = record.getString("localId")
+        val engine = active.value ?: vault.journal(id)?.let { SignalInbox(it, record) }
+        SignalProvider.verified(id, engine)
+        active.value = engine
         current.value = LinkState.Linked
     }
 }

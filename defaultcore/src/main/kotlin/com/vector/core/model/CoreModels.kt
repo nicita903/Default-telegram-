@@ -40,7 +40,7 @@ data class CoreMessageSender(val id: CoreUserId?, val kind: Kind, val displayNam
     enum class Kind { User, Chat, Unknown }
     override fun toString() = "CoreMessageSender([redacted])"
 }
-enum class CoreMessageStatus { Received, Pending, Sent, Read, Failed, LocalOnly }
+enum class CoreMessageStatus { Received, Pending, Sent, Read, Failed, LocalOnly, Delivered }
 enum class CoreMessageOrigin { Provider, LocalOnly, AntiDelete }
 enum class CorePermission { Denied, RequiresProviderCheck }
 data class CoreMessagePermissions(
