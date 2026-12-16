@@ -57,7 +57,7 @@ internal fun SignalJournal.record(row: SignalRow) {
             if (get(marker) != null) {
                 row.data.put("seen", true)
                 this[marker] = null
-            } else info.put("unread", info.optInt("unread") + 1)
+            } else if (!row.data.optBoolean("seen")) info.put("unread", info.optInt("unread") + 1)
         }
         put(peerKey(row.peer), info)
     }

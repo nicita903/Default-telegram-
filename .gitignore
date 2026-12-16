@@ -11,6 +11,13 @@ build/
 telegram.properties
 **/tdlib/
 **/sessions/
+**/no_backup/signal/
+**/link.v1
+**/link.v1.bak
+**/link.v1.new
+**/messages.v1
+**/messages.v1-*
+**/linkpipe
 *.hprof
 *.log
 .native/

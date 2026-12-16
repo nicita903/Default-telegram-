@@ -77,15 +77,16 @@ class SignalLink internal constructor(
 
     fun restore() = start(LinkState.Checking) {
         if (!vault.exists()) { current.value = LinkState.Idle; return@start }
-        if (active.value?.cached == true) {
-            active.value?.close()
-            active.value = null
-        }
         val record = load()
         try {
             verify(record)
         } catch (e: IOException) {
-            if (e is javax.net.ssl.SSLException || active.value != null) throw e
+            if (e is javax.net.ssl.SSLException) throw e
+            if (active.value?.cached == true) {
+                current.value = LinkState.Cached
+                return@start
+            }
+            if (active.value != null) throw e
             val journal = vault.journal(record.getString("localId")) ?: throw e
             try {
                 if (journal["verifiedLink"] == null) throw e
@@ -99,10 +100,16 @@ class SignalLink internal constructor(
         }
     }
 
-    fun connect() = start(LinkState.Opening) {
+    fun connect() = beginLink(false)
+    fun connectWithHistory() = beginLink(true)
+
+    private fun beginLink(history: Boolean) = start(LinkState.Opening) {
         check(!vault.exists())
         val plaintext = withTimeoutOrNull(90_000) {
-            socket.receive { uri -> current.compareAndSet(LinkState.Opening, LinkState.Scan(uri)) }
+            socket.receive { uri ->
+                val code = if (history) "$uri,backup5" else uri
+                current.compareAndSet(LinkState.Opening, LinkState.Scan(code))
+            }
         }
         if (plaintext == null) {
             current.value = LinkState.Expired
@@ -114,9 +121,9 @@ class SignalLink internal constructor(
             plaintext.fill(0)
             return@start
         }
-        val registration = DeviceRegistration(plaintext)
-        vault.prepare()
+        val registration = DeviceRegistration(plaintext, history)
         try {
+            vault.prepare()
             service.register(registration)
             val bytes = registration.record.toString().encodeToByteArray()
             try {
@@ -125,10 +132,11 @@ class SignalLink internal constructor(
                 runCatching { service.unlink(registration.record) }
                 throw failure
             } finally { bytes.fill(0) }
+            verify(load(), registration.historyKey)
         } finally {
+            registration.historyKey?.fill(0)
             if (!vault.exists()) vault.erase()
         }
-        verify(load())
     }
 
     @Synchronized fun cancel() {
@@ -153,14 +161,19 @@ class SignalLink internal constructor(
         return try { JSONObject(data.decodeToString()) } finally { data.fill(0) }
     }
 
-    private suspend fun verify(record: JSONObject) {
+    private suspend fun verify(record: JSONObject, historyKey: ByteArray? = null) {
         current.value = LinkState.Checking
         service.verify(record)
+        if (active.value?.cached == true) {
+            active.value?.close()
+            active.value = null
+        }
         val id = record.getString("localId")
         val engine = active.value ?: vault.journal(id)?.let {
             try {
                 if (it["verifiedLink"] == null) it["verifiedLink"] = byteArrayOf(1)
-                SignalInbox(it, record)
+                if (historyKey != null) it["history/result"] = "History transfer interrupted. Relink to retry.".encodeToByteArray()
+                SignalInbox(it, record, transferKey = historyKey?.copyOf())
             } catch (failure: Exception) { it.close(); throw failure }
         }
         SignalProvider.verified(id, engine)

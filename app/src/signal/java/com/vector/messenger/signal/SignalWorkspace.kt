@@ -76,7 +76,8 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val progress by inbox.syncState.collectAsStateWithLifecycle()
                     Text(progress, style = MaterialTheme.typography.bodyMedium)
-                    Text("Earlier history is unavailable. New supported messages appear after linking.",
+                    val history by inbox.history.collectAsStateWithLifecycle()
+                    Text(history,
                         style = MaterialTheme.typography.bodySmall)
                     TextButton(onClick = inbox::requestSync, enabled = state == ProviderConnectionState.Connected &&
                         progress != "Requesting contacts" && progress != "Downloading contacts") { Text("Refresh contacts") }
@@ -84,6 +85,7 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
                         label = { Text("Exact Signal username") }, placeholder = { Text("username.12") })
                     DefaultAction("Open conversation", { inbox.lookup(username) }, emphasized = true,
                         enabled = username.isNotBlank() && state == ProviderConnectionState.Connected)
+                    if (!inbox.cached && peers.none { it.self }) DefaultAction("Note to Self", inbox::openNotes)
                     peers.forEach { entry ->
                         DefaultAction(entry.name + if (entry.changed) " · Check safety number" else "",
                             { inbox.open(entry.id.remoteId) })
@@ -100,7 +102,8 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
                         Text("Read receipts", Modifier.weight(1f))
                         Switch(reads, { inbox.privacy(it, indicators) })
                     }
-                    if (inbox.cached) RemoveAction(link, true) else RemoveAction(link, false)
+                    if (inbox.cached || state == ProviderConnectionState.Unavailable) RemoveAction(link, true)
+                    else RemoveAction(link, false)
                 }
             } else if (peer != null && peer.id.remoteId == id) {
                 ConversationScreen(inbox, engine, peer, page)
@@ -128,7 +131,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
     var compare by remember { mutableStateOf(false) }
     val number by inbox.safetyNumber.collectAsStateWithLifecycle()
     val accounts by engine.accounts.accounts.collectAsStateWithLifecycle()
-    val writable = !peer.expires && !peer.self && !peer.changed && accounts.any { it.id == peer.id.accountId } &&
+    val writable = !peer.expires && !peer.changed && accounts.any { it.id == peer.id.accountId } &&
         engine.supports(peer.id.accountId, CoreCapability.Text)
     val rows = page.rows
     val view = remember(rows) {

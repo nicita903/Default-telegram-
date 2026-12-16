@@ -48,6 +48,24 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
     val link = Session.instance ?: return
     val active by link.inbox.collectAsStateWithLifecycle()
     val inbox = active ?: return
+    // Only observe network availability while the linked account is in the foreground.
+    LifecycleStartEffect(link) {
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            private var available = false
+            override fun onCapabilitiesChanged(net: android.net.Network, caps: android.net.NetworkCapabilities) {
+                val valid = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (valid && !available) {
+                    val current = link.inbox.value
+                    if (current?.cached == true) link.restore() else current?.networkAvailable()
+                }
+                available = valid
+            }
+            override fun onLost(net: android.net.Network) { available = false }
+        }
+        network.registerDefaultNetworkCallback(callback)
+        onStopOrDispose { network.unregisterNetworkCallback(callback) }
+    }
     val ghost by preferences.ghostState.collectAsStateWithLifecycle()
     SideEffect { inbox.setGhost(ghost.globalEnabled == true || !ghost.initialized && ghost.globalEnabled == null) }
     DisposableEffect(registry, inbox) {
@@ -109,7 +127,7 @@ internal fun SignalAccount() {
                         Text("Signal", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                         DefaultIconControl(MaterialSymbols.Close, "Close Signal", ::close, quiet = true)
                     }
-                    Text("Link a device to receive new conversations. Earlier history cannot be imported.",
+                    Text("Link to receive new messages. Optional history imports supported direct text from archives up to 16 MiB. Keep DEFAULT open during transfer.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     AnimatedContent(state, label = "Signal account") { step ->
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -118,6 +136,7 @@ internal fun SignalAccount() {
                                     if (step == LinkState.Expired) Text("This code expired. Create a new code to continue.")
                                     Text("Open Signal on your primary phone. In Settings, choose Linked devices, then Link a new device.")
                                     DefaultAction("Show QR code", engine::connect, emphasized = true)
+                                    DefaultAction("Link with text history (experimental)", engine::connectWithHistory)
                                 }
                                 LinkState.Opening -> {
                                     Waiting("Requesting a temporary code…")
@@ -133,10 +152,7 @@ internal fun SignalAccount() {
                                 LinkState.Registering -> Waiting("Registering this device with Signal…")
                                 LinkState.Checking -> Waiting("Verifying this device with Signal…")
                                 LinkState.Removing -> Waiting("Removing this device…")
-                                LinkState.Linked, LinkState.Cached -> {
-                                    Text("Device linked", style = MaterialTheme.typography.headlineSmall)
-                                    RemoveAction(engine, false)
-                                }
+                                LinkState.Linked, LinkState.Cached -> Waiting("Opening encrypted conversations…")
                                 is LinkState.Error -> {
                                     Text(step.message, color = MaterialTheme.colorScheme.error)
                                     DefaultAction("Try again", if (step.stored) engine::restore else engine::connect)

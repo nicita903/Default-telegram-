@@ -16,7 +16,9 @@ import java.util.UUID
 internal fun ByteArray.base64(): String = Base64.getEncoder().encodeToString(this)
 
 /** Public registration payload and private local record have separate allowlists. */
-internal class DeviceRegistration(plaintext: ByteArray) {
+internal class DeviceRegistration(plaintext: ByteArray, requestHistory: Boolean = false) {
+    // Never serialize the one-time transfer key into the durable account credential.
+    internal val historyKey: ByteArray?
     private val random = SecureRandom()
     private val fields = mutableMapOf<Int, ByteArray>()
     private val attributes = JSONObject().put("fetchesMessages", true)
@@ -36,7 +38,7 @@ internal class DeviceRegistration(plaintext: ByteArray) {
                 val field = tag ushr 3
                 when {
                     tag == 72 -> version = input.readUInt32()
-                    field in listOf(1, 2, 3, 4, 6, 8, 10, 11, 12, 17, 18) -> {
+                    field in listOf(1, 2, 3, 4, 6, 8, 10, 11, 12, 17, 18) || (field == 14 && requestHistory) -> {
                         require(tag and 7 == 2 && field !in fields)
                         fields[field] = input.readByteArray()
                     }
@@ -61,6 +63,7 @@ internal class DeviceRegistration(plaintext: ByteArray) {
             record.put("profileKey", profile.base64())
             prepareKeys("aci", 1, 2, "registrationId")
             if (pni != null) prepareKeys("pni", 11, 12, "pniRegistrationId")
+            historyKey = fields[14]?.also { require(it.size == 32) }?.copyOf()
         } finally {
             fields.values.forEach { it.fill(0) }
             fields.clear()

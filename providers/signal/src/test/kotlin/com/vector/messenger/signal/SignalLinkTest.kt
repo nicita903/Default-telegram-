@@ -3,6 +3,7 @@ package com.vector.messenger.signal
 import com.google.protobuf.CodedOutputStream
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
@@ -24,6 +25,7 @@ class SignalLinkTest {
     private var verified = 0
     private var removed = 0
     private var offline = false
+    private var offerHistory = false
     private var unreachable = false
     private var journal: SignalJournal? = null
     private var waiting = false
@@ -94,6 +96,7 @@ class SignalLinkTest {
                     writeByteArray(6, ByteArray(32))
                     writeString(8, aci)
                     writeUInt32(9, 1)
+                    if (offerHistory) writeByteArray(14, ByteArray(32) { 42 })
                     if (phoneNumber) {
                         writeString(3, "+12025550123")
                         writeString(10, pni)
@@ -178,6 +181,56 @@ class SignalLinkTest {
         assertEquals(1, removed)
         assertNull(data)
         assertTrue(SignalProvider.accounts.value.isEmpty())
+    }
+
+    @Test fun historyRequiresOptInAndNeverEntersCredentials() = runTest {
+        val link = engine()
+        waiting = true
+        link.connect()
+        runCurrent()
+        assertFalse((link.state.value as LinkState.Scan).uri.contains("backup5"))
+        link.cancel()
+        runCurrent()
+        link.connectWithHistory()
+        runCurrent()
+        assertTrue((link.state.value as LinkState.Scan).uri.endsWith(",backup5"))
+        link.cancel()
+        runCurrent()
+        waiting = false
+        offerHistory = true
+        journal = SignalCryptoTest.Memory()
+        link.connectWithHistory()
+        advanceUntilIdle()
+        assertSame(LinkState.Linked, link.state.value)
+        assertFalse(data!!.decodeToString().contains(ByteArray(32) { 42 }.base64()))
+        assertTrue(link.inbox.value!!.history.value.startsWith("Waiting"))
+        link.inbox.value!!.close()
+    }
+
+    @Test fun cachedVerificationRetriesDoNotPublishOrLoseTheCache() = runTest {
+        journal = SignalCryptoTest.Memory()
+        val link = engine()
+        link.connect()
+        advanceUntilIdle()
+        link.inbox.value!!.close()
+        SignalProvider.verified(null)
+        val restored = engine()
+        unreachable = true
+        restored.restore()
+        advanceUntilIdle()
+        val cached = restored.inbox.value
+        assertTrue(cached?.cached == true)
+        restored.restore()
+        advanceUntilIdle()
+        assertSame(cached, restored.inbox.value)
+        assertTrue(SignalProvider.accounts.value.isEmpty())
+        unreachable = false
+        restored.restore()
+        // Closing the previous journal crosses the real IO dispatcher, outside the test scheduler.
+        val verifiedState = restored.state.first { it != LinkState.Checking }
+        assertSame(LinkState.Linked, verifiedState)
+        assertFalse(restored.inbox.value!!.cached)
+        restored.inbox.value!!.close()
     }
 
     @Test fun cancelAndExpire() = runTest {

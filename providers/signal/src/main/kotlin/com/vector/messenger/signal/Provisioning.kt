@@ -11,7 +11,7 @@ internal interface ProvisionSocket {
     suspend fun receive(show: (String) -> Unit): ByteArray
 }
 
-/** One native socket and one ephemeral key per attempt. No sync or backup capability. */
+/** One native socket and one ephemeral key per attempt. SignalLink opts into history separately. */
 internal class NativeProvisionSocket : ProvisionSocket {
     override suspend fun receive(show: (String) -> Unit): ByteArray {
         val state = RecvProvisionCiphertextState.generate()
