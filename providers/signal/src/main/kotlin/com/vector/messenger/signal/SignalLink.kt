@@ -22,6 +22,7 @@ sealed interface LinkState {
     object Registering : LinkState
     object Checking : LinkState
     object Linked : LinkState
+    object Cached : LinkState
     object Removing : LinkState
     object Expired : LinkState
     class Error(val message: String, val stored: Boolean) : LinkState
@@ -75,7 +76,27 @@ class SignalLink internal constructor(
     }
 
     fun restore() = start(LinkState.Checking) {
-        if (vault.exists()) verify(load()) else current.value = LinkState.Idle
+        if (!vault.exists()) { current.value = LinkState.Idle; return@start }
+        if (active.value?.cached == true) {
+            active.value?.close()
+            active.value = null
+        }
+        val record = load()
+        try {
+            verify(record)
+        } catch (e: IOException) {
+            if (e is javax.net.ssl.SSLException || active.value != null) throw e
+            val journal = vault.journal(record.getString("localId")) ?: throw e
+            try {
+                if (journal["verifiedLink"] == null) throw e
+                SignalProvider.verified(null)
+                active.value = SignalInbox(journal, record, cached = true)
+                current.value = LinkState.Cached
+            } catch (failure: Exception) {
+                journal.close()
+                throw failure
+            }
+        }
     }
 
     fun connect() = start(LinkState.Opening) {
@@ -136,7 +157,12 @@ class SignalLink internal constructor(
         current.value = LinkState.Checking
         service.verify(record)
         val id = record.getString("localId")
-        val engine = active.value ?: vault.journal(id)?.let { SignalInbox(it, record) }
+        val engine = active.value ?: vault.journal(id)?.let {
+            try {
+                if (it["verifiedLink"] == null) it["verifiedLink"] = byteArrayOf(1)
+                SignalInbox(it, record)
+            } catch (failure: Exception) { it.close(); throw failure }
+        }
         SignalProvider.verified(id, engine)
         active.value = engine
         current.value = LinkState.Linked

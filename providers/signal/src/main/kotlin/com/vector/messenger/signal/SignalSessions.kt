@@ -46,6 +46,7 @@ internal class SignalSessions(
     fun known(peer: String) = db[identity(peer)]?.let { IdentityKey(it) }
     fun pending(peer: String) = db["changed/" + token(peer)]?.let { IdentityKey(it) }
     fun checkPeer(peer: String, key: IdentityKey) {
+        if (peer == self) require(key == identityKeyPair.publicKey)
         val previous = known(peer)
         if (previous != null && previous != key) throw IdentityChanged(peer, key)
         if (previous == null) db[identity(peer)] = key.serialize()
@@ -53,6 +54,7 @@ internal class SignalSessions(
 
     override fun getIdentity(address: SignalProtocolAddress) = known(address.name)
     override fun isTrustedIdentity(address: SignalProtocolAddress, key: IdentityKey, direction: IdentityKeyStore.Direction): Boolean {
+        if (address.name == self) return key == identityKeyPair.publicKey
         val old = known(address.name)
         if (old != null && old != key) {
             conflict = IdentityChanged(address.name, key)

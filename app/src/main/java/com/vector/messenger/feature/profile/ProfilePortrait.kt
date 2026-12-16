@@ -531,6 +531,16 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, 
                     vm.open(portrait.owner, portrait.name, photo)
                 } else Modifier))
         }
+        ProfileCard(portrait.name, photo != null, rounding, subtitle, actions, avatar = {
+            TelegramAvatar(portrait.name, null, 60.dp, portrait.owner.id, portrait.owner.user)
+        }, details = details)
+    }
+}
+
+@Composable
+internal fun ProfileCard(name: String, hasBanner: Boolean, rounding: () -> Float, subtitle: @Composable () -> Unit,
+    actions: @Composable () -> Unit, avatar: @Composable () -> Unit, details: @Composable ColumnScope.() -> Unit) {
+    Column {
         val colors = DefaultDesign.colors
         Column(Modifier.fillMaxWidth().testTag("profile_card")
             .graphicsLayer {
@@ -539,15 +549,15 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, 
                 clip = true
             }.background(profileCanvas())
             .padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            if (photo != null) Spacer(Modifier.align(Alignment.CenterHorizontally).size(36.dp, 4.dp)
+            if (hasBanner) Spacer(Modifier.align(Alignment.CenterHorizontally).size(36.dp, 4.dp)
                 .background(colors.secondary.copy(alpha = .5f), RoundedCornerShape(2.dp)))
             Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (photo == null) Box(LocalProfileEntrance.current?.initialsTarget() ?: Modifier) {
-                    TelegramAvatar(portrait.name, null, 60.dp, portrait.owner.id, portrait.owner.user)
+                if (!hasBanner) Box(LocalProfileEntrance.current?.initialsTarget() ?: Modifier) {
+                    avatar()
                 }
                 Column {
-                    Text(portrait.name, modifier = LocalProfileNameModifier.current, color = colors.text, style = MaterialTheme.typography.headlineSmall,
+                    Text(name, modifier = LocalProfileNameModifier.current, color = colors.text, style = MaterialTheme.typography.headlineSmall,
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Box(LocalProfileEntrance.current?.controls() ?: Modifier) { subtitle() }
                 }

@@ -26,7 +26,9 @@ import com.vector.messenger.feature.LoginQr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private object Session {
+internal object Session {
+    var target by mutableStateOf<com.vector.core.identity.CoreChatId?>(null)
+    val avatars = android.util.LruCache<String, android.graphics.Bitmap>(32)
     var instance by mutableStateOf<SignalLink?>(null)
     lateinit var engine: com.vector.core.messaging.MessagingEngine
     fun get(context: Context): SignalLink = instance
@@ -50,7 +52,22 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
     SideEffect { inbox.setGhost(ghost.globalEnabled == true || !ghost.initialized && ghost.globalEnabled == null) }
     DisposableEffect(registry, inbox) {
         if (registry[link.provider.providerId] == null) registry.register(link.provider)
-        onDispose { registry.unregister(link.provider.providerId) }
+        onDispose { Session.target = null; Session.avatars.evictAll(); registry.unregister(link.provider.providerId) }
+    }
+    Session.target?.takeIf { it.accountId == inbox.account }?.let { target ->
+        fun dismiss() { Session.target = null; inbox.open("") }
+        val page by inbox.page.collectAsStateWithLifecycle()
+        if (page.peer == target.remoteId) {
+            Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(
+                usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn
+            )) {
+                FloatingBackdropHost {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        SignalWorkspace(inbox, messaging, link, ::dismiss, direct = true)
+                    }
+                }
+            }
+        }
     }
     LifecycleStartEffect(inbox) {
         inbox.setForeground(true)
@@ -83,7 +100,7 @@ internal fun SignalAccount() {
     )) {
         FloatingBackdropHost {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                if (state == LinkState.Linked && inbox != null) {
+                if ((state == LinkState.Linked || state == LinkState.Cached) && inbox != null) {
                     SignalWorkspace(inbox!!, Session.engine, engine, ::close)
                 } else {
                 Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding()
@@ -92,7 +109,7 @@ internal fun SignalAccount() {
                         Text("Signal", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                         DefaultIconControl(MaterialSymbols.Close, "Close Signal", ::close, quiet = true)
                     }
-                    Text("Link one device to this installation. Message sync is unavailable.",
+                    Text("Link a device to receive new conversations. Earlier history cannot be imported.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     AnimatedContent(state, label = "Signal account") { step ->
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -116,7 +133,7 @@ internal fun SignalAccount() {
                                 LinkState.Registering -> Waiting("Registering this device with Signal…")
                                 LinkState.Checking -> Waiting("Verifying this device with Signal…")
                                 LinkState.Removing -> Waiting("Removing this device…")
-                                LinkState.Linked -> {
+                                LinkState.Linked, LinkState.Cached -> {
                                     Text("Device linked", style = MaterialTheme.typography.headlineSmall)
                                     RemoveAction(engine, false)
                                 }

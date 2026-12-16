@@ -68,7 +68,8 @@ internal class SignalCrypto(val db: SignalJournal, val keys: SignalSessions) {
     }.orEmpty()
 
     fun establish(peer: String, identity: IdentityKey, bundles: List<PreKeyBundle>) {
-        require(peer != keys.self && bundles.isNotEmpty() && bundles.map { it.deviceId }.distinct().size == bundles.size)
+        if (peer == keys.self) require(identity == keys.identityKeyPair.publicKey && bundles.none { it.deviceId == keys.local.deviceId })
+        require(bundles.isNotEmpty() && bundles.map { it.deviceId }.distinct().size == bundles.size)
         db.atomic {
             keys.checkPeer(peer, identity)
             val ids = JSONArray()

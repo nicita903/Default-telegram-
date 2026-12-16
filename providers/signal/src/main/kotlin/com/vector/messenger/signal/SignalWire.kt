@@ -6,7 +6,8 @@ import org.signal.libsignal.protocol.ServiceId
 import java.io.ByteArrayOutputStream
 
 /** Field numbers from SignalService.proto. Do not retain unsupported payloads or log protobufs. */
-internal class Fields(bytes: ByteArray) {
+internal class Fields(bytes: ByteArray, collect: Set<Int> = emptySet()) {
+    val lists = mutableMapOf<Int, MutableList<ByteArray>>()
     val numbers = mutableMapOf<Int, Long>()
     val blobs = mutableMapOf<Int, ByteArray>()
     val repeated = mutableListOf<Long>()
@@ -22,7 +23,12 @@ internal class Fields(bytes: ByteArray) {
                     numbers[field] = value
                     if (field == 2) repeated.add(value)
                 }
-                2 -> blobs[field] = input.readByteArray()
+                1 -> numbers[field] = input.readFixed64()
+                2 -> {
+                    val value = input.readByteArray()
+                    if (field in collect) lists.getOrPut(field) { mutableListOf() }.add(value)
+                    blobs[field] = value
+                }
                 else -> require(input.skipField(tag))
             }
         }
@@ -57,6 +63,29 @@ internal object SignalWire {
         val end = bytes.indexOfLast { it != 0.toByte() }
         require(end >= 0 && bytes[end] == 0x80.toByte())
         return Fields(bytes.copyOf(end))
+    }
+
+    fun syncRequest(type: Int) = content(2) {
+        require(type == 1 || type == 3)
+        writeByteArray(4, encode { writeUInt32(1, type) })
+        writeByteArray(8, ByteArray(32).also(java.security.SecureRandom()::nextBytes))
+    }
+
+    fun sentCopy(peer: String, timestamp: Long, paddedContent: ByteArray) = content(2) {
+        val destination = ServiceId.Aci.parseFromString(peer).toServiceIdBinary()
+        val message = parse(paddedContent).blobs.getValue(1)
+        require(Fields(message).directText(timestamp) != null)
+        writeByteArray(1, encode {
+            writeUInt64(2, timestamp)
+            writeByteArray(3, message)
+            writeByteArray(5, encode { writeBool(2, false); writeByteArray(6, destination) })
+            writeByteArray(12, destination)
+        })
+    }
+
+    fun readCopy(peer: String, timestamps: List<Long>) = content(2) {
+        val source = ServiceId.Aci.parseFromString(peer).toServiceIdBinary()
+        for (at in timestamps) writeByteArray(5, encode { writeUInt64(2, at); writeByteArray(4, source) })
     }
 
     fun message(timestamp: Long, text: String, reply: SignalRow?, self: String) = content(1) {

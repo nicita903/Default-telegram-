@@ -41,8 +41,8 @@ internal object SignalProvider : MessagingProvider, TextMessaging {
         inbox?.send(chat, text, replyTo) ?: CoreResult.Failure(ProviderError.AccountUnavailable)
 
     override fun observeChats(account: AccountId) = inbox?.takeIf { it.account == account }?.peers?.map { peers ->
-        peers.map { CoreChat(it.id, it.name, "", "", 0, false, false, 0, CoreChatType.Direct,
-            null, null, CoreChatPermissions(!it.changed, false, false, false)) }
+        peers.filter { it.last > 0 }.map { CoreChat(it.id, it.name, it.preview, "", it.unread, it.pinned, false, it.last,
+            CoreChatType.Direct, null, it.last / 1000, CoreChatPermissions(!it.changed && !it.expires && !it.self, false, false, false)) }
     } ?: flowOf(emptyList())
 
     override fun observeMessages(chat: CoreChatId) = inbox?.takeIf { it.account == chat.accountId }?.page?.map { page ->

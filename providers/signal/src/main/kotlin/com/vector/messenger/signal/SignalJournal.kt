@@ -21,8 +21,9 @@ internal fun SignalJournal.put(key: String, json: JSONObject) {
     try { set(key, bytes) } finally { bytes.fill(0) }
 }
 internal fun String.unbase() = Base64.getDecoder().decode(this)
-internal fun token(value: String): String = Base64.getUrlEncoder().withoutPadding()
-    .encodeToString(MessageDigest.getInstance("SHA-256").digest(value.encodeToByteArray()))
+internal fun token(value: String) = token(value.encodeToByteArray())
+internal fun token(value: ByteArray): String = Base64.getUrlEncoder().withoutPadding()
+    .encodeToString(MessageDigest.getInstance("SHA-256").digest(value))
 internal fun index(timestamp: Long) = timestamp.toString().padStart(16, '0')
 internal fun messagePrefix(peer: String) = "m/${token(peer)}/"
 internal fun rowId(timestamp: Long, outgoing: Boolean) = index(timestamp) + if (outgoing) "s" else "r"
@@ -45,7 +46,23 @@ class SignalRow internal constructor(internal val data: JSONObject) {
 }
 
 internal fun SignalJournal.row(peer: String, id: String) = json(messagePrefix(peer) + id)?.let(::SignalRow)
-internal fun SignalJournal.record(row: SignalRow) = put(row.key, row.data)
+internal fun SignalJournal.record(row: SignalRow) {
+    if (get(row.key) == null) {
+        val info = info(row.peer)
+        if (row.timestamp >= info.optLong("last")) {
+            info.put("last", row.timestamp).put("preview", row.body.take(120))
+        }
+        if (!row.outgoing) {
+            val marker = "seen/" + token(row.peer) + "/" + row.id
+            if (get(marker) != null) {
+                row.data.put("seen", true)
+                this[marker] = null
+            } else info.put("unread", info.optInt("unread") + 1)
+        }
+        put(peerKey(row.peer), info)
+    }
+    put(row.key, row.data)
+}
 internal fun SignalJournal.advance(peer: String, time: Long, status: SignalStatus) {
     val row = row(peer, rowId(time, true)) ?: return
     if (row.status == SignalStatus.Read || (row.status == SignalStatus.Delivered && status != SignalStatus.Read)) return

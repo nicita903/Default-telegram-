@@ -24,6 +24,8 @@ class SignalLinkTest {
     private var verified = 0
     private var removed = 0
     private var offline = false
+    private var unreachable = false
+    private var journal: SignalJournal? = null
     private var waiting = false
     private var tamper = false
     private var failWrite = false
@@ -34,6 +36,7 @@ class SignalLinkTest {
     @After fun reset() { SignalProvider.verified(null) }
 
     private val vault = object : SignalVault {
+        override fun journal(localId: String) = journal
         override fun exists() = data != null
         override fun prepare() = Unit
         override fun read() = data!!.copyOf()
@@ -65,6 +68,7 @@ class SignalLinkTest {
             registration.accept(response)
         }
         override fun verify(record: JSONObject) {
+            if (unreachable) throw java.net.UnknownHostException()
             if (offline) throw LinkFailure.Network
             check(record.getInt("deviceId") == 2 && record.getString("aci") == aci)
             check(record.has("pniIdentity") == phoneNumber && record.has("aciIdentity"))
@@ -107,6 +111,35 @@ class SignalLinkTest {
     }
 
     private fun TestScope.engine() = SignalLink(vault, socket, service, this)
+
+    @Test fun offlineRestartRestoresOnlyVerifiedLocalDataWithoutNetworkAuthorization() = runTest {
+        val db = SignalCryptoTest.Memory()
+        journal = db
+        val link = engine()
+        link.connect()
+        advanceUntilIdle()
+        assertSame(LinkState.Linked, link.state.value)
+        val peer = UUID.randomUUID().toString()
+        db.record(SignalRow(peer, 45, false, "local", null))
+        link.inbox.value!!.close()
+        SignalProvider.verified(null)
+        unreachable = true
+        val restarted = engine()
+        restarted.restore()
+        advanceUntilIdle()
+        assertSame(LinkState.Cached, restarted.state.value)
+        assertTrue(SignalProvider.accounts.value.isEmpty())
+        val cached = restarted.inbox.value!!
+        assertEquals(1, cached.peers.value.single().unread)
+        assertEquals("local", cached.peers.value.single().preview)
+        cached.close()
+        db["verifiedLink"] = null
+        val unverified = engine()
+        unverified.restore()
+        advanceUntilIdle()
+        assertNull(unverified.inbox.value)
+        assertTrue(unverified.state.value is LinkState.Error)
+    }
 
     @Test fun noPhoneDataAndMinimalV2Response() = runTest {
         phoneNumber = false

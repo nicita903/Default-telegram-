@@ -26,7 +26,7 @@ class SignalCryptoTest {
         assertEquals(UUID(0, 0).toString(), receipt.aci(20, 13))
     }
 
-    private class Memory : SignalJournal {
+    internal class Memory : SignalJournal {
         private var values = mutableMapOf<String, ByteArray>()
         override fun get(key: String) = values[key]?.copyOf()
         override fun set(key: String, bytes: ByteArray?) {

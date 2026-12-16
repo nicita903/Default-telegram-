@@ -1,5 +1,7 @@
 # Signal direct text preview
 
+Phase 3 snapshot. See [linked-device sync and unified lists](SIGNAL_SYNC.md) for subsequent changes.
+
 Signal is disabled in the default build. Build the opt-in debug variant with
 `./gradlew "-Pdefault.enableSignal=true" :app:assembleDebug`.
 Use a dedicated test account. Linking grants DEFAULT access to account keys

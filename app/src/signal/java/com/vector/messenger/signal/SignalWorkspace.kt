@@ -40,7 +40,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: SignalLink, close: () -> Unit) {
+internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: SignalLink, close: () -> Unit, direct: Boolean = false) {
     val peers by inbox.peers.collectAsStateWithLifecycle()
     val page by inbox.page.collectAsStateWithLifecycle()
     val state by link.provider.connection.collectAsStateWithLifecycle()
@@ -48,7 +48,7 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
     val typing by inbox.typing.collectAsStateWithLifecycle()
     val peer = peers.firstOrNull { it.id.remoteId == page.peer }
     val accent = MaterialTheme.colorScheme.primary
-    BackHandler(peer != null) { inbox.open("") }
+    BackHandler(peer != null) { if (direct) close() else inbox.open("") }
     Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -62,10 +62,11 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
                 Text(if (peer != null && typing == page.peer) "Typing…" else "Signal · " + state.name,
                     style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (peer != null) TextButton(onClick = { inbox.open("") }) { Text("Chats") }
+            if (!direct && peer != null) TextButton(onClick = { inbox.open("") }) { Text("Chats") }
             DefaultIconControl(MaterialSymbols.Close, "Close Signal", close, quiet = true)
         }
-        if (state == ProviderConnectionState.Disconnected) TextButton(onClick = inbox::reconnect) { Text("Reconnect") }
+        if (inbox.cached) TextButton(onClick = link::restore) { Text("Offline · Reconnect to Signal") }
+        else if (state == ProviderConnectionState.Disconnected) TextButton(onClick = inbox::reconnect) { Text("Reconnect") }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         AnimatedContent(page.peer, modifier = Modifier.weight(1f), label = "Signal chat") { id ->
             if (id.isEmpty()) {
@@ -73,6 +74,12 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
                 val reads by inbox.readReceipts.collectAsStateWithLifecycle()
                 val indicators by inbox.typingIndicators.collectAsStateWithLifecycle()
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val progress by inbox.syncState.collectAsStateWithLifecycle()
+                    Text(progress, style = MaterialTheme.typography.bodyMedium)
+                    Text("Earlier history is unavailable. New supported messages appear after linking.",
+                        style = MaterialTheme.typography.bodySmall)
+                    TextButton(onClick = inbox::requestSync, enabled = state == ProviderConnectionState.Connected &&
+                        progress != "Requesting contacts" && progress != "Downloading contacts") { Text("Refresh contacts") }
                     OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), singleLine = true,
                         label = { Text("Exact Signal username") }, placeholder = { Text("username.12") })
                     DefaultAction("Open conversation", { inbox.lookup(username) }, emphasized = true,
@@ -93,7 +100,7 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
                         Text("Read receipts", Modifier.weight(1f))
                         Switch(reads, { inbox.privacy(it, indicators) })
                     }
-                    RemoveAction(link, false)
+                    if (inbox.cached) RemoveAction(link, true) else RemoveAction(link, false)
                 }
             } else if (peer != null && peer.id.remoteId == id) {
                 ConversationScreen(inbox, engine, peer, page)
@@ -121,7 +128,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
     var compare by remember { mutableStateOf(false) }
     val number by inbox.safetyNumber.collectAsStateWithLifecycle()
     val accounts by engine.accounts.accounts.collectAsStateWithLifecycle()
-    val writable = !peer.changed && accounts.any { it.id == peer.id.accountId } &&
+    val writable = !peer.expires && !peer.self && !peer.changed && accounts.any { it.id == peer.id.accountId } &&
         engine.supports(peer.id.accountId, CoreCapability.Text)
     val rows = page.rows
     val view = remember(rows) {
@@ -140,15 +147,16 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
     }
     val byId = remember(view) { rows.indices.associate { rows[it].id to view[it] } }
     LaunchedEffect(page.peer, rows.firstOrNull()?.id) {
-        if (list.firstVisibleItemIndex < 2 && rows.isNotEmpty()) list.animateScrollToItem(0)
+        if (peer.unread == 0 && rows.firstOrNull()?.outgoing == true && list.firstVisibleItemIndex == 0) list.animateScrollToItem(0)
     }
     val reads by inbox.readReceipts.collectAsStateWithLifecycle()
     LaunchedEffect(page.peer, reads) {
-        if (reads) snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.filter { it.endsWith("r") } }
+        snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.filter { it.endsWith("r") } }
             .distinctUntilChanged().collect { if (it.isNotEmpty()) inbox.visible(page.peer, it) }
     }
     Column(Modifier.fillMaxSize()) {
-        TextButton(onClick = { compare = true; inbox.safety(page.peer) }) {
+        if (peer.expires) Text("Sending is unavailable for disappearing messages.")
+        if (!peer.self && !inbox.cached) TextButton(onClick = { compare = true; inbox.safety(page.peer) }) {
             Text(when {
                 peer.changed -> "Identity changed · Compare safety number"
                 peer.verified -> "Verified · View safety number"

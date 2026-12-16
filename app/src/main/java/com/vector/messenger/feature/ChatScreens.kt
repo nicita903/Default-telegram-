@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.*
+import com.vector.messenger.signal.*
 import com.vector.messenger.design.*
 import com.vector.messenger.feature.media.LocalMediaViewModel
 import com.vector.messenger.feature.media.MediaImages
@@ -68,7 +69,10 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
     val pull = spatialPull ?: remember { PullSearchState() }
     val density = androidx.compose.ui.platform.LocalDensity.current
     val strength = VectorMotionSpec.strength(appearance)
-    val orderedChats = remember(chats) { chats.sortedByDescending(Chat::pinned) }
+    val signal = signalListings()
+    var source by remember(signal != null) { mutableStateOf(AccountFilter.All) }
+    val orderedChats = remember(chats, signal, source, filter) { directoryRows(chats, signal.orEmpty(), source, filter) }
+    val telegram = source != AccountFilter.Signal
     val pinnedCount = orderedChats.indexOfFirst { !it.pinned }.let { if (it == -1) orderedChats.size else it }
     val pinnedExtent = animateFloatAsState(pinnedCount.toFloat(),
         VectorMotionSpec.menuTravel(pinnedCount > 0, 1f, appearance), label = "Pinned surface")
@@ -77,7 +81,8 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
     val rowHeight = if (appearance.compact) 62.dp else 70.dp
     val offset = rememberInteractiveOffset({ pull.distance * .45f * strength }, { pull.tracking })
     val showingPull by remember { derivedStateOf { pull.distance > 0 } }
-    LaunchedEffect(listState, filter, status.session, status.loading) {
+    LaunchedEffect(listState, filter, status.session, status.loading, telegram) {
+        if (!telegram) return@LaunchedEffect
         snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
             .collect { last -> if (status.live && !status.loading && status.error == null && last >= 0 && last >= listState.layoutInfo.totalItemsCount - 5) viewModel.moreChats() }
     }
@@ -93,11 +98,21 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             })
         }
 
-        Text("${chats.size} conversations", style = MaterialTheme.typography.labelSmall, color = colors.secondary,
+        if (signal != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            AccountFilter.entries.forEach { option ->
+                androidx.compose.material3.TextButton(onClick = {
+                    source = option
+                    if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                }) { Text(option.name, color = if (option == source) colors.accent else colors.secondary,
+                    fontWeight = if (option == source) FontWeight.Bold else FontWeight.Normal) }
+            }
+        }
+        Text("${orderedChats.size} conversations", style = MaterialTheme.typography.labelSmall, color = colors.secondary,
             modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 5.dp))
 
-        status.error?.let { DefaultAction(it, viewModel::moreChats, Modifier.padding(horizontal = 20.dp)) }
-        if (chats.isEmpty()) {
+        if (telegram) status.error?.let { DefaultAction(it, viewModel::moreChats, Modifier.padding(horizontal = 20.dp)) }
+        if (orderedChats.isEmpty() && !telegram) EmptyState("No conversations", "No Signal conversations in this folder.")
+        if (orderedChats.isEmpty() && telegram) {
             EmptyState(if (status.live && status.loading) "Loading Telegram chats…" else "No conversations", if (status.live) "Your Telegram chats appear here." else "Try a different search or folder.")
             if (status.live && !status.loading) DefaultAction("Load chats", viewModel::moreChats)
         }
@@ -131,7 +146,15 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
                 }
             }
         }.testTag("chat_list"), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(orderedChats, key = { "${status.session}:${it.id}" }, contentType = { "chat" }) { chat ->
+            items(orderedChats, key = { when (it) {
+                is DirectoryRow.Telegram -> "${status.session}:${it.chat.id}"
+                is DirectoryRow.Signal -> it.entry.key
+            } }, contentType = { if (it is DirectoryRow.Signal) "signal" else "chat" }) { row ->
+                if (row is DirectoryRow.Signal) {
+                    SignalChatRow(row.entry, Modifier.animateItem(placementSpec = VectorMotionSpec.transition(appearance)))
+                    return@items
+                }
+                val chat = (row as DirectoryRow.Telegram).chat
                 val origin = remember(chat.id) { arrayOfNulls<Rect>(1) }
                 if (com.vector.messenger.feature.avatar.LocalAvatarViewModel.current == null) LaunchedEffect(chat.id, chat.photo?.fileId) { viewModel.avatar(chat.id) }
                 ChatRow(chat, { onSelect(chat.id) }, {
@@ -144,7 +167,7 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
                     ).onGloballyPositioned { origin[0] = it.boundsInWindow() }
                         .graphicsLayer { alpha = if (actionChat?.id == chat.id) 0f else 1f })
             }
-            if (status.live && !status.loading && (if (filter == ChatFilter.Archived) status.archiveMore else status.mainMore))
+            if (telegram && status.live && !status.loading && (if (filter == ChatFilter.Archived) status.archiveMore else status.mainMore))
                 item(key = "more_chats") { DefaultAction("Load more chats", viewModel::moreChats, Modifier.padding(16.dp)) }
         }
         }
@@ -159,6 +182,60 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ChatRow(chat: Chat, onClick: () -> Unit, onLongClick: (() -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val appearance = LocalAppearance.current
+    val motion = LocalAvatarMotion.current
+    val anchor = remember(chat.id) { AvatarAnchor() }
+    ConversationRow(chat.title, chat.time, chat.unread, chat.pinned, {
+            if (motion != null && VectorMotionSpec.strength(appearance) > 0f) {
+                motion.flight = anchor.frame()?.let { AvatarFlight(chat.id, it) }
+            }
+        onClick()
+    }, onLongClick, modifier, enabled, avatar = {
+        MovingAvatar(if (enabled) anchor else null, chat.id, header = false) {
+            TelegramAvatar(chat.title, chat.photo, 42.dp, chat.userId ?: chat.id, user = chat.userId != null, allowGallery = enabled)
+        }
+    }, preview = { ChatPreview(chat, it) })
+}
+
+@Composable
+private fun ProviderMark() {
+    val accent = DefaultDesign.colors.accent
+    Canvas(Modifier.size(16.dp).semantics { contentDescription = "Signal" }) {
+        drawCircle(accent, size.minDimension * .32f)
+        drawCircle(accent, size.minDimension * .46f, style = androidx.compose.ui.graphics.drawscope.Stroke(
+            1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(3f, 3f))))
+    }
+}
+
+@Composable
+internal fun SignalChatRow(entry: SignalListing, modifier: Modifier) {
+    var menu by remember { mutableStateOf(false) }
+    val haptic = LocalHapticFeedback.current
+    val enabled = LocalAppearance.current.haptics
+    val time = remember(entry.time) { java.time.Instant.ofEpochMilli(entry.time).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) }
+    Box(modifier) {
+        ConversationRow(entry.title, time, entry.unread, entry.pinned, { openSignal(entry) }, {
+            if (enabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            menu = true
+        }, Modifier, true, avatar = {
+            Box { SignalAvatar(entry); Box(Modifier.align(Alignment.BottomEnd).background(
+                MaterialTheme.colorScheme.surface, DefaultDesign.avatarShape)) { ProviderMark() } }
+        }, preview = {
+            Text(entry.preview, it, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodyMedium, color = DefaultDesign.colors.secondary)
+        })
+        androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+            androidx.compose.material3.DropdownMenuItem({ Text(if (entry.pinned) "Unpin" else "Pin") },
+                { pinSignal(entry); menu = false })
+        }
+    }
+}
+
+@Composable
+private fun ConversationRow(title: String, time: String, unread: Int, pinned: Boolean, onClick: () -> Unit,
+    onLongClick: (() -> Unit)?, modifier: Modifier, enabled: Boolean, avatar: @Composable () -> Unit,
+    preview: @Composable (Modifier) -> Unit) {
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
     val interaction = remember { MutableInteractionSource() }
@@ -168,8 +245,6 @@ private fun ChatRow(chat: Chat, onClick: () -> Unit, onLongClick: (() -> Unit)?,
     val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(VectorMotionSpec.RowPress) else 1f,
         VectorMotionSpec.press(pressed, appearance), label = "Conversation compression")
     val rowShape = composerControlShape()
-    val motion = LocalAvatarMotion.current
-    val anchor = remember(chat.id) { AvatarAnchor() }
     val divider = colors.line.copy(alpha = .4f)
     Row(modifier.fillMaxWidth().graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .drawBehind {
@@ -184,30 +259,25 @@ private fun ChatRow(chat: Chat, onClick: () -> Unit, onLongClick: (() -> Unit)?,
                 Offset(size.width - 18.dp.toPx(), size.height - .5f), strokeWidth = 1f)
         }
         .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = {
-            if (motion != null && VectorMotionSpec.strength(appearance) > 0f) {
-                motion.flight = anchor.frame()?.let { AvatarFlight(chat.id, it) }
-            }
             onClick()
         }, onLongClick = onLongClick, hapticFeedbackEnabled = false)
         .heightIn(min = if (appearance.compact) 62.dp else 70.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(18.dp))
-        MovingAvatar(if (enabled) anchor else null, chat.id, header = false) {
-            TelegramAvatar(chat.title, chat.photo, 42.dp, chat.userId ?: chat.id, user = chat.userId != null, allowGallery = enabled)
-        }
+        avatar()
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(chat.title, fontWeight = if (chat.unread > 0) FontWeight.SemiBold else FontWeight.Medium,
+                Text(title, fontWeight = if (unread > 0) FontWeight.SemiBold else FontWeight.Medium,
                     color = colors.text, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(chat.time, style = MaterialTheme.typography.labelSmall, color = if (chat.unread > 0) colors.active else colors.secondary,
+                Text(time, style = MaterialTheme.typography.labelSmall, color = if (unread > 0) colors.active else colors.secondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChatPreview(chat, Modifier.weight(1f))
-                if (chat.pinned) Icon(VectorIcons.Pin, "Pinned conversation", Modifier.size(13.dp), tint = colors.secondary)
-                if (chat.unread > 0) Box(Modifier.background(colors.accent, DefaultDesign.avatarShape).defaultMinSize(24.dp, 22.dp)
-                    .semantics { contentDescription = "${chat.unread} unread messages" }.padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
-                    Text(if (chat.unread > 999) "999+" else chat.unread.toString(),
+                preview(Modifier.weight(1f))
+                if (pinned) Icon(VectorIcons.Pin, "Pinned conversation", Modifier.size(13.dp), tint = colors.secondary)
+                if (unread > 0) Box(Modifier.background(colors.accent, DefaultDesign.avatarShape).defaultMinSize(24.dp, 22.dp)
+                    .semantics { contentDescription = "${unread} unread messages" }.padding(horizontal = 5.dp), contentAlignment = Alignment.Center) {
+                    Text(if (unread > 999) "999+" else unread.toString(),
                         style = MaterialTheme.typography.labelSmall, color = colors.onAccent, maxLines = 1)
                 }
             }
@@ -270,8 +340,20 @@ internal fun ChatPreviewThumbnail(media: TelegramMedia, modifier: Modifier, chat
 }
 
 @Composable
-fun ContactsScreen(contacts: List<Chat>, onSelect: (Long) -> Unit) {
+fun ContactsScreen(contacts: List<Chat>, unified: Boolean = false, onSelect: (Long) -> Unit) {
+    val entries = if (unified) signalListings() else null
+    val signal = remember(entries) { entries.orEmpty().filter { it.contact }.sortedBy { it.title.lowercase() } }
+    val haptic = LocalHapticFeedback.current
+    val haptics = LocalAppearance.current.haptics
     LazyColumn {
+        items(signal, key = { it.key }, contentType = { "signalContact" }) { entry ->
+            ContactDirectoryRow(entry.title, null, 0, false, status = "Signal", modifier = Modifier.padding(horizontal = 20.dp),
+                avatar = { SignalContactPortrait(entry) }, trailing = { ProviderMark() }) {
+                if (haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                openSignal(entry)
+            }
+            DefaultRule(Modifier.padding(start = 76.dp))
+        }
         items(contacts, key = { it.id }, contentType = { "contact" }) { contact ->
             ContactDirectoryRow(contact.title, contact.photo, contact.userId ?: contact.id, contact.userId != null,
                 status = if (contact.userId != null) "Telegram contact" else if (!contact.isContact) "Group members" else "Contact",
@@ -286,14 +368,14 @@ internal fun ContactDirectoryRow(
     name: String, photo: com.vector.core.profile.ProfilePhoto?, id: Long, user: Boolean,
     status: String = if (user) "Telegram contact" else "Contact",
     modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true,
-    openAvatar: Boolean = true, trailing: @Composable (() -> Unit)? = null, onClick: () -> Unit,
+    openAvatar: Boolean = true, avatar: @Composable (() -> Unit)? = null, trailing: @Composable (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     val colors = DefaultDesign.colors
     Row(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)
         .heightIn(min = if (compact) 54.dp else 76.dp).then(modifier)
         .padding(vertical = if (compact) 6.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        TelegramAvatar(name, photo, if (compact) 36.dp else 44.dp, id, user, allowGallery = openAvatar && trailing == null)
+        if (avatar != null) avatar() else TelegramAvatar(name, photo, if (compact) 36.dp else 44.dp, id, user, allowGallery = openAvatar && trailing == null)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(name, style = MaterialTheme.typography.titleMedium, color = colors.text,
                 maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
