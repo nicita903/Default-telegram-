@@ -976,7 +976,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: Message, reply: Message?, position: MessageGroupPosition,
+internal fun MessageBubble(message: Message, reply: Message?, position: MessageGroupPosition,
     onActions: () -> Unit, onReply: () -> Unit, onReaction: (String) -> Unit, onCancelUpload: () -> Unit, onRetryUpload: () -> Unit, onOpenAttachment: (Attachment) -> Unit,
     mediaViewModel: MediaViewModel?, mediaItem: MediaItem?, onMedia: () -> Unit, statusVisible: Boolean,
     statusTransitions: MessageStatusTransitions, statusSession: Long, videoAutoplay: Boolean = false, preview: Boolean = false, pressHandled: Boolean = false, selectionMode:Boolean=false, callUser: Long? = null,
@@ -984,6 +984,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     onLinkHitTest: (((androidx.compose.ui.geometry.Offset) -> ConversationLink?)?) -> Unit = {},
     onDocument: ((MediaItem, DocumentTransfer) -> Unit)? = null,
     onVote: ((List<Int>) -> Unit)? = null,
+    reactionsEnabled: Boolean = true,
 ) {
     val outgoing = message.outgoing
     val videoCircle = message.media?.kind == MediaKind.VideoNote
@@ -1005,7 +1006,7 @@ private fun MessageBubble(message: Message, reply: Message?, position: MessageGr
     val pulse = remember(message.id) { Animatable(1f) }
     var feedbackJob by remember(message.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val currentReaction by rememberUpdatedState(onReaction)
-    val canDoubleReact = !selectionMode && !preview && !message.localCopy && !message.restricted && !message.isService && message.media == null && message.attachment == null &&
+    val canDoubleReact = reactionsEnabled && !selectionMode && !preview && !message.localCopy && !message.restricted && !message.isService && message.media == null && message.attachment == null &&
         message.delivery !in listOf(Delivery.Sending, Delivery.Failed)
     Column(Modifier.widthIn(max = bubbleMaxWidth).graphicsLayer { translationX = translation.value; scaleX = pulse.value; scaleY = pulse.value }.clip(if (standalone) androidx.compose.ui.graphics.RectangleShape else shape)
         .pointerInput(message.id, replyDistance, message.localCopy, preview, selectionMode) {

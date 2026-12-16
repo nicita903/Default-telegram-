@@ -25,7 +25,7 @@ class DefaultCoreFoundationTest {
         CoreChatId(account, id), "Test", "", "", 2, pinned, false, 1, CoreChatType.Direct, null, date,
         CoreChatPermissions(true, false, false, false),
     )
-    private class Provider(account: CoreAccount) : MessagingProvider, TextMessaging {
+    private open class Provider(account: CoreAccount) : MessagingProvider, TextMessaging {
         override val providerId = account.id.providerId
         override val capabilities = account.capabilities
         override val connection = MutableStateFlow(ProviderConnectionState.Connected)
@@ -49,6 +49,42 @@ class DefaultCoreFoundationTest {
     private fun TestScope.engine(registry: ProviderRegistry): MessagingEngine {
         val diagnostics = CoreDiagnostics()
         return MessagingEngine(registry, AccountManager(registry, backgroundScope, diagnostics), diagnostics, backgroundScope)
+    }
+
+    @Test fun actionVisibilityRequiresRegistrationAuthorizationAndImplementation() = runTest {
+        val owner = account().copy(capabilities = ProviderCapabilities(setOf(CoreCapability.Text, CoreCapability.Editing)))
+        val provider = Provider(owner)
+        val registry = ProviderRegistry(listOf(provider))
+        val engine = engine(registry)
+        assertTrue(engine.supports(owner.id, CoreCapability.Text))
+        assertFalse(engine.supports(owner.id, CoreCapability.Editing))
+        assertFalse(engine.supports(account("other").id, CoreCapability.Text))
+        provider.accounts.value = listOf(owner.copy(capabilities = ProviderCapabilities(emptySet())))
+        assertFalse(engine.supports(owner.id, CoreCapability.Text))
+        provider.accounts.value = listOf(owner.copy(authentication = AccountAuthentication.Required))
+        assertFalse(engine.supports(owner.id, CoreCapability.Text))
+        provider.accounts.value = listOf(owner)
+        registry.unregister(owner.providerId)
+        assertFalse(engine.supports(owner.id, CoreCapability.Text))
+    }
+
+    @Test fun directStreamsDropRowsOutsideRequestedScope() = runTest {
+        val owner = account()
+        val current = chat(owner.id, "1")
+        val foreign = chat(account("other").id, "1")
+        val denied = CorePermission.Denied
+        val message = CoreMessage(CoreMessageId(current.id, "1"), CoreMessageSender(null, CoreMessageSender.Kind.Unknown),
+            CoreMessageContent.Text(CoreText("test")), false, 1, CoreMessageStatus.Received,
+            CoreMessageOrigin.Provider, null, null, emptyList(), CoreMessagePermissions(denied, denied, denied, denied))
+        val provider = object : Provider(owner) {
+            override fun observeChats(account: AccountId) = flowOf(listOf(current, foreign))
+            override fun observeMessages(chat: CoreChatId) = flowOf(listOf(message,
+                message.copy(id = CoreMessageId(foreign.id, "1")),
+                message.copy(id = CoreMessageId(CoreChatId(owner.id, "2"), "1"))))
+        }
+        val engine = engine(ProviderRegistry(listOf(provider)))
+        assertEquals(listOf(current), engine.observeChats(owner.id).first())
+        assertEquals(listOf(message), engine.observeMessages(current.id).first())
     }
 
     @Test fun identitiesAreQualifiedAndRoundTripWithoutDelimiterCollisions() {

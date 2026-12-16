@@ -18,11 +18,38 @@ class MessagingEngine(
         diagnostics.error(error)
         return CoreResult.Failure(error)
     }
+    /** Snapshot for action visibility. Chat/message permissions still apply and dispatch rechecks access. */
+    fun supports(account: AccountId, capability: CoreCapability): Boolean =
+        registry[account.providerId]?.let { it.accessError(account, capability) == null } ?: false
+
+    private fun MessagingProvider.accessError(account: AccountId, capability: CoreCapability): ProviderError? {
+        val active = accounts.value.firstOrNull { it.id == account } ?: return ProviderError.AccountUnavailable
+        if (active.authentication != AccountAuthentication.Authorized) return ProviderError.AuthenticationRequired
+        if (capability !in capabilities || capability !in active.capabilities) return ProviderError.UnsupportedOperation
+        val implemented = when (capability) {
+            CoreCapability.Text -> this is TextMessaging
+            CoreCapability.Editing -> this is MessageEditing
+            CoreCapability.Deletion, CoreCapability.DeleteForEveryone -> this is MessageDeletion
+            CoreCapability.Reactions -> this is MessageReactions
+            CoreCapability.Forwarding -> this is MessageForwarding
+            CoreCapability.Photos -> this is PhotoMessaging
+            CoreCapability.Stickers, CoreCapability.Animations, CoreCapability.InlineResults,
+            CoreCapability.FormattedText, CoreCapability.CustomEmoji -> this is ExpressionMessaging
+            CoreCapability.VoiceMessages -> this is VoiceMessaging
+            CoreCapability.VideoNotes -> this is VideoNoteMessaging
+            CoreCapability.UploadCancellation -> this is UploadOperations
+            CoreCapability.PublicDiscovery -> this is PublicChatDiscovery
+            CoreCapability.History -> this is ConversationCommands || this is HistoryOperations
+            CoreCapability.ReadReceipts -> this is ConversationCommands
+            CoreCapability.Media, CoreCapability.Videos, CoreCapability.VoiceCalls,
+            CoreCapability.VideoCalls, CoreCapability.Stories, CoreCapability.MessagePinning -> false
+        }
+        return if (implemented) null else ProviderError.UnsupportedOperation
+    }
+
     private suspend fun <T> route(account: AccountId, capability: CoreCapability, block: suspend (MessagingProvider) -> CoreResult<T>): CoreResult<T> {
         val provider = registry[account.providerId] ?: return failure(ProviderError.ProviderUnavailable)
-        val active = provider.accounts.value.firstOrNull { it.id == account } ?: return failure(ProviderError.AccountUnavailable)
-        if (active.authentication != AccountAuthentication.Authorized) return failure(ProviderError.AuthenticationRequired)
-        if (capability !in provider.capabilities || capability !in active.capabilities) return failure(ProviderError.UnsupportedOperation)
+        provider.accessError(account, capability)?.let { return failure(it) }
         val result = try { block(provider) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { CoreResult.Failure(ProviderError.ProviderFailure) }
@@ -30,7 +57,9 @@ class MessagingEngine(
         return result
     }
     fun observeChats(account: AccountId): Flow<List<CoreChat>> = registry.providers.flatMapLatest { providers ->
-        providers[account.providerId]?.observeChats(account) ?: flowOf(emptyList())
+        providers[account.providerId]?.observeChats(account)?.map { rows ->
+            if (rows.all { it.accountId == account }) rows else rows.filter { it.accountId == account }
+        } ?: flowOf(emptyList())
     }.let(diagnostics::observe)
     suspend fun discoverPublicChats(account: AccountId, query: String): CoreResult<List<PublicChatMatch>> =
         route(account, CoreCapability.PublicDiscovery) { provider ->
@@ -41,7 +70,9 @@ class MessagingEngine(
             }
         }
     fun observeMessages(chat: CoreChatId): Flow<List<CoreMessage>> = registry.providers.flatMapLatest { providers ->
-        providers[chat.accountId.providerId]?.observeMessages(chat) ?: flowOf(emptyList())
+        providers[chat.accountId.providerId]?.observeMessages(chat)?.map { rows ->
+            if (rows.all { it.id.chatId == chat }) rows else rows.filter { it.id.chatId == chat }
+        } ?: flowOf(emptyList())
     }.let(diagnostics::observe)
     fun observeErrors(account: AccountId): Flow<ProviderError> = registry.providers.flatMapLatest { providers ->
         providers[account.providerId]?.let { provider -> provider.errors.filter { provider.accounts.value.any { it.id == account } } }

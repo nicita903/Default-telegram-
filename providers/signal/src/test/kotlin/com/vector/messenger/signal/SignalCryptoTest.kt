@@ -1,0 +1,124 @@
+package com.vector.messenger.signal
+
+import org.json.JSONObject
+import org.junit.Assert.*
+import org.junit.Test
+import org.signal.libsignal.protocol.*
+import org.signal.libsignal.protocol.ecc.ECKeyPair
+import org.signal.libsignal.protocol.kem.*
+import org.signal.libsignal.protocol.message.*
+import org.signal.libsignal.protocol.state.*
+import java.util.UUID
+
+/** Only persistence and the transport are local. Key generation, X3DH/PQXDH and ratchets are libsignal. */
+class SignalCryptoTest {
+    @Test fun provisioningReceiptWithPniSourceIsNotAnAciConversation() {
+        val bytes = java.io.ByteArrayOutputStream()
+        com.google.protobuf.CodedOutputStream.newInstance(bytes).apply {
+            writeUInt32(1, 5)
+            writeByteArray(19, byteArrayOf(1) + ByteArray(16))
+            writeByteArray(20, ByteArray(16))
+            flush()
+        }
+        val receipt = Fields(bytes.toByteArray())
+        assertTrue(receipt.isPni(19, 11))
+        assertFalse(receipt.isPni(20, 13))
+        assertEquals(UUID(0, 0).toString(), receipt.aci(20, 13))
+    }
+
+    internal class Memory : SignalJournal {
+        private var values = mutableMapOf<String, ByteArray>()
+        override fun get(key: String) = values[key]?.copyOf()
+        override fun set(key: String, bytes: ByteArray?) {
+            if (bytes == null) values.remove(key) else values[key] = bytes.copyOf()
+        }
+        override fun keys(prefix: String, before: String?, limit: Int) =
+            values.keys.filter { it.startsWith(prefix) && (before == null || it < before) }.sortedDescending().take(limit)
+        override fun <T> atomic(block: () -> T): T {
+            val snapshot = values.toMutableMap()
+            try { return block() } catch (e: Throwable) { values = snapshot; throw e }
+        }
+        override fun close() = Unit
+    }
+
+    private class Device(val device: Int = 1, val user: String = UUID.randomUUID().toString(),
+                         val pair: IdentityKeyPair = IdentityKeyPair.generate()) {
+        val db = Memory()
+        val signed = ECKeyPair.generate()
+        val kem = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
+        val ecSig = pair.privateKey.calculateSignature(signed.publicKey.serialize())
+        val pqSig = pair.privateKey.calculateSignature(kem.publicKey.serialize())
+        val reg = 100 + device
+        val bundle = PreKeyBundle(reg, device, PreKeyBundle.NULL_PRE_KEY_ID, null,
+            1, signed.publicKey, ecSig, pair.publicKey, 1, kem.publicKey, pqSig)
+        val record = JSONObject().put("aci", user).put("deviceId", device).put("registrationId", reg)
+            .put("aciIdentity", pair.privateKey.serialize().base64())
+            .put("aciSignedPreKey", SignedPreKeyRecord(1, System.currentTimeMillis(), signed, ecSig).serialize().base64())
+            .put("aciPqLastResortPreKey", KyberPreKeyRecord(1, System.currentTimeMillis(), kem, pqSig).serialize().base64())
+        fun restore() = SignalCrypto(db, SignalSessions(db, record))
+        fun decrypt(packet: Packet, sender: Device): String = db.atomic {
+            val s = restore().keys
+            val cipher = SessionCipher(s, s.local, SignalProtocolAddress(sender.user, sender.device))
+            val msg = packet.message
+            val raw = if (msg is PreKeySignalMessage) cipher.decrypt(msg) else cipher.decrypt(msg as SignalMessage)
+            Fields(SignalWire.parse(raw).blobs.getValue(1)).text(1)!!
+        }
+    }
+
+    @Test fun multiDeviceRestartOutOfOrderAndReplay() {
+        val a = Device()
+        val b = Device()
+        val c = Device(2, b.user, b.pair)
+        a.restore().establish(b.user, b.pair.publicKey, listOf(b.bundle, c.bundle))
+        val packets = (1L..3L).map { a.restore().packets(b.user, SignalWire.message(it, "body$it", null, a.user), null) }
+        for (i in listOf(2, 0, 1)) {
+            assertEquals("body${i + 1}", b.decrypt(packets[i][0], a))
+            assertEquals("body${i + 1}", c.decrypt(packets[i][1], a))
+        }
+        assertThrows(DuplicateMessageException::class.java) { b.decrypt(packets.first()[0], a) }
+        b.db.put("devices/" + token(a.user), JSONObject().put("ids", org.json.JSONArray().put(1)))
+        val reply = b.restore().packets(a.user, SignalWire.message(4, "reply", null, b.user), null).single()
+        assertEquals("reply", a.decrypt(reply, b))
+        assertEquals(a.restore().keys.safety(b.user), b.restore().keys.safety(a.user))
+    }
+
+    @Test fun offlineRetryReusesCiphertextAfterRestart() {
+        val a = Device()
+        val b = Device()
+        a.restore().establish(b.user, b.pair.publicKey, listOf(b.bundle))
+        a.db.put("out/1", JSONObject().put("peer", b.user))
+        val first = a.restore().packets(b.user, SignalWire.message(1, "hello", null, a.user), "out/1")
+        val second = a.restore().packets(b.user, byteArrayOf(), "out/1")
+        assertArrayEquals(first.single().message.serialize(), second.single().message.serialize())
+        assertEquals("hello", b.decrypt(second.single(), a))
+        assertThrows(DuplicateMessageException::class.java) { b.decrypt(first.single(), a) }
+    }
+
+    @Test fun replacementNeedsExplicitComparisonAndClearsSessions() {
+        val a = Device()
+        val b = Device()
+        val replacement = Device(1, b.user)
+        val crypto = a.restore()
+        crypto.establish(b.user, b.pair.publicKey, listOf(b.bundle))
+        val old = crypto.keys.safety(b.user)!!
+        val change = assertThrows(IdentityChanged::class.java) {
+            crypto.establish(b.user, replacement.pair.publicKey, listOf(replacement.bundle))
+        }
+        a.db["changed/" + token(b.user)] = change.replacement.serialize()
+        assertThrows(IllegalArgumentException::class.java) { crypto.keys.confirm(b.user, old) }
+        assertThrows(IllegalStateException::class.java) { crypto.packets(b.user, byteArrayOf(), null) }
+        crypto.keys.confirm(b.user, crypto.keys.safety(b.user)!!)
+        assertTrue(crypto.devices(b.user).isEmpty())
+        assertEquals(replacement.pair.publicKey, a.restore().keys.known(b.user))
+    }
+
+    @Test fun receiptsCannotRegressOrAffectAnotherConversation() {
+        val db = Memory()
+        db.record(SignalRow("a", 123, true, "text", null))
+        db.advance("b", 123, SignalStatus.Read)
+        assertEquals(SignalStatus.Sending, db.row("a", rowId(123, true))!!.status)
+        db.advance("a", 123, SignalStatus.Read)
+        db.advance("a", 123, SignalStatus.Delivered)
+        assertEquals(SignalStatus.Read, db.row("a", rowId(123, true))!!.status)
+    }
+}

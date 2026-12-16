@@ -9,7 +9,20 @@ plugins {
     id("com.google.dagger.hilt.android")
 }
 
+val signalEnabled = providers.gradleProperty("default.enableSignal").orNull == "true"
 android {
+    sourceSets["main"].java.srcDir(if (signalEnabled) "src/signal/java" else "src/noSignal/java")
+    if (signalEnabled) {
+        // Match DEFAULT's verified native TDLib, calling and sticker inventory.
+        defaultConfig.ndk.abiFilters += "arm64-v8a"
+        val localNdk = rootProject.file(".native/android-ndk-r28c")
+        if (localNdk.resolve("source.properties").isFile) {
+            ndkVersion = "28.2.13676358"
+            ndkPath = localNdk.absolutePath
+        }
+        packaging.resources.excludes += setOf("libsignal*.dylib", "signal_jni*.dll", "libsignal*.so")
+        packaging.jniLibs.excludes += "**/libsignal_jni_testing.so"
+    }
     namespace = "com.vector.messenger"
     compileSdk = 36
 
@@ -42,6 +55,7 @@ android {
     // Official Android CMake target already strips this prebuilt library; no SDK NDK install is needed by AGP.
     packaging { jniLibs { keepDebugSymbols += "**/libtdjsonjava.so" } }
     compileOptions {
+        isCoreLibraryDesugaringEnabled = signalEnabled
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
@@ -54,6 +68,11 @@ kotlin {
 }
 
 dependencies {
+    if (signalEnabled) {
+        coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
+        implementation(project(":providers:signal"))
+        implementation("org.signal:libsignal-android:0.109.2")
+    }
     implementation("com.caverock:androidsvg-aar:1.4")
     implementation("androidx.core:core-telecom:1.0.0") // Official stable baseline; compatible with the existing SDK/toolchain.
     implementation("androidx.camera:camera-camera2:1.5.0")

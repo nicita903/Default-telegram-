@@ -135,6 +135,7 @@ internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Uni
             is AuthStep.Unsupported -> { Text("Additional Telegram step", style = MaterialTheme.typography.headlineSmall); Text(step.explanation) }
         }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        com.vector.messenger.signal.SignalAccount()
     }
     if (logoutConfirmation) DefaultDialog("Log out of Telegram?", { logoutConfirmation = false }) {
         Text("This closes the Telegram session and removes its local TDLib data after Telegram confirms logout. Demo chats are separate.")
@@ -144,7 +145,8 @@ internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Uni
 }
 
 @Composable
-private fun LoginQr(link: String) {
+internal fun LoginQr(link: String, description: String = "Telegram login QR code",
+    error: String = "Unable to display this QR code. Wait for Telegram to provide an updated link.") {
     // Drop the previous bitmap immediately on a new TDLib link, including on expiry/rotation.
     key(link) {
         var failed by remember { mutableStateOf(false) }
@@ -158,8 +160,8 @@ private fun LoginQr(link: String) {
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
             catch (_: Exception) { failed = true }
         }
-        bitmap?.let { Image(it, "Telegram login QR code", Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp)) }
-            ?: if (failed) Text("Unable to display this QR code. Wait for Telegram to provide an updated link.")
+        bitmap?.let { Image(it, description, Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp)) }
+            ?: if (failed) Text(error)
             else CircularProgressIndicator(Modifier.size(28.dp))
     }
 }

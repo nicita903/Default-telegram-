@@ -600,7 +600,7 @@ private fun VectorNavigationHost(
                         if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch, spatialPull = searchPull)
                         else {
                             val allChats by chats.chats.collectAsStateWithLifecycle()
-                            ContactsScreen(allChats.filter { it.isContact }, onDirectory ?: open)
+                            ContactsScreen(allChats.filter { it.isContact }, unified = true, onSelect = onDirectory ?: open)
                         }
                     }
                 }
