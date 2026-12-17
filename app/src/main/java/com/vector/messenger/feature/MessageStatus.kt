@@ -26,7 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** Session-scoped consumption prevents a status transition replay after row disposal or navigation. */
-internal class MessageStatusTransitions {
+internal class MessageStatusTransitions(val sentDescription: String = "Sent to Telegram") {
     private var session: Long? = null
     private val states = linkedMapOf<Pair<Long, Long>, Delivery>()
     fun record(epoch: Long, message: Message): Delivery? {
@@ -117,7 +117,7 @@ internal fun MessageTimestamp(message: Message, statusVisible: Boolean, transiti
     Text(message.time, modifier.widthIn(max = 112.dp).semantics {
         contentDescription = "${message.time}, " + when (message.delivery) {
             Delivery.Read -> "Read"
-            Delivery.Sent -> "Sent to Telegram"
+            Delivery.Sent -> transitions.sentDescription
             Delivery.Sending -> "Sending message"
             Delivery.Failed -> "Message failed to send"
             else -> ""

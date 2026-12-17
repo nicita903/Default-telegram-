@@ -27,6 +27,33 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     val account = AccountId(SignalProvider.providerId, record.getString("localId"))
     private val keys = SignalSessions(db, record)
     private val crypto = SignalCrypto(db, keys)
+    private val profile = SignalProfile(db, record, keys.identityKeyPair.publicKey)
+    val owner = profile.owner
+    private val canEdit = MutableStateFlow(false)
+    val editableProfile = canEdit.asStateFlow()
+    private var profileRequested = false
+    fun loadProfile() = task {
+        val socket = chat ?: return@task
+        if (profileRequested) return@task
+        profileRequested = true
+        try {
+            profile.fetch(socket)
+            canEdit.value = profile.editable
+        } catch (_: Exception) { profileRequested = false }
+    }
+
+    suspend fun editProfile(first: String, last: String, about: String): Boolean = withContext(queue) {
+        val socket = chat ?: return@withContext false
+        if (closed || revoked || !profile.editable) return@withContext false
+        try {
+            profile.edit(socket, first.trim(), last.trim(), about.trim())
+            true
+        } catch (_: Exception) {
+            profileRequested = false
+            loadProfile()
+            false
+        } finally { canEdit.value = profile.editable }
+    }
     private val network by lazy { Network(Network.Environment.PRODUCTION, AGENT, emptyMap(), Network.BuildVariant.PRODUCTION) }
     private val queue = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + queue)
@@ -77,7 +104,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (change: IdentityChanged) { changed(change) }
-            catch (_: Rejected) { problem.value = "Signal rejected this request. Check the recipient and account." }
+            catch (e: Rejected) { problem.value = e.reason }
             catch (_: Exception) { problem.value = "Signal could not complete this operation. Try reconnecting." }
         }
     }
@@ -132,6 +159,8 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         reconnect = null
         val socket = chat
         chat = null
+        profileRequested = false
+        canEdit.value = false
         runCatching { socket?.disconnect() }
         if (!revoked && !cached) SignalProvider.state(ProviderConnectionState.Disconnected)
     }
@@ -197,6 +226,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             if (discoverContacts && db["snapshot"] == null) requestSync()
         } else if (db["requested"] == null && db["snapshot"] == null) requestSync()
         drain()
+        loadProfile()
     }
 
     fun networkAvailable() = task {
@@ -298,7 +328,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             establish(keys.self)
             for (type in listOf(3, 1)) {
                 val packets = crypto.packets(keys.self, SignalWire.syncRequest(type), null)
-                AuthMessagesService(socket).sendSyncMessage(clock(), packets, false).get().value()
+                AuthMessagesService(socket).sendSyncMessage(clock(), packets, false).get(30, TimeUnit.SECONDS).value()
             }
             db["requested"] = byteArrayOf(1)
             progress.value = "Waiting for primary device"
@@ -447,7 +477,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         val socket = network.connectUnauthChat(listener).get(25, TimeUnit.SECONDS)
         val aci = try {
             socket.start()
-            UnauthUsernamesService(socket).lookUpUsernameHash(hash).get().value()
+            UnauthUsernamesService(socket).lookUpUsernameHash(hash).get(30, TimeUnit.SECONDS).value()
         } finally { socket.disconnect() }
         val peer = aci?.toServiceIdString()
         if (peer == null || peer == keys.self) {
@@ -466,8 +496,13 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     private fun establish(peer: String) {
         val socket = chat ?: throw IOException()
         val (identity, bundles) = AuthKeysService(socket).getPreKeys(ServiceId.Aci.parseFromString(peer),
-            DeviceSpecifier.AllDevices).get().value()
-        crypto.establish(peer, identity, if (peer == keys.self) bundles.filter { it.deviceId != keys.local.deviceId } else bundles)
+            DeviceSpecifier.AllDevices).get(30, TimeUnit.SECONDS).value()
+        val remote = if (peer == keys.self) bundles.filter { it.deviceId != keys.local.deviceId } else bundles
+        if (remote.isEmpty()) {
+            if (peer == keys.self) throw NoOtherDevice()
+            throw Rejected()
+        }
+        crypto.establish(peer, identity, remote)
     }
 
     fun safety(peer: String) = task {
@@ -479,7 +514,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         require(selected == peer)
         db.atomic {
             if (keys.pending(peer) != null) {
-                for (id in db.keys("out/", limit = Int.MAX_VALUE)) {
+                for (id in listOf("out/", "failed/").flatMap { db.keys(it, limit = Int.MAX_VALUE) }) {
                     val entry = db.json(id)!!
                     if (entry.getString("peer") == peer) {
                         db.advance(peer, entry.getLong("time"), SignalStatus.Failed)
@@ -513,9 +548,23 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         CoreResult.Success(CommandReceipt.Accepted)
     }
 
+    private class NoOtherDevice : Exception()
+
+    fun retryMessage(id: CoreMessageId) = task {
+        if (cached || revoked || id.chatId.accountId != account || id.chatId.remoteId != selected) return@task
+        val row = db.row(selected, id.remoteId) ?: return@task
+        if (!row.outgoing || db.restricted(selected) || keys.pending(selected) != null) return@task
+        if (!db.retrySend(selected, row.timestamp)) return@task
+        problem.value = null
+        updatePage()
+        if (chat == null) connect() else drain()
+    }
+
     private fun transmit(peer: String, at: Long, body: ByteArray, out: String? = null, ephemeral: Boolean = false) {
         val socket = chat ?: throw IOException()
-        if (crypto.devices(peer).isEmpty()) establish(peer)
+        val frozen = out != null && db.json(out)?.has("packets") == true
+        if (peer == keys.self && !record.optBoolean("hasLinkedPeers", true)) throw NoOtherDevice()
+        if (!frozen && crypto.devices(peer).isEmpty()) establish(peer)
         // Signal's Note to Self is a sent transcript to our other devices.
         val self = peer == keys.self
         val content = if (self) {
@@ -524,13 +573,19 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         } else body
         val service = AuthMessagesService(socket)
         repeat(2) { attempt ->
-            val packets = crypto.packets(peer, content, out)
-            val result = if (self) service.sendSyncMessage(at, packets, true).get()
-                else service.sendMessage(ServiceId.Aci.parseFromString(peer), at, packets, ephemeral, out != null).get()
+            val packets = try {
+                crypto.packets(peer, content, out)
+            } catch (missing: NoSessionException) {
+                if (frozen) throw missing
+                establish(peer)
+                crypto.packets(peer, content, out)
+            }
+            val result = if (self) service.sendSyncMessage(at, packets, true).get(30, TimeUnit.SECONDS)
+                else service.sendMessage(ServiceId.Aci.parseFromString(peer), at, packets, ephemeral, out != null).get(30, TimeUnit.SECONDS)
             when (result) {
                 is RequestResult.Success -> return
                 is RequestResult.NonSuccess -> {
-                    if (result.error !is MismatchedDeviceException || attempt != 0) throw Rejected()
+                    if (result.error !is MismatchedDeviceException || attempt != 0) throw Rejected(result.error)
                     // Signal explicitly rejected the entire batch. Refresh all device registrations.
                     establish(peer)
                     if (out != null) db.put(out, db.json(out)!!.apply { remove("packets") })
@@ -539,7 +594,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                     if (out != null) retry(maxOf(delayMs, result.retryAfter?.toMillis() ?: 0L))
                     throw IOException()
                 }
-                else -> throw IOException()
+                is RequestResult.ApplicationError -> throw Rejected(result.cause)
             }
         }
     }
@@ -554,7 +609,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                 val at = item.getLong("time")
                 val peer = item.getString("peer")
                 val read = item.optBoolean("read")
-                if (db.blocked(peer) || (read && (ghost || !reads.value))) {
+                if (!record.optBoolean("hasLinkedPeers", true) || db.blocked(peer) || (read && (ghost || !reads.value))) {
                     db[key] = null
                     continue
                 }
@@ -568,7 +623,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                 }
                 for (attempt in 0..1) {
                     val packets = crypto.packets(keys.self, body, key)
-                    val result = AuthMessagesService(socket).sendSyncMessage(at, packets, !read).get()
+                    val result = AuthMessagesService(socket).sendSyncMessage(at, packets, !read).get(30, TimeUnit.SECONDS)
                     if (result is RequestResult.NonSuccess && result.error is MismatchedDeviceException && attempt == 0) {
                         establish(keys.self)
                         db.put(key, item.apply { remove("packets") })
@@ -578,6 +633,9 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                         break
                     }
                 }
+            } catch (_: NoOtherDevice) {
+                // A sole primary has no other device to mirror to.
+                db[key] = null
             } catch (_: Exception) {
                 problem.value = "Linked-device update pending. Reconnect to retry."
                 return
@@ -593,24 +651,47 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             val pending = db.json(id) ?: continue
             val at = pending.getLong("time")
             val peer = pending.getString("peer")
-            if (db.restricted(peer) || keys.pending(peer) != null) continue
+            if (keys.pending(peer) != null) continue
+            if (db.restricted(peer)) {
+                db.atomic { db.advance(peer, at, SignalStatus.Failed); db[id] = null }
+                continue
+            }
             val row = db.row(peer, rowId(at, true)) ?: continue
             try {
                 val reply = row.replyId?.let { db.row(peer, it) }
                 transmit(peer, at, SignalWire.message(at, row.body, reply, keys.self), id)
                 db.atomic {
                     db.advance(peer, at, SignalStatus.Sent)
-                    if (peer != keys.self) db.put("mirror/" + index(at), JSONObject().put("time", at).put("peer", peer))
+                    if (peer != keys.self && record.optBoolean("hasLinkedPeers", true)) db.put("mirror/" + index(at), JSONObject().put("time", at).put("peer", peer))
                 }
                 delayMs = 1000
+                problem.value = null
             } catch (e: IdentityChanged) { changed(e) }
-            catch (_: Rejected) {
-                db.atomic { db.advance(peer, at, SignalStatus.Failed); db[id] = null }
-                problem.value = "Signal rejected a message. Check the recipient or service limits."
-            } catch (_: Exception) {
-                if (reconnect?.isActive != true) retry()
-                problem.value = "Waiting to retry the same encrypted message."
-                break
+            catch (e: Exception) {
+                val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                if (cause is DeviceDeregisteredException) { markRevoked(); return }
+                if (cause is IOException || cause is java.util.concurrent.TimeoutException) {
+                    // Reload after encryption. The pre-send snapshot lacks the ratchet output.
+                    val saved = db.json(id) ?: continue
+                    val count = saved.optInt("attempts") + 1
+                    if (count < 5) {
+                        if (cause is java.util.concurrent.TimeoutException || cause is ConnectionInvalidatedException) {
+                            disconnect()
+                        }
+                        db.put(id, saved.put("attempts", count))
+                        if (reconnect?.isActive != true) retry()
+                        problem.value = "Signal connection interrupted. Retrying…"
+                        break
+                    }
+                }
+                val reason = when (cause) {
+                    is Rejected -> cause.reason
+                    is NoOtherDevice -> "Note to Self needs another linked device."
+                    is IOException, is java.util.concurrent.TimeoutException -> "Delivery unconfirmed. Retry the original packet."
+                    is NoSessionException -> "Missing Signal session. Retry to refresh device keys."
+                    else -> "Could not prepare or submit this encrypted message."
+                }
+                db.failSend(peer, at, reason)
             }
         }
         if (ids.isNotEmpty()) updatePage()

@@ -157,7 +157,7 @@ class MainActivity : ComponentActivity() {
                 com.vector.messenger.calling.LocalVoiceCalls provides voiceCalls,
                 com.vector.messenger.feature.avatar.LocalAvatarViewModel provides avatars,
                 com.vector.messenger.feature.profile.LocalProfileModuleViewModel provides profileModule,
-                com.vector.messenger.feature.avatar.LocalAccountAction provides { accountPanel = AccountPanel.Telegram },
+                com.vector.messenger.feature.avatar.LocalAccountAction provides { accountPanel = AccountPanel.Overview },
                 com.vector.messenger.feature.music.LocalMusicViewModel provides music) {
             DefaultTheme {
                 CompositionLocalProvider(androidx.compose.ui.platform.LocalHapticFeedback provides com.vector.messenger.feature.personalizedHaptics(appearance)) {
@@ -166,7 +166,7 @@ class MainActivity : ComponentActivity() {
                     // Calling remains available over the gate; no chat or account navigation is composed.
                     com.vector.messenger.calling.VoiceCallHost()
                 } else {
-                DefaultApp(chats, preferences, search, onAccount = { accountPanel = AccountPanel.Telegram },
+                DefaultApp(chats, preferences, search, onAccount = { accountPanel = AccountPanel.Overview },
                     notificationHost = notifications, soundHost = sounds, onAddAccount = { accountPanel = AccountPanel.Choose })
                 com.vector.messenger.feature.audio.AudioLifecycle()
                 com.vector.messenger.feature.music.NowPlayingHost()
@@ -175,8 +175,9 @@ class MainActivity : ComponentActivity() {
                 com.vector.messenger.signal.SignalSession(messagingProviders, messagingEngine, preferences)
                 when (accountPanel) {
                     AccountPanel.Choose -> AccountPicker { accountPanel = it }
-                    AccountPanel.Telegram -> AuthenticationDialog(account, profile, onClose = { accountPanel = null })
-                    AccountPanel.Signal -> com.vector.messenger.signal.SignalAccount { accountPanel = null }
+                    AccountPanel.Overview, AccountPanel.Telegram, AccountPanel.Signal ->
+                        AuthenticationDialog(account, profile, onClose = { accountPanel = null },
+                            showAccounts = accountPanel != AccountPanel.Telegram, signalFirst = accountPanel == AccountPanel.Signal)
                     null -> Unit
                 }
                 com.vector.messenger.feature.avatar.AvatarHost(avatars, chats)

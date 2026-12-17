@@ -49,6 +49,7 @@ internal class SignalService : DeviceService {
             if (record.getInt("deviceId") == 1) throw LinkFailure("Signal no longer recognizes this primary device.")
             throw LinkFailure.Invalid
         }
+        record.put("hasLinkedPeers", devices.length() > 1)
     }
 
     override fun unlink(record: JSONObject) {

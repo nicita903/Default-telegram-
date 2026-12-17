@@ -76,9 +76,26 @@ internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onBack: () -> Unit, o
         if (identity.key.providerId == TelegramProfileIdentityAdapter.Provider) {
             TelegramProfilePage(vm, identity, onBack, onEdit, onNew, onPost)
         } else {
-            Column(Modifier.fillMaxSize().background(profileCanvas()).verticalScroll(rememberScrollState()).padding(20.dp)) {
-                DefaultIconControl(MaterialSymbols.ArrowBack, "Back from profile", onBack)
-                PersonalProfileHeader(identity, showProvider = identities.size > 1)
+            val bitmap = (identity.avatar as? ProfileAvatar.Memory)?.image
+            val portrait = Portrait(identity.displayName, null, null, bitmap)
+            var showPhoto by remember(identity.key) { mutableStateOf(false) }
+            ProfilePortraitLayout(portrait, back = onBack, backLabel = "Back from profile", hasPages = false,
+                header = { height, rounding ->
+                    Column(Modifier.fillMaxWidth()) {
+                        if (bitmap != null) Spacer(Modifier.fillMaxWidth().height(height)
+                            .clickable(onClickLabel = "View Signal profile photo") { showPhoto = true })
+                        ProfileCard(identity.displayName, bitmap != null, rounding,
+                            subtitle = { Text("Signal", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium) },
+                            actions = { com.vector.messenger.signal.SignalProfileEdit(identity) },
+                            avatar = { IdentityAvatar(identity, 60.dp) },
+                            details = { PersonalDetails(identity, null) })
+                    }
+                }, pages = {})
+            if (showPhoto && bitmap != null) androidx.compose.ui.window.Dialog({ showPhoto = false },
+                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
+                    securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
+                Image(bitmap, "Signal profile photo", Modifier.fillMaxSize().background(Color.Black).clickable { showPhoto = false },
+                    contentScale = ContentScale.Fit)
             }
         }
     }
@@ -117,9 +134,19 @@ private fun PersonalDetails(identity: ProfileIdentity, phone: String?) {
 }
 
 @Composable
+internal fun IdentityAvatar(identity: ProfileIdentity, size: androidx.compose.ui.unit.Dp) {
+    val image = (identity.avatar as? ProfileAvatar.Memory)?.image
+    androidx.compose.animation.Crossfade(image, label = "Profile avatar") { bitmap ->
+        if (bitmap != null) Image(bitmap, null, Modifier.size(size).clip(DefaultDesign.avatarShape), contentScale = ContentScale.Crop)
+        else ChatAvatar(identity.displayName, size, identity.key.saveKey.hashCode().toLong())
+    }
+}
+
+@Composable
 private fun PersonalAvatar(identity: ProfileIdentity, change: (() -> Unit)?) {
     Box {
         when (val avatar = identity.avatar) {
+            is ProfileAvatar.Memory -> IdentityAvatar(identity, 108.dp)
             is ProfileAvatar.Telegram -> TelegramAvatar(identity.displayName, avatar.photo, 108.dp, avatar.userId, user = true)
             is ProfileAvatar.LocalFile -> {
                 val edge = with(LocalDensity.current) { 108.dp.roundToPx() }

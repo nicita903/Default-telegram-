@@ -20,6 +20,7 @@ internal data class ProfileCapabilities(val fields: Set<ProfileFieldCapability>,
 }
 internal sealed interface ProfileAvatar {
     data class Telegram(val userId: Long, val photo: ProfilePhoto?) : ProfileAvatar
+    class Memory(val image: androidx.compose.ui.graphics.ImageBitmap) : ProfileAvatar
     data class LocalFile(val path: String) : ProfileAvatar
 }
 internal data class ProfileIdentity(val key: ProfileIdentityKey, val displayName: String, val username: String?,
@@ -28,6 +29,8 @@ internal data class ProfileIdentity(val key: ProfileIdentityKey, val displayName
 /** Existing repositories own all account lifetimes and provider operations. This merges read-only
  * connected-account snapshots; registering another source never creates or activates a session.
  */
+internal val signalProfiles = kotlinx.coroutines.flow.MutableStateFlow<List<ProfileIdentity>>(emptyList())
+
 internal data class ConnectedProfileSource(val providerId: String, val identities: Flow<List<ProfileIdentity>>)
 internal fun connectedProfileIdentities(sources: List<ConnectedProfileSource>): Flow<List<ProfileIdentity>> =
     combine(sources.map { source -> source.identities }) { snapshots ->

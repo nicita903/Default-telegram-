@@ -113,7 +113,7 @@ internal class SignalSync(private val db: SignalJournal, private val self: Strin
         val previous = db.keys("blocked/", limit = Int.MAX_VALUE).toSet()
         (previous - fresh).forEach { db[it] = null }
         (fresh - previous).forEach { db[it] = byteArrayOf(1) }
-        for (key in db.keys("out/", limit = Int.MAX_VALUE)) {
+        for (key in listOf("out/", "failed/").flatMap { db.keys(it, limit = Int.MAX_VALUE) }) {
             val out = db.json(key)!!
             val peer = out.getString("peer")
             if (peer in blocked) {

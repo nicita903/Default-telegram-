@@ -55,6 +55,7 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
     val link = Session.instance ?: return
     val active by link.inbox.collectAsStateWithLifecycle()
     val inbox = active ?: return
+    PublishSignalIdentity(inbox)
     // Only observe network availability while the linked account is in the foreground.
     LifecycleStartEffect(link) {
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)
@@ -88,7 +89,7 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
             )) {
                 FloatingBackdropHost {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        SignalWorkspace(inbox, messaging, link, ::dismiss, direct = true)
+                        SignalConversation(inbox, messaging, link, ::dismiss)
                     }
                 }
             }
@@ -117,7 +118,8 @@ internal fun SignalAccount(onClose: () -> Unit) {
         FloatingBackdropHost {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if ((state == LinkState.Linked || state == LinkState.Cached) && inbox != null) {
-                    SignalWorkspace(inbox!!, Session.engine, engine, ::close)
+                    // The shared Account screen takes over once the account identity is published.
+                    Waiting("Opening account…")
                 } else {
                 Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding()
                     .verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {

@@ -25,8 +25,9 @@ internal class ProfileModuleViewModel @Inject constructor(private val profile: P
     private val mutable = MutableStateFlow(ProfileModuleState())
     val state = mutable.asStateFlow()
     val identities = connectedProfileIdentities(listOf(ConnectedProfileSource(TelegramProfileIdentityAdapter.Provider,
-        combine(account, state) { owner, profile -> TelegramProfileIdentityAdapter.connected(owner, profile.details) }.distinctUntilChanged())))
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+        combine(account, state) { owner, profile -> TelegramProfileIdentityAdapter.connected(owner, profile.details) }.distinctUntilChanged()),
+        ConnectedProfileSource("signal", signalProfiles)))
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(0, 0), emptyList())
     val displayedProfile = saved.getStateFlow("displayedProfile", "")
     fun displayProfile(key: ProfileIdentityKey) {
         if (identities.value.any { it.key == key }) saved["displayedProfile"] = key.saveKey

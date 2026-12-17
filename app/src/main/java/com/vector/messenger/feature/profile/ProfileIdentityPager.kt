@@ -8,6 +8,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import kotlin.math.abs
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.dp
@@ -35,8 +39,16 @@ internal fun ProfileIdentityPager(identities: List<ProfileIdentity>, selected: S
         if (wanted != pager.currentPage) pager.scrollToPage(wanted)
         onSelected(identities[wanted].key)
     }
+    val haptic = LocalHapticFeedback.current
+    val currentAppearance by rememberUpdatedState(appearance)
+    val expandedPages = remember(keys) { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(pager, keys) {
-        snapshotFlow { pager.settledPage }.collect { index -> identities.getOrNull(index)?.let { onSelected(it.key) } }
+        var previous = pager.settledPage
+        snapshotFlow { pager.settledPage }.collect { index ->
+            if (previous != index && currentAppearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+            previous = index
+            identities.getOrNull(index)?.let { onSelected(it.key) }
+        }
     }
     Column(Modifier.fillMaxSize()) {
         if (identities.size > 1) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
@@ -50,14 +62,38 @@ internal fun ProfileIdentityPager(identities: List<ProfileIdentity>, selected: S
                         else pager.animateScrollToPage(index, animationSpec = VectorMotionSpec.transition(appearance))
                     }
                 }, contentAlignment = Alignment.Center) {
-                    Box(Modifier.size(6.dp).background(DefaultDesign.colors.accent.copy(alpha = if (pager.currentPage == index) 1f else .25f), DefaultDesign.avatarShape))
+                    Box(Modifier.size(32.dp).background(DefaultDesign.colors.accent.copy(alpha = if (pager.currentPage == index) .18f else .04f), DefaultDesign.avatarShape)
+                        .graphicsLayer { alpha = if (pager.currentPage == index) 1f else .55f }, contentAlignment = Alignment.Center) {
+                        ProviderGlyph(identity.key.providerId)
+                    }
                 }
             } }
         }
-        HorizontalPager(state = pager, key = { identities[it].key.saveKey }, userScrollEnabled = identities.size > 1,
+        HorizontalPager(state = pager, key = { identities[it].key.saveKey }, userScrollEnabled = identities.size > 1 && expandedPages[keys.getOrNull(pager.currentPage)] != true,
             modifier = Modifier.weight(1f).then(if (identities.size > 1) Modifier.excludeModuleGestures() else Modifier)) { index ->
             val identity = identities[index]
-            pageState.SaveableStateProvider(identity.key.saveKey) { page(identity) }
+            val motion = VectorMotionSpec.strength(appearance)
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                val offset = abs(pager.getOffsetDistanceInPages(index)).coerceAtMost(1f)
+                alpha = 1f - .28f * offset * motion
+                scaleX = 1f - .025f * offset * motion
+                scaleY = scaleX
+            }) {
+                CompositionLocalProvider(LocalProfilePhotoExpanded provides { expanded ->
+                    if (expanded) expandedPages[identity.key.saveKey] = true else expandedPages.remove(identity.key.saveKey)
+                }) {
+                    pageState.SaveableStateProvider(identity.key.saveKey) { page(identity) }
+                }
+            }
         }
     }
+}
+
+internal val LocalProfilePhotoExpanded = compositionLocalOf<(Boolean) -> Unit> { {} }
+
+@Composable
+internal fun ProviderGlyph(provider: String) {
+    if (provider == "signal") com.vector.messenger.feature.ProviderMark()
+    else androidx.compose.material3.Icon(com.vector.messenger.design.VectorIcons.Send, "Telegram",
+        modifier = Modifier.size(16.dp), tint = DefaultDesign.colors.accent)
 }

@@ -57,6 +57,33 @@ Choose **Show QR code** to link, or manage an existing link here. The standard Q
 new traffic. The experimental history option requests a separate transfer
 during linking. Approve only a trusted device on the primary phone.
 
+## Outgoing text and profiles
+
+Account lists the active sessions. Select Signal for privacy, contact discovery,
+username lookup and logout. My profile uses the existing account pager. Signal
+owner names, bios and avatars are read through libsignal and the encrypted
+journal. Accounts without a decryptable profile show a provider fallback.
+Name and bio editing requires an eligible Signal profile or service confirmation
+that the primary has no profile. Avatar upload is unavailable.
+
+The composer queues text through MessagingEngine and SignalProvider. A queued
+row is Pending until service acceptance. Delivered and Read require receipts.
+Replies can use a restored incoming session after checking its identity, sender
+chain and registration. A missing session triggers device discovery. Only a
+confirmed batch rejection for mismatched devices permits replacing the saved
+ciphertext after a fresh key lookup. Retries after an ambiguous response keep
+the original message timestamp, recipient and ciphertext. After five transport
+failures the entry moves to the encrypted failed queue. A late receipt removes
+the retry entry. A failed self transcript cannot requeue the recipient message.
+
+The multi-device test previously inserted a device list into the receiving
+journal. It now tests the reverse direction directly from the restored sessions.
+Local tests also cover lost acknowledgments, repeated retry taps, duplicate
+ciphertext rejection and late delivery. No registered device was used to verify
+the new send path, fetch or edit a live profile, or exchange recipient texts.
+A Signal rate-limit challenge requires additional verification. DEFAULT reports
+it as a failure and does not attempt to bypass it.
+
 ## Implementation audit
 
 - Phase 1 provided the provider registry, capabilities and scoped identities.

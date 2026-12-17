@@ -198,7 +198,7 @@ private fun ChatRow(chat: Chat, onClick: () -> Unit, onLongClick: (() -> Unit)?,
 }
 
 @Composable
-private fun ProviderMark() {
+internal fun ProviderMark() {
     val accent = DefaultDesign.colors.accent
     Canvas(Modifier.size(16.dp).semantics { contentDescription = "Signal" }) {
         drawCircle(accent, size.minDimension * .32f)

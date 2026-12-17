@@ -73,7 +73,10 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
-internal data class Portrait(val name: String, val owner: AvatarOwner, val photo: ProfilePhoto?)
+internal data class Portrait(val name: String, val owner: AvatarOwner?, val photo: ProfilePhoto?,
+                             val image: androidx.compose.ui.graphics.ImageBitmap? = null) {
+    val hasPhoto get() = photo != null || image != null
+}
 
 internal fun profileBannerHeight(screenHeightDp: Float): Float = (screenHeightDp * .25f).coerceIn(112f, 240f)
 
@@ -135,12 +138,17 @@ internal fun ProfilePortraitLayout(
         val bar = 64.dp
         // Only the visible banner and the sheet's curved corners need a bitmap.
         val banner = profileBannerHeight(maxHeight.value).dp
-        val expanded = if (portrait.photo == null) 0.dp else banner - bar
+        val expanded = if (!portrait.hasPhoto) 0.dp else banner - bar
         val density = LocalDensity.current
-        val extra = if (portrait.photo == null) 0f else with(density) {
+        val extra = if (!portrait.hasPhoto) 0f else with(density) {
             (minOf(maxWidth, maxHeight - 108.dp) - banner).toPx().coerceAtLeast(0f)
         }
         SideEffect { scroll.allowExpansion(extra) }
+        val onExpansion by rememberUpdatedState(LocalProfilePhotoExpanded.current)
+        LaunchedEffect(scroll) {
+            snapshotFlow { scroll.fullyOpen() }.collect { onExpansion(it) }
+        }
+        DisposableEffect(scroll) { onDispose { onExpansion(false) } }
         val pull by remember(scroll) { derivedStateOf { (-scroll.hidden).coerceAtLeast(0f) } }
         var touching by remember { mutableStateOf(false) }
         val settle = VectorMotionSpec.duration(240, LocalAppearance.current)
@@ -192,7 +200,7 @@ internal fun ProfilePortraitLayout(
                 }.coerceIn(0f, 1f)
             }
         }
-        if (portrait.photo != null) {
+        if (portrait.hasPhoto) {
             val effects = remember { arrayOfNulls<BlurEffect>(17) }
             val fraction = if (extra == 0f) 0f else (pull / extra).coerceIn(0f, 1f)
             Box(Modifier.fillMaxWidth().height(banner + 28.dp * (1f - fraction) + with(density) { pull.toDp() }).clipToBounds().testTag("profile_portrait").then(entrance?.portrait() ?: Modifier)) {
@@ -235,7 +243,7 @@ internal fun ProfilePortraitLayout(
                     .graphicsLayer { alpha = ((fraction - .65f) / .35f).coerceIn(0f, 1f) }
                     .excludeModuleGestures().then(trackTouch).scrollable(vertical, Orientation.Vertical))
         }
-        if (portrait.photo != null) {
+        if (portrait.hasPhoto) {
             Spacer(Modifier.fillMaxWidth().height(bar).then(entrance?.controls() ?: Modifier).background(Brush.verticalGradient(
                 listOf(Color.Black.copy(alpha = .32f), Color.Transparent))))
         }
@@ -249,9 +257,11 @@ internal fun ProfilePortraitLayout(
                         alpha = titleProgress()
                         if (motion) translationY = (1f - alpha) * 10.dp.toPx()
                     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TelegramAvatar(portrait.name, portrait.photo, 40.dp, portrait.owner.id, portrait.owner.user)
+                    if (portrait.owner != null) TelegramAvatar(portrait.name, portrait.photo, 40.dp, portrait.owner.id, portrait.owner.user)
+                    else if (portrait.image != null) Image(portrait.image, null, Modifier.size(40.dp).clip(DefaultDesign.avatarShape), contentScale = ContentScale.Crop)
+                    else com.vector.messenger.design.ChatAvatar(portrait.name, 40.dp)
                     Column {
-                        Text(portrait.name, color = if (portrait.photo == null) DefaultDesign.colors.text else Color.White,
+                        Text(portrait.name, color = if (!portrait.hasPhoto) DefaultDesign.colors.text else Color.White,
                             style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         compactSubtitle()
                     }
@@ -266,7 +276,7 @@ internal fun ProfilePortraitLayout(
 private fun ExpandedPhotos(portrait: Portrait, expanded: Boolean, visible: Boolean,
     selection: MutableState<SelectedPortrait?>, modifier: Modifier) {
     val vm = LocalAvatarViewModel.current ?: return
-    val owner = portrait.owner
+    val owner = portrait.owner ?: return
     val source = remember(vm, owner) {
         vm.state.map { it.session to it.identities[owner]?.takeIf { identity ->
             it.authenticated && identity.canSave && identity.big != null
@@ -475,8 +485,12 @@ private fun HistoryImage(vm: AvatarViewModel, photo: AvatarPicture, session: Lon
 
 @Composable
 private fun PortraitImage(portrait: Portrait, fraction: Float) {
+    if (portrait.image != null) {
+        Image(portrait.image, null, Modifier.fillMaxSize(), alignment = BiasAlignment(0f, -.34f * (1f - fraction)), contentScale = ContentScale.Crop)
+        return
+    }
     val vm = LocalAvatarViewModel.current ?: return
-    val owner = portrait.owner
+    val owner = portrait.owner ?: return
     // Resolve the current account's large photo, retaining its thumbnail during download.
     val source = remember(vm, portrait) {
         vm.state.map { state ->
@@ -528,11 +542,11 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, 
         if (photo != null) {
             Spacer(Modifier.fillMaxWidth().height(height)
                 .then(if (vm != null) Modifier.clickable(onClickLabel = "View profile photo") {
-                    vm.open(portrait.owner, portrait.name, photo)
+                    portrait.owner?.let { vm.open(it, portrait.name, photo) }
                 } else Modifier))
         }
         ProfileCard(portrait.name, photo != null, rounding, subtitle, actions, avatar = {
-            TelegramAvatar(portrait.name, null, 60.dp, portrait.owner.id, portrait.owner.user)
+            portrait.owner?.let { TelegramAvatar(portrait.name, null, 60.dp, it.id, it.user) }
         }, details = details)
     }
 }

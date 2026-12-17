@@ -35,6 +35,8 @@ class SignalRow internal constructor(internal val data: JSONObject) {
     val timestamp = data.getLong("time")
     val outgoing = data.getBoolean("out")
     val body = data.getString("text")
+    val retryable get() = status == SignalStatus.Failed && failure != null
+    val failure get() = data.optString("failure").takeIf { it.isNotEmpty() }
     val status get() = SignalStatus.valueOf(data.getString("status"))
     val replyId = data.optString("reply").ifEmpty { null }
     val id = rowId(timestamp, outgoing)
@@ -63,12 +65,42 @@ internal fun SignalJournal.record(row: SignalRow) {
     }
     put(row.key, row.data)
 }
+internal fun SignalJournal.failSend(peer: String, time: Long, reason: String) = atomic {
+    val index = index(time)
+    val pending = json("out/$index") ?: return@atomic
+    val row = row(peer, rowId(time, true)) ?: return@atomic
+    if (pending.getString("peer") != peer || row.status != SignalStatus.Sending) return@atomic
+    row.data.put("failure", reason).put("status", SignalStatus.Failed.name)
+    record(row)
+    put("failed/$index", pending)
+    this["out/$index"] = null
+}
+
+internal fun SignalJournal.retrySend(peer: String, time: Long): Boolean = atomic {
+    val index = index(time)
+    val pending = json("failed/$index") ?: return@atomic false
+    val row = row(peer, rowId(time, true)) ?: return@atomic false
+    if (pending.getString("peer") != peer || row.status != SignalStatus.Failed || get("out/$index") != null) return@atomic false
+    row.data.remove("failure")
+    row.data.put("status", SignalStatus.Sending.name)
+    record(row)
+    pending.remove("attempts")
+    put("out/$index", pending)
+    this["failed/$index"] = null
+    true
+}
+
 internal fun SignalJournal.advance(peer: String, time: Long, status: SignalStatus) {
     val row = row(peer, rowId(time, true)) ?: return
     if (row.status == SignalStatus.Read || (row.status == SignalStatus.Delivered && status != SignalStatus.Read)) return
+    if (row.status == SignalStatus.Sent && status == SignalStatus.Failed) return
+    row.data.remove("failure")
     row.data.put("status", status.name)
     record(row)
     if (status in listOf(SignalStatus.Read, SignalStatus.Delivered, SignalStatus.Sent)) {
-        this["out/" + index(time)] = null
+        for (prefix in listOf("out/", "failed/")) {
+            val key = prefix + index(time)
+            if (json(key)?.optString("peer") == peer) this[key] = null
+        }
     }
 }

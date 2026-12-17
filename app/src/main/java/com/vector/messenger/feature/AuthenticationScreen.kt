@@ -4,6 +4,10 @@ import com.vector.messenger.design.MaterialSymbols
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import com.vector.messenger.feature.profile.*
+import com.vector.messenger.design.TelegramAvatar
+import com.vector.messenger.design.DefaultDesign
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,7 +40,7 @@ import com.vector.messenger.design.designCanvas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal enum class AccountPanel { Choose, Telegram, Signal }
+internal enum class AccountPanel { Overview, Choose, Telegram, Signal }
 
 @Composable
 internal fun AccountPicker(select: (AccountPanel?) -> Unit) {
@@ -56,19 +60,60 @@ internal fun AccountPicker(select: (AccountPanel?) -> Unit) {
 }
 
 @Composable
-fun AuthenticationDialog(viewModel: AuthenticationViewModel, profile: ProfileViewModel, onClose: () -> Unit) {
+fun AuthenticationDialog(viewModel: AuthenticationViewModel, profile: ProfileViewModel, onClose: () -> Unit,
+    showAccounts: Boolean = true, signalFirst: Boolean = false) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val profileState by profile.state.collectAsStateWithLifecycle()
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
         FloatingBackdropHost {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            var panel by remember { mutableStateOf<AccountPanel?>(null) }
-            AuthenticationContent(state, viewModel::submit, viewModel::start, onClose, profileState, profile::refresh,
-                onAddAccount = { panel = AccountPanel.Choose })
-            when (panel) {
-                AccountPanel.Choose -> AccountPicker { panel = it }
-                AccountPanel.Signal -> com.vector.messenger.signal.SignalAccount { panel = null }
-                else -> Unit
+            val signal by signalProfiles.collectAsStateWithLifecycle()
+            val identity = signal.firstOrNull()
+            var panel by remember { mutableStateOf(if (signalFirst) AccountPanel.Signal else if (showAccounts) AccountPanel.Overview else AccountPanel.Telegram) }
+            var chooser by remember { mutableStateOf(false) }
+            val connected = identity != null || state.step == AuthStep.Ready
+            val telegram = panel == AccountPanel.Telegram || (panel == AccountPanel.Overview && !connected)
+            fun back() {
+                if (connected && panel != AccountPanel.Overview && showAccounts) panel = AccountPanel.Overview else onClose()
+            }
+            androidx.activity.compose.BackHandler(enabled = panel != AccountPanel.Overview) { back() }
+            if (telegram) {
+                AuthenticationContent(state, viewModel::submit, viewModel::start, ::back, profileState, profile::refresh,
+                    onAddAccount = { chooser = true })
+            } else {
+                Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding().imePadding()
+                    .verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Account", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+                        DefaultIconControl(MaterialSymbols.Close, "Close account", onClose, quiet = true)
+                    }
+                    val owner = profileState.profile
+                    if (state.step == AuthStep.Ready) {
+                        AccountRow(owner?.displayName ?: "Telegram", "Telegram", false, { panel = AccountPanel.Telegram }) {
+                            if (owner != null) TelegramAvatar(owner.displayName, owner.photo, 48.dp, owner.id, true, allowGallery = false)
+                            else com.vector.messenger.design.ChatAvatar("Telegram", 48.dp)
+                        }
+                    }
+                    if (identity != null) {
+                        AccountRow(identity.displayName, "Signal", panel == AccountPanel.Signal, {
+                            panel = if (panel == AccountPanel.Signal) AccountPanel.Overview else AccountPanel.Signal
+                        }) { IdentityAvatar(identity, 48.dp) }
+                    }
+                    DefaultAction("Add account", { chooser = true }, icon = MaterialSymbols.Add, animateTone = true)
+                    androidx.compose.animation.AnimatedVisibility(panel == AccountPanel.Signal && identity != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            com.vector.messenger.signal.SignalAccountControls(onClose)
+                        }
+                    }
+                }
+            }
+            if (chooser) AccountPicker { choice -> chooser = false; if (choice != null) panel = choice }
+            if (panel == AccountPanel.Signal && identity == null) {
+                com.vector.messenger.signal.SignalAccount {
+                    if (signalProfiles.value.isEmpty()) {
+                        if (signalFirst) onClose() else panel = if (showAccounts) AccountPanel.Overview else AccountPanel.Telegram
+                    }
+                }
             }
         }
         }
@@ -194,5 +239,27 @@ internal fun LoginQr(link: String, description: String = "Telegram login QR code
         bitmap?.let { Image(it, description, Modifier.fillMaxWidth().aspectRatio(1f).padding(8.dp)) }
             ?: if (failed) Text(error)
             else CircularProgressIndicator(Modifier.size(28.dp))
+    }
+}
+
+@Composable
+private fun AccountRow(name: String, provider: String, selected: Boolean, click: () -> Unit, avatar: @Composable () -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val enabled = LocalAppearance.current.haptics
+    Surface(color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp)) {
+        Row(Modifier.fillMaxWidth().clickable {
+            if (enabled) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+            click()
+        }.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            avatar()
+            Column(Modifier.weight(1f)) {
+                Text(name, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ProviderGlyph(provider.lowercase())
+                    Text(provider, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
     }
 }
