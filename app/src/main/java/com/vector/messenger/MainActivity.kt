@@ -28,6 +28,8 @@ import com.vector.messenger.feature.PreferencesViewModel
 import com.vector.messenger.feature.AuthenticationViewModel
 import com.vector.messenger.feature.ProfileViewModel
 import com.vector.messenger.feature.AuthenticationDialog
+import com.vector.messenger.feature.AccountPanel
+import com.vector.messenger.feature.AccountPicker
 import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.accessibleAppearance
 import androidx.compose.runtime.CompositionLocalProvider
@@ -141,7 +143,7 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = isAppearanceLightStatusBars
                 }
             }
-            var accountOpen by remember { mutableStateOf(false) }
+            var accountPanel by remember { mutableStateOf<AccountPanel?>(null) }
             CompositionLocalProvider(com.vector.messenger.feature.LocalCapture provides capture,
                 LocalAppearance provides accessibleAppearance(appearance),
                 com.vector.messenger.feature.LocalPersonalization provides preferences,
@@ -155,7 +157,7 @@ class MainActivity : ComponentActivity() {
                 com.vector.messenger.calling.LocalVoiceCalls provides voiceCalls,
                 com.vector.messenger.feature.avatar.LocalAvatarViewModel provides avatars,
                 com.vector.messenger.feature.profile.LocalProfileModuleViewModel provides profileModule,
-                com.vector.messenger.feature.avatar.LocalAccountAction provides { accountOpen = true },
+                com.vector.messenger.feature.avatar.LocalAccountAction provides { accountPanel = AccountPanel.Telegram },
                 com.vector.messenger.feature.music.LocalMusicViewModel provides music) {
             DefaultTheme {
                 CompositionLocalProvider(androidx.compose.ui.platform.LocalHapticFeedback provides com.vector.messenger.feature.personalizedHaptics(appearance)) {
@@ -164,13 +166,19 @@ class MainActivity : ComponentActivity() {
                     // Calling remains available over the gate; no chat or account navigation is composed.
                     com.vector.messenger.calling.VoiceCallHost()
                 } else {
-                DefaultApp(chats, preferences, search, onAccount = { accountOpen = true }, notificationHost = notifications, soundHost = sounds)
+                DefaultApp(chats, preferences, search, onAccount = { accountPanel = AccountPanel.Telegram },
+                    notificationHost = notifications, soundHost = sounds, onAddAccount = { accountPanel = AccountPanel.Choose })
                 com.vector.messenger.feature.audio.AudioLifecycle()
                 com.vector.messenger.feature.music.NowPlayingHost()
                 androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { music.refresh() }
                 androidx.compose.runtime.LaunchedEffect(Unit) { if (intent.getBooleanExtra("open_music_player", false)) music.openPlayer() }
                 com.vector.messenger.signal.SignalSession(messagingProviders, messagingEngine, preferences)
-                if (accountOpen) AuthenticationDialog(account, profile, onClose = { accountOpen = false })
+                when (accountPanel) {
+                    AccountPanel.Choose -> AccountPicker { accountPanel = it }
+                    AccountPanel.Telegram -> AuthenticationDialog(account, profile, onClose = { accountPanel = null })
+                    AccountPanel.Signal -> com.vector.messenger.signal.SignalAccount { accountPanel = null }
+                    null -> Unit
+                }
                 com.vector.messenger.feature.avatar.AvatarHost(avatars, chats)
                 }
                 }

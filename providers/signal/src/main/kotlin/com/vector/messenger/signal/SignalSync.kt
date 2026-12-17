@@ -1,6 +1,8 @@
 package com.vector.messenger.signal
 
 import org.json.JSONObject
+import org.signal.libsignal.net.*
+import java.util.concurrent.TimeUnit
 import org.signal.libsignal.protocol.ServiceId
 
 internal fun peerKey(peer: String) = "peer/" + token(peer)
@@ -11,6 +13,47 @@ internal fun SignalJournal.restricted(peer: String) = blocked(peer) || info(peer
 
 /** Serialized by the inbox. Message, index and session writes share a transaction. */
 internal class SignalSync(private val db: SignalJournal, private val self: String) {
+    // Only explicit phonebook opt-in. Names stay local. PNI-only results cannot start ACI conversations.
+    fun discover(network: Network, socket: AuthenticatedChatConnection, names: Map<String, String>, now: Long): Int {
+        val found = mutableMapOf<String, String>()
+        if (names.isNotEmpty()) {
+            val response = socket.send(ChatConnection.Request("GET", "/v2/directory/auth", emptyMap(), null, 15000))
+                .get(20, TimeUnit.SECONDS)
+            check(response.status() == 200)
+            val auth = JSONObject(response.body().decodeToString())
+            val request = CdsiLookupRequest(emptySet(), names.keys, emptyMap(), java.util.Optional.empty())
+            val results = network.cdsiLookup(auth.getString("username"), auth.getString("password"), request) {}
+                .get(40, TimeUnit.SECONDS)
+            for ((number, entry) in results.entries()) {
+                val id = entry.aci?.toServiceIdString() ?: continue
+                if (id == self || db.blocked(id)) continue
+                val name = names[number] ?: names["+$number"] ?: continue
+                found[id] = name
+            }
+        }
+        db.atomic {
+            val missing = db.keys("phonebook/", limit = Int.MAX_VALUE).toMutableSet()
+            for ((peer, name) in found) {
+                val index = "phonebook/" + token(peer)
+                missing.remove(index)
+                val info = db.info(peer)
+                if (info.optString("name") != name || !info.optBoolean("contact")) {
+                    db.put(peerKey(peer), info.put("name", name).put("contact", true).put("contactTime", now))
+                }
+                if (db[index] == null) db[index] = peer.encodeToByteArray()
+            }
+            for (key in missing) {
+                val peer = db[key]?.decodeToString() ?: continue
+                val info = db.info(peer)
+                db.put(peerKey(peer), info.put("contact", false).put("contactTime", now)
+                    .put("name", info.optString("username", "Signal · " + peer.take(8))))
+                db[key] = null
+            }
+            db["snapshot"] = now.toString().encodeToByteArray()
+        }
+        return found.size
+    }
+
     fun contacts(bytes: ByteArray, complete: Boolean, timestamp: Long, changed: MutableSet<String> = mutableSetOf()) {
         val missing = if (complete) db.keys("contact/", limit = Int.MAX_VALUE).toMutableSet() else mutableSetOf()
         SignalContacts.parse(bytes) { peer, name, avatar, timer ->

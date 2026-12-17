@@ -93,7 +93,12 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         refresh()
     }
 
-    fun setForeground(active: Boolean) {
+    val primary = record.getInt("deviceId") == 1
+    val discoverContacts = primary && record.optBoolean("discoverContacts")
+    @Volatile private var phonebook: ((String) -> Map<String, String>)? = null
+
+    fun setForeground(active: Boolean, contacts: ((String) -> Map<String, String>)? = null) {
+        phonebook = if (active && discoverContacts) contacts else null
         foreground = active
         task { if (active) connect() else disconnect() }
     }
@@ -171,7 +176,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         if (cached || chat != null || !foreground || closed || revoked) return
         SignalProvider.state(ProviderConnectionState.Connecting)
         try {
-            val socket = network.connectAuthChat(keys.self + "." + keys.local.deviceId,
+            val socket = network.connectAuthChat(if (primary) keys.self else keys.self + "." + keys.local.deviceId,
                 record.getString("password"), false, listener).get(25, TimeUnit.SECONDS)
             chat = socket
             socket.start()
@@ -188,7 +193,9 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         }
         chat?.let(::downloadHistory)
         downloadNext()
-        if (db["requested"] == null && db["snapshot"] == null) requestSync()
+        if (primary) {
+            if (discoverContacts && db["snapshot"] == null) requestSync()
+        } else if (db["requested"] == null && db["snapshot"] == null) requestSync()
         drain()
     }
 
@@ -264,12 +271,28 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     }
 
     private val sync = SignalSync(db, keys.self)
-    private val progress = MutableStateFlow(if (cached) "Offline · saved contacts" else if (db["snapshot"] != null) "Contacts synced" else "Waiting for contact sync")
+    private val progress = MutableStateFlow(if (cached) "Offline · saved contacts" else if (primary && !discoverContacts) "Contact discovery off" else if (db["snapshot"] != null) "Contacts synced" else "Waiting for contact sync")
     val syncState = progress.asStateFlow()
     private var downloading = false
 
     fun requestSync() = task {
         val socket = chat ?: return@task
+        if (primary) {
+            if (!discoverContacts || !foreground) return@task
+            progress.value = "Requesting contacts"
+            try {
+                val numbers = checkNotNull(phonebook)(record.getString("region"))
+                if (!foreground || closed) return@task
+                val count = sync.discover(network, socket, numbers, clock())
+                refresh()
+                progress.value = "Signal contacts found · $count"
+            } catch (_: SecurityException) {
+                progress.value = "Contact access is off. Allow Contacts in Android settings to refresh."
+            } catch (_: Exception) {
+                progress.value = "Signal contact discovery failed. Retry when connected."
+            }
+            return@task
+        }
         progress.value = "Requesting contacts"
         try {
             establish(keys.self)
@@ -286,6 +309,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     }
 
     private val transfer = MutableStateFlow(when {
+        primary -> "This registration receives new messages. Previous history was not transferred."
         transferKey != null -> "Waiting for history from your phone"
         else -> db["history/result"]?.decodeToString() ?: "Earlier history unavailable. Link with history to request it."
     })

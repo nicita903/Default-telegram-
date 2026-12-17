@@ -61,7 +61,8 @@ import androidx.core.view.WindowInsetsCompat
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search: SearchViewModel, onAccount: () -> Unit = {}, notificationHost: com.vector.messenger.notifications.TelegramNotifications? = null, soundHost: com.vector.messenger.sound.DefaultSounds? = null) {
+fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search: SearchViewModel, onAccount: () -> Unit = {}, notificationHost: com.vector.messenger.notifications.TelegramNotifications? = null, soundHost: com.vector.messenger.sound.DefaultSounds? = null,
+    onAddAccount: () -> Unit = onAccount) {
     val navigation = rememberVectorNavigationController()
     // Keep the controllers above the active content so module and settings stacks survive transitions.
     val controllers = AppModule.entries.associateWith { key(it) { rememberNavController() } }
@@ -543,6 +544,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 }
             },
             onAccount = { menu = false; onAccount() },
+            onAddAccount = { menu = false; onAddAccount() },
             onProfile = { menu = false; openProfile() },
             onSearch = {
                 menu = false

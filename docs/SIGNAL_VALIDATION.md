@@ -1,7 +1,59 @@
 # Signal login and message validation
 
-The opt-in build uses `./gradlew "-Pdefault.enableSignal=true" :app:assembleDebug`.
-Open account management and choose Connect Signal. The standard QR links for
+The standard build uses `./gradlew :app:assembleDebug`. To omit Signal, set
+`-Pdefault.enableSignal=false`. Account linking is always optional.
+Choose **Add account → Signal** from navigation or the account screen.
+
+### Primary phone registration
+
+Choose **Use phone number**, select a country and enter your number. Continue creates a
+production verification session. SMS and voice delivery require separate user actions.
+Use the external browser for any CAPTCHA and choose DEFAULT for the return link. Enter the
+code in DEFAULT. Registration is a separate confirmation and can replace your current
+primary phone. Use a dedicated test number. Never share a code, PIN or challenge token.
+
+The Signal Android [verification and registration API](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/lib/network/src/main/java/org/signal/network/api/RegistrationApiV2.kt)
+supports foreground message fetching without an FCM push token. DEFAULT uses that direct
+HTTPS API for both session and registration calls, with the existing Signal trust root.
+The Java registration wrapper in libsignal 0.109.2 unconditionally sets a GCM token.
+Libsignal generates the ACI and PNI keys and signs the prekeys. A 423 with SVR2 credentials
+can be answered with an existing PIN using the attested Signal enclave. The PIN recovery
+code follows [Signal Android SVR2](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/lib/libsignal-service/src/main/java/org/whispersystems/signalservice/api/svr/SecureValueRecoveryV2.kt)
+and its AGPL-3.0-only [HmacSIV decryptor](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/core/util-jvm/src/main/java/org/signal/core/util/crypto/HmacSIV.java).
+Wrong PIN attempts can exhaust recovery. There is no new PIN enrollment, SVR backup write,
+push-only verification, additional MFA, old profile restoration or primary history import.
+
+A primary uses device ID 1. The Android Keystore vault stores the completed account.
+Interrupted verification must restart. If the registration response is lost, check your
+existing primary before retrying. DEFAULT does not automatically resubmit registration.
+Log out erases local keys and messages without deleting the Signal account or sending
+a linked-device DELETE. Regaining access requires registration.
+
+Optional contact discovery needs explicit consent and Android Contacts permission.
+On first connection and manual refresh, eligible local and Google numbers are checked
+with [libsignal CDSI](https://github.com/signalapp/Signal-Android/blob/a012ce59ad3838d4fa90c0e899cf4c59774abb6f/lib/network/src/main/java/org/signal/network/api/CdsApi.kt).
+Names remain local. Only ACI results can be opened. Phone number discoverability is
+off for new registrations. New message traffic starts with an authenticated foreground
+chat connection. Closing the app stops this connection.
+
+### Primary validation on 2026-12-17
+
+An isolated ARM64 debug build registered a dedicated number. The operator confirmed
+the official browser CAPTCHA, SMS verification and Connected state. The nonempty
+credential and journal files were checked without reading their contents. After a
+force-stop and cold launch, the operator confirmed Connected without another code.
+The isolated primary app remained installed. The standard APK has its own sandbox.
+
+The Android tests exercised both provider routes, the primary warning, country selection,
+invalid number rejection, cancellation, live QR generation and Telegram authentication UI.
+JVM tests checked both key stores, private field separation, the official public KBS
+vector, tamper rejection and the guard against unlinking device 1. The live test did
+not exercise voice delivery, locked-account recovery, contact discovery, message exchange
+on the new primary, or local logout.
+
+### QR linking
+
+Choose **Show QR code** to link, or manage an existing link here. The standard QR links for
 new traffic. The experimental history option requests a separate transfer
 during linking. Approve only a trusted device on the primary phone.
 

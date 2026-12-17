@@ -79,7 +79,7 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
                     val history by inbox.history.collectAsStateWithLifecycle()
                     Text(history,
                         style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = inbox::requestSync, enabled = state == ProviderConnectionState.Connected &&
+                    if (!inbox.primary || inbox.discoverContacts) TextButton(onClick = inbox::requestSync, enabled = state == ProviderConnectionState.Connected &&
                         progress != "Requesting contacts" && progress != "Downloading contacts") { Text("Refresh contacts") }
                     OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), singleLine = true,
                         label = { Text("Exact Signal username") }, placeholder = { Text("username.12") })
@@ -102,7 +102,7 @@ internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: 
                         Text("Read receipts", Modifier.weight(1f))
                         Switch(reads, { inbox.privacy(it, indicators) })
                     }
-                    if (inbox.cached || state == ProviderConnectionState.Unavailable) RemoveAction(link, true)
+                    if (inbox.primary || inbox.cached || state == ProviderConnectionState.Unavailable) RemoveAction(link, true)
                     else RemoveAction(link, false)
                 }
             } else if (peer != null && peer.id.remoteId == id) {

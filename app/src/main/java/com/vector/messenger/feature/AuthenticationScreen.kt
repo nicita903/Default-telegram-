@@ -11,6 +11,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -34,6 +36,25 @@ import com.vector.messenger.design.designCanvas
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal enum class AccountPanel { Choose, Telegram, Signal }
+
+@Composable
+internal fun AccountPicker(select: (AccountPanel?) -> Unit) {
+    val haptic = LocalHapticFeedback.current
+    val appearance = LocalAppearance.current
+    fun choose(panel: AccountPanel?) {
+        if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+        select(panel)
+    }
+    DefaultDialog("Add account", { select(null) }) {
+        DefaultAction("Telegram", { choose(AccountPanel.Telegram) }, icon = MaterialSymbols.Person, animateTone = true)
+        if (com.vector.messenger.signal.signalAvailable) {
+            DefaultAction("Signal", { choose(AccountPanel.Signal) }, icon = MaterialSymbols.Add, animateTone = true)
+        }
+        DefaultAction("Cancel", { select(null) })
+    }
+}
+
 @Composable
 fun AuthenticationDialog(viewModel: AuthenticationViewModel, profile: ProfileViewModel, onClose: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -41,7 +62,14 @@ fun AuthenticationDialog(viewModel: AuthenticationViewModel, profile: ProfileVie
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
         FloatingBackdropHost {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            AuthenticationContent(state, viewModel::submit, viewModel::start, onClose, profileState, profile::refresh)
+            var panel by remember { mutableStateOf<AccountPanel?>(null) }
+            AuthenticationContent(state, viewModel::submit, viewModel::start, onClose, profileState, profile::refresh,
+                onAddAccount = { panel = AccountPanel.Choose })
+            when (panel) {
+                AccountPanel.Choose -> AccountPicker { panel = it }
+                AccountPanel.Signal -> com.vector.messenger.signal.SignalAccount { panel = null }
+                else -> Unit
+            }
         }
         }
     }
@@ -49,7 +77,8 @@ fun AuthenticationDialog(viewModel: AuthenticationViewModel, profile: ProfileVie
 
 @Composable
 internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Unit, start: () -> Unit, onClose: () -> Unit,
-    profileState: ProfileState = ProfileState(authenticated = true, loading = true), refreshProfile: () -> Unit = {}) {
+    profileState: ProfileState = ProfileState(authenticated = true, loading = true), refreshProfile: () -> Unit = {},
+    onAddAccount: (() -> Unit)? = null) {
     var changingNumber by remember { mutableStateOf(false) }
     LaunchedEffect(state.stepRevision, state.step::class) { changingNumber = false }
     val step = if (changingNumber) AuthStep.Phone else state.step
@@ -60,6 +89,9 @@ internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Uni
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text("Telegram account", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
             DefaultIconControl(MaterialSymbols.Close, "Close account", { input = ""; onClose() }, quiet = true)
+        }
+        if (onAddAccount != null && com.vector.messenger.signal.signalAvailable) {
+            DefaultAction("Add account", onAddAccount, icon = MaterialSymbols.Add, animateTone = true)
         }
         when (step) {
             AuthStep.Starting -> { CircularProgressIndicator(Modifier.size(28.dp)); Text("Restoring your Telegram session…") }
@@ -135,7 +167,6 @@ internal fun AuthenticationContent(state: AuthState, submit: (AuthAction) -> Uni
             is AuthStep.Unsupported -> { Text("Additional Telegram step", style = MaterialTheme.typography.headlineSmall); Text(step.explanation) }
         }
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        com.vector.messenger.signal.SignalAccount()
     }
     if (logoutConfirmation) DefaultDialog("Log out of Telegram?", { logoutConfirmation = false }) {
         Text("This closes the Telegram session and removes its local TDLib data after Telegram confirms logout. Demo chats are separate.")
