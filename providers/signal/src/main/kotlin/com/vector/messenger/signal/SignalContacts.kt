@@ -9,23 +9,26 @@ import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import javax.net.ssl.HttpsURLConnection
 
-/** Only accepts a pointer from an authenticated sync message from this account. */
+/** Only accepts pointers delivered through authenticated Signal control traffic. */
 internal object SignalContacts {
     private const val MAX = 16 * 1024 * 1024
     private val service by lazy { SignalService() }
 
     fun download(pointer: ByteArray): ByteArray {
         val fields = Fields(pointer)
-        val host = when (fields.numbers[14] ?: 0L) {
+        val id = fields.text(15) ?: fields.numbers.getValue(1).toULong().toString()
+        require(fields.numbers.getValue(4) in 0L..MAX.toLong())
+        return verify(fields, fetch(fields.numbers[14] ?: 0L, id, MAX + 1024 * 1024))
+    }
+
+    fun fetch(cdn: Long, id: String, limit: Int): ByteArray {
+        val host = when (cdn) {
             0L -> "cdn.signal.org"
             2L -> "cdn2.signal.org"
             3L -> "cdn3.signal.org"
             else -> error("Unsupported contact storage")
         }
-        val id = fields.text(15) ?: fields.numbers.getValue(1).toULong().toString()
         require(id.matches(Regex("[a-zA-Z0-9_-]{1,256}")))
-        val size = fields.numbers.getValue(4)
-        require(size in 0L..MAX.toLong())
         val connection = URI("https://$host/attachments/$id").toURL().openConnection() as HttpsURLConnection
         try {
             connection.sslSocketFactory = service.sockets
@@ -34,7 +37,6 @@ internal object SignalContacts {
             connection.connectTimeout = 15000
             connection.readTimeout = 25000
             require(connection.responseCode == 200)
-            val limit = MAX + 1024 * 1024
             require(connection.contentLengthLong <= limit)
             val encrypted = connection.inputStream.use { stream ->
                 val output = java.io.ByteArrayOutputStream()
@@ -47,7 +49,7 @@ internal object SignalContacts {
                 }
                 output.toByteArray()
             }
-            return verify(fields, encrypted)
+            return encrypted
         } finally { connection.disconnect() }
     }
 

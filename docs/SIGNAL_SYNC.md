@@ -1,5 +1,7 @@
 # Linked-device sync and unified lists
 
+Phase 4 snapshot. See [login and message validation](SIGNAL_VALIDATION.md) for updated history support, live tests and limitations.
+
 Build with `./gradlew "-Pdefault.enableSignal=true" :app:assembleDebug`.
 The standard variant excludes the native Signal dependency. Use a dedicated test
 account and review [the direct text preview](SIGNAL_MESSAGING.md) before linking.

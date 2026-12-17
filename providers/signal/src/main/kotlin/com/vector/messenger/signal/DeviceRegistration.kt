@@ -16,7 +16,9 @@ import java.util.UUID
 internal fun ByteArray.base64(): String = Base64.getEncoder().encodeToString(this)
 
 /** Public registration payload and private local record have separate allowlists. */
-internal class DeviceRegistration(plaintext: ByteArray) {
+internal class DeviceRegistration(plaintext: ByteArray, requestHistory: Boolean = false) {
+    // Never serialize the one-time transfer key into the durable account credential.
+    internal val historyKey: ByteArray?
     private val random = SecureRandom()
     private val fields = mutableMapOf<Int, ByteArray>()
     private val attributes = JSONObject().put("fetchesMessages", true)
@@ -36,7 +38,7 @@ internal class DeviceRegistration(plaintext: ByteArray) {
                 val field = tag ushr 3
                 when {
                     tag == 72 -> version = input.readUInt32()
-                    field in listOf(1, 2, 3, 4, 6, 8, 10, 11, 12, 17, 18) -> {
+                    field in listOf(1, 2, 3, 4, 6, 8, 10, 11, 12, 17, 18) || (field == 14 && requestHistory) -> {
                         require(tag and 7 == 2 && field !in fields)
                         fields[field] = input.readByteArray()
                     }
@@ -61,6 +63,7 @@ internal class DeviceRegistration(plaintext: ByteArray) {
             record.put("profileKey", profile.base64())
             prepareKeys("aci", 1, 2, "registrationId")
             if (pni != null) prepareKeys("pni", 11, 12, "pniRegistrationId")
+            historyKey = fields[14]?.also { require(it.size == 32) }?.copyOf()
         } finally {
             fields.values.forEach { it.fill(0) }
             fields.clear()
@@ -83,22 +86,32 @@ internal class DeviceRegistration(plaintext: ByteArray) {
         require(privateBytes.size == 32)
         val identity = ECPrivateKey(privateBytes)
         require(identity.getPublicKey().serialize().contentEquals(fields.getValue(publicField)))
-        val registrationId = 1 + random.nextInt(16380)
-        attributes.put(registration, registrationId)
-        record.put(registration, registrationId).put(prefix + "Identity", privateBytes.base64())
-        val ec = ECKeyPair.generate()
-        val kem = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
-        val now = System.currentTimeMillis()
-        val signed = SignedPreKeyRecord(1, now, ec, identity.calculateSignature(ec.publicKey.serialize()))
-        val pq = KyberPreKeyRecord(1, now, kem, identity.calculateSignature(kem.publicKey.serialize()))
-        fun add(suffix: String, id: Int, key: ByteArray, signature: ByteArray, serialized: ByteArray) {
-            request.put(prefix + suffix, JSONObject().put("keyId", id)
-                .put("publicKey", key.base64()).put("signature", signature.base64()))
-            record.put(prefix + suffix, serialized.base64())
-            serialized.fill(0)
+        generatePreKeys(record, request, prefix, registration, identity, random)
+    }
+
+    companion object {
+        internal fun generatePreKeys(record: JSONObject, request: JSONObject, prefix: String, registration: String,
+                                     identity: ECPrivateKey, random: SecureRandom) {
+            val privateBytes = identity.serialize()
+            val attributes = request.getJSONObject("accountAttributes")
+            val registrationId = 1 + random.nextInt(16380)
+            attributes.put(registration, registrationId)
+            record.put(registration, registrationId).put(prefix + "Identity", privateBytes.base64())
+            privateBytes.fill(0)
+            val ec = ECKeyPair.generate()
+            val kem = KEMKeyPair.generate(KEMKeyType.KYBER_1024)
+            val now = System.currentTimeMillis()
+            val signed = SignedPreKeyRecord(1, now, ec, identity.calculateSignature(ec.publicKey.serialize()))
+            val pq = KyberPreKeyRecord(1, now, kem, identity.calculateSignature(kem.publicKey.serialize()))
+            fun add(suffix: String, id: Int, key: ByteArray, signature: ByteArray, serialized: ByteArray) {
+                request.put(prefix + suffix, JSONObject().put("keyId", id)
+                    .put("publicKey", key.base64()).put("signature", signature.base64()))
+                record.put(prefix + suffix, serialized.base64())
+                serialized.fill(0)
+            }
+            add("SignedPreKey", signed.id, ec.publicKey.serialize(), signed.signature, signed.serialize())
+            add("PqLastResortPreKey", pq.id, kem.publicKey.serialize(), pq.signature, pq.serialize())
         }
-        add("SignedPreKey", signed.id, ec.publicKey.serialize(), signed.signature, signed.serialize())
-        add("PqLastResortPreKey", pq.id, kem.publicKey.serialize(), pq.signature, pq.serialize())
     }
 
     fun accept(response: JSONObject) {

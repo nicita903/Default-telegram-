@@ -22,14 +22,49 @@ class SignalPage internal constructor(val peer: String, val rows: List<SignalRow
 private typealias Ack = ChatConnectionListener.ServerMessageAck
 
 /** Operations are serialized on IO, including native callbacks. No polling, message bodies or keys in diagnostics. */
-class SignalInbox internal constructor(private val db: SignalJournal, private val record: JSONObject, val cached: Boolean = false) {
+class SignalInbox internal constructor(private val db: SignalJournal, private val record: JSONObject, val cached: Boolean = false,
+    private var transferKey: ByteArray? = null) {
     val account = AccountId(SignalProvider.providerId, record.getString("localId"))
     private val keys = SignalSessions(db, record)
     private val crypto = SignalCrypto(db, keys)
+    private val profile = SignalProfile(db, record, keys.identityKeyPair.publicKey)
+    val owner = profile.owner
+    private val canEdit = MutableStateFlow(false)
+    val editableProfile = canEdit.asStateFlow()
+    private var profileRequested = false
+    fun loadProfile() = task {
+        val socket = chat ?: return@task
+        if (profileRequested) return@task
+        profileRequested = true
+        try {
+            profile.fetch(socket)
+            canEdit.value = profile.editable
+        } catch (_: Exception) { profileRequested = false }
+    }
+
+    suspend fun editProfile(first: String, last: String, about: String): Boolean = withContext(queue) {
+        val socket = chat ?: return@withContext false
+        if (closed || revoked || !profile.editable) return@withContext false
+        try {
+            profile.edit(socket, first.trim(), last.trim(), about.trim())
+            true
+        } catch (_: Exception) {
+            profileRequested = false
+            loadProfile()
+            false
+        } finally { canEdit.value = profile.editable }
+    }
     private val network by lazy { Network(Network.Environment.PRODUCTION, AGENT, emptyMap(), Network.BuildVariant.PRODUCTION) }
     private val queue = Dispatchers.IO.limitedParallelism(1)
     private val scope = CoroutineScope(SupervisorJob() + queue)
     private var chat: AuthenticatedChatConnection? = null
+    private var revoked = false
+
+    private fun markRevoked() {
+        revoked = true
+        SignalProvider.verified(null)
+        problem.value = "Signal revoked this link. Erase local data before linking again."
+    }
     private var reconnect: Job? = null
     private var delayMs = 1000L
     @Volatile private var foreground = false
@@ -69,7 +104,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             try { block() }
             catch (e: CancellationException) { throw e }
             catch (change: IdentityChanged) { changed(change) }
-            catch (_: Rejected) { problem.value = "Signal rejected this request. Check the recipient and account." }
+            catch (e: Rejected) { problem.value = e.reason }
             catch (_: Exception) { problem.value = "Signal could not complete this operation. Try reconnecting." }
         }
     }
@@ -85,7 +120,12 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         refresh()
     }
 
-    fun setForeground(active: Boolean) {
+    val primary = record.getInt("deviceId") == 1
+    val discoverContacts = primary && record.optBoolean("discoverContacts")
+    @Volatile private var phonebook: ((String) -> Map<String, String>)? = null
+
+    fun setForeground(active: Boolean, contacts: ((String) -> Map<String, String>)? = null) {
+        phonebook = if (active && discoverContacts) contacts else null
         foreground = active
         task { if (active) connect() else disconnect() }
     }
@@ -105,6 +145,8 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         foreground = false
         withContext(queue) {
             disconnect()
+            transferKey?.fill(0)
+            transferKey = null
             scope.cancel()
             window.value = SignalPage("", emptyList(), false)
             directory.value = emptyList()
@@ -114,9 +156,13 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
 
     private fun disconnect() {
         reconnect?.cancel()
-        chat?.disconnect()
+        reconnect = null
+        val socket = chat
         chat = null
-        SignalProvider.state(ProviderConnectionState.Disconnected)
+        profileRequested = false
+        canEdit.value = false
+        runCatching { socket?.disconnect() }
+        if (!revoked && !cached) SignalProvider.state(ProviderConnectionState.Disconnected)
     }
 
     private fun retry(wait: Long = delayMs) {
@@ -133,7 +179,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     private val listener = object : ChatConnectionListener {
         override fun onIncomingMessage(connection: ChatConnection, envelope: ByteArray, timestamp: Long, ack: Ack) {
             task {
-                if (connection !== chat) return@task
+                if (connection !== chat || revoked) return@task
                 try { receive(envelope, ack) }
                 catch (e: Exception) {
                     val conflict = keys.conflict
@@ -148,7 +194,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             task {
                 if (connection === chat) {
                     disconnect()
-                    if (cause is DeviceDeregisteredException) problem.value = "This Signal device was unlinked."
+                    if (cause is DeviceDeregisteredException) markRevoked()
                     else retry()
                 }
             }
@@ -156,10 +202,10 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     }
 
     private fun connect() {
-        if (cached || chat != null || !foreground || closed) return
+        if (cached || chat != null || !foreground || closed || revoked) return
         SignalProvider.state(ProviderConnectionState.Connecting)
         try {
-            val socket = network.connectAuthChat(keys.self + "." + keys.local.deviceId,
+            val socket = network.connectAuthChat(if (primary) keys.self else keys.self + "." + keys.local.deviceId,
                 record.getString("password"), false, listener).get(25, TimeUnit.SECONDS)
             chat = socket
             socket.start()
@@ -170,13 +216,25 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             catch (_: Exception) { problem.value = "Signal prekey refresh failed. Reconnect to retry." }
         } catch (e: Exception) {
             disconnect()
-            if (e.cause is DeviceDeregisteredException) problem.value = "Signal revoked this link."
+            if (e is DeviceDeregisteredException || e.cause is DeviceDeregisteredException) markRevoked()
             else retry()
             return
         }
+        chat?.let(::downloadHistory)
         downloadNext()
-        if (db["requested"] == null && db["snapshot"] == null) requestSync()
+        if (primary) {
+            if (discoverContacts && db["snapshot"] == null) requestSync()
+        } else if (db["requested"] == null && db["snapshot"] == null) requestSync()
         drain()
+        loadProfile()
+    }
+
+    fun networkAvailable() = task {
+        if (foreground && chat == null && reconnect?.isActive == true) {
+            reconnect?.cancel()
+            reconnect = null
+            connect()
+        }
     }
 
     fun reconnect() = task { disconnect(); connect() }
@@ -243,18 +301,34 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     }
 
     private val sync = SignalSync(db, keys.self)
-    private val progress = MutableStateFlow(if (cached) "Offline · saved contacts" else if (db["snapshot"] != null) "Contacts synced" else "Waiting for contact sync")
+    private val progress = MutableStateFlow(if (cached) "Offline · saved contacts" else if (primary && !discoverContacts) "Contact discovery off" else if (db["snapshot"] != null) "Contacts synced" else "Waiting for contact sync")
     val syncState = progress.asStateFlow()
     private var downloading = false
 
     fun requestSync() = task {
         val socket = chat ?: return@task
+        if (primary) {
+            if (!discoverContacts || !foreground) return@task
+            progress.value = "Requesting contacts"
+            try {
+                val numbers = checkNotNull(phonebook)(record.getString("region"))
+                if (!foreground || closed) return@task
+                val count = sync.discover(network, socket, numbers, clock())
+                refresh()
+                progress.value = "Signal contacts found · $count"
+            } catch (_: SecurityException) {
+                progress.value = "Contact access is off. Allow Contacts in Android settings to refresh."
+            } catch (_: Exception) {
+                progress.value = "Signal contact discovery failed. Retry when connected."
+            }
+            return@task
+        }
         progress.value = "Requesting contacts"
         try {
             establish(keys.self)
             for (type in listOf(3, 1)) {
                 val packets = crypto.packets(keys.self, SignalWire.syncRequest(type), null)
-                AuthMessagesService(socket).sendSyncMessage(clock(), packets, false).get().value()
+                AuthMessagesService(socket).sendSyncMessage(clock(), packets, false).get(30, TimeUnit.SECONDS).value()
             }
             db["requested"] = byteArrayOf(1)
             progress.value = "Waiting for primary device"
@@ -262,6 +336,68 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             progress.value = "Sync request failed. Retry with your primary device online."
         }
         downloadNext()
+    }
+
+    private val transfer = MutableStateFlow(when {
+        primary -> "This registration receives new messages. Previous history was not transferred."
+        transferKey != null -> "Waiting for history from your phone"
+        else -> db["history/result"]?.decodeToString() ?: "Earlier history unavailable. Link with history to request it."
+    })
+    val history = transfer.asStateFlow()
+    private var importing = false
+    private val transferDeadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(5)
+
+    private fun finishHistory(status: String) {
+        transferKey?.fill(0)
+        transferKey = null
+        transfer.value = status
+        runCatching { db["history/result"] = status.encodeToByteArray() }
+    }
+
+    private fun downloadHistory(socket: AuthenticatedChatConnection) {
+        val secret = transferKey ?: return
+        if (importing || !foreground || closed) return
+        importing = true
+        scope.launch {
+            try {
+                while (foreground && !closed && chat === socket && System.nanoTime() < transferDeadline) {
+                    val response = withContext(Dispatchers.IO) {
+                        socket.send(ChatConnection.Request("GET", "/v1/devices/transfer_archive?timeout=25",
+                            emptyMap(), null, 35000)).get(40, TimeUnit.SECONDS)
+                    }
+                    if (response.status() == 204) { delay(1000); continue }
+                    require(response.status() == 200)
+                    val archive = JSONObject(response.body().decodeToString())
+                    if (archive.has("error") && !archive.isNull("error")) {
+                        finishHistory(if (archive.getString("error") == "CONTINUE_WITHOUT_UPLOAD")
+                            "Your phone skipped history transfer." else "Your phone could not transfer history. Relinking is required.")
+                        return@launch
+                    }
+                    transfer.value = "Verifying encrypted history"
+                    val data = withContext(Dispatchers.IO) {
+                        SignalContacts.fetch(archive.getLong("cdn"), archive.getString("key"), SignalHistory.MAX_ARCHIVE)
+                    }
+                    try {
+                        SignalHistory.open(keys.self, secret, data).use { frames ->
+                            transfer.value = "Importing direct text history"
+                            val count = db.atomic {
+                                SignalHistory(keys.self, db).importFrames(frames) { !closed && isActive }
+                            }
+                            finishHistory("Imported $count supported history messages")
+                        }
+                    } finally { data.fill(0) }
+                    refresh()
+                    return@launch
+                }
+                if (!closed && System.nanoTime() >= transferDeadline) finishHistory("History transfer expired. Relink to retry.")
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (!closed && foreground && chat === socket && transferKey != null) finishHistory("History import failed. Relink to retry.")
+            } finally {
+                importing = false
+                if (!closed && transferKey != null && foreground && chat !== socket) chat?.let(::downloadHistory)
+            }
+        }
     }
 
     private fun downloadNext() {
@@ -310,7 +446,16 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         window.value = SignalPage(peer, if (append) previous + rows else rows, batch.size > limit)
     }
 
-    fun open(peer: String) = task {
+    fun openNotes() = task {
+        if (cached || revoked) return@task
+        rememberPeer(keys.self)
+        updatePeer(keys.self)
+        select(keys.self)
+    }
+
+    fun open(peer: String) = task { select(peer) }
+
+    private fun select(peer: String) {
         require(peer.isEmpty() || directory.value.any { it.id.remoteId == peer })
         selected = peer
         typingPeer.value = null
@@ -322,7 +467,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     fun older() = task { if (window.value.older) updatePage(append = true) }
 
     fun lookup(input: String) = task {
-        if (cached) return@task
+        if (cached || revoked) return@task
         problem.value = null
         val name = input.trim().removePrefix("@")
         val hash = try { Username(name).hash } catch (_: Exception) {
@@ -332,7 +477,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         val socket = network.connectUnauthChat(listener).get(25, TimeUnit.SECONDS)
         val aci = try {
             socket.start()
-            UnauthUsernamesService(socket).lookUpUsernameHash(hash).get().value()
+            UnauthUsernamesService(socket).lookUpUsernameHash(hash).get(30, TimeUnit.SECONDS).value()
         } finally { socket.disconnect() }
         val peer = aci?.toServiceIdString()
         if (peer == null || peer == keys.self) {
@@ -351,8 +496,13 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     private fun establish(peer: String) {
         val socket = chat ?: throw IOException()
         val (identity, bundles) = AuthKeysService(socket).getPreKeys(ServiceId.Aci.parseFromString(peer),
-            DeviceSpecifier.AllDevices).get().value()
-        crypto.establish(peer, identity, if (peer == keys.self) bundles.filter { it.deviceId != keys.local.deviceId } else bundles)
+            DeviceSpecifier.AllDevices).get(30, TimeUnit.SECONDS).value()
+        val remote = if (peer == keys.self) bundles.filter { it.deviceId != keys.local.deviceId } else bundles
+        if (remote.isEmpty()) {
+            if (peer == keys.self) throw NoOtherDevice()
+            throw Rejected()
+        }
+        crypto.establish(peer, identity, remote)
     }
 
     fun safety(peer: String) = task {
@@ -364,7 +514,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         require(selected == peer)
         db.atomic {
             if (keys.pending(peer) != null) {
-                for (id in db.keys("out/", limit = Int.MAX_VALUE)) {
+                for (id in listOf("out/", "failed/").flatMap { db.keys(it, limit = Int.MAX_VALUE) }) {
                     val entry = db.json(id)!!
                     if (entry.getString("peer") == peer) {
                         db.advance(peer, entry.getLong("time"), SignalStatus.Failed)
@@ -382,11 +532,11 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     }
 
     internal suspend fun send(id: CoreChatId, text: String, reply: CoreMessageId?): CoreResult<CommandReceipt> = withContext(queue) {
-        if (cached || closed || id.accountId != account || directory.value.none { it.id == id } || (reply != null && reply.chatId != id))
+        if (revoked || cached || closed || id.accountId != account || directory.value.none { it.id == id } || (reply != null && reply.chatId != id))
             return@withContext CoreResult.Failure(ProviderError.InvalidIdentity)
         if (text.isBlank()) return@withContext CoreResult.Failure(ProviderError.EmptyText)
         if (text.encodeToByteArray().size > 2000) return@withContext CoreResult.Failure(ProviderError.TextTooLong)
-        if (id.remoteId == keys.self || db.restricted(id.remoteId) || keys.pending(id.remoteId) != null) return@withContext CoreResult.Failure(ProviderError.PermissionDenied)
+        if (db.restricted(id.remoteId) || keys.pending(id.remoteId) != null) return@withContext CoreResult.Failure(ProviderError.PermissionDenied)
         val row = SignalRow(id.remoteId, clock(), true, text, reply?.remoteId)
         db.atomic {
             db.record(row)
@@ -398,17 +548,44 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         CoreResult.Success(CommandReceipt.Accepted)
     }
 
+    private class NoOtherDevice : Exception()
+
+    fun retryMessage(id: CoreMessageId) = task {
+        if (cached || revoked || id.chatId.accountId != account || id.chatId.remoteId != selected) return@task
+        val row = db.row(selected, id.remoteId) ?: return@task
+        if (!row.outgoing || db.restricted(selected) || keys.pending(selected) != null) return@task
+        if (!db.retrySend(selected, row.timestamp)) return@task
+        problem.value = null
+        updatePage()
+        if (chat == null) connect() else drain()
+    }
+
     private fun transmit(peer: String, at: Long, body: ByteArray, out: String? = null, ephemeral: Boolean = false) {
         val socket = chat ?: throw IOException()
-        if (crypto.devices(peer).isEmpty()) establish(peer)
+        val frozen = out != null && db.json(out)?.has("packets") == true
+        if (peer == keys.self && !record.optBoolean("hasLinkedPeers", true)) throw NoOtherDevice()
+        if (!frozen && crypto.devices(peer).isEmpty()) establish(peer)
+        // Signal's Note to Self is a sent transcript to our other devices.
+        val self = peer == keys.self
+        val content = if (self) {
+            require(out != null && !ephemeral)
+            SignalWire.sentCopy(peer, at, body)
+        } else body
+        val service = AuthMessagesService(socket)
         repeat(2) { attempt ->
-            val packets = crypto.packets(peer, body, out)
-            val result = AuthMessagesService(socket).sendMessage(ServiceId.Aci.parseFromString(peer),
-                at, packets, ephemeral, out != null).get()
+            val packets = try {
+                crypto.packets(peer, content, out)
+            } catch (missing: NoSessionException) {
+                if (frozen) throw missing
+                establish(peer)
+                crypto.packets(peer, content, out)
+            }
+            val result = if (self) service.sendSyncMessage(at, packets, true).get(30, TimeUnit.SECONDS)
+                else service.sendMessage(ServiceId.Aci.parseFromString(peer), at, packets, ephemeral, out != null).get(30, TimeUnit.SECONDS)
             when (result) {
                 is RequestResult.Success -> return
                 is RequestResult.NonSuccess -> {
-                    if (result.error !is MismatchedDeviceException || attempt != 0) throw Rejected()
+                    if (result.error !is MismatchedDeviceException || attempt != 0) throw Rejected(result.error)
                     // Signal explicitly rejected the entire batch. Refresh all device registrations.
                     establish(peer)
                     if (out != null) db.put(out, db.json(out)!!.apply { remove("packets") })
@@ -417,7 +594,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                     if (out != null) retry(maxOf(delayMs, result.retryAfter?.toMillis() ?: 0L))
                     throw IOException()
                 }
-                else -> throw IOException()
+                is RequestResult.ApplicationError -> throw Rejected(result.cause)
             }
         }
     }
@@ -432,7 +609,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                 val at = item.getLong("time")
                 val peer = item.getString("peer")
                 val read = item.optBoolean("read")
-                if (db.blocked(peer) || (read && (ghost || !reads.value))) {
+                if (!record.optBoolean("hasLinkedPeers", true) || db.blocked(peer) || (read && (ghost || !reads.value))) {
                     db[key] = null
                     continue
                 }
@@ -446,7 +623,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                 }
                 for (attempt in 0..1) {
                     val packets = crypto.packets(keys.self, body, key)
-                    val result = AuthMessagesService(socket).sendSyncMessage(at, packets, !read).get()
+                    val result = AuthMessagesService(socket).sendSyncMessage(at, packets, !read).get(30, TimeUnit.SECONDS)
                     if (result is RequestResult.NonSuccess && result.error is MismatchedDeviceException && attempt == 0) {
                         establish(keys.self)
                         db.put(key, item.apply { remove("packets") })
@@ -456,6 +633,9 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                         break
                     }
                 }
+            } catch (_: NoOtherDevice) {
+                // A sole primary has no other device to mirror to.
+                db[key] = null
             } catch (_: Exception) {
                 problem.value = "Linked-device update pending. Reconnect to retry."
                 return
@@ -464,31 +644,54 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     }
 
     private fun drain() {
-        if (chat == null || closed || !foreground || reconnect?.isActive == true) return
+        if (chat == null || revoked || closed || !foreground || reconnect?.isActive == true) return
         val ids = db.keys("out/", limit = Int.MAX_VALUE).asReversed()
         for (id in ids) {
             if (!foreground || closed) break
             val pending = db.json(id) ?: continue
             val at = pending.getLong("time")
             val peer = pending.getString("peer")
-            if (db.restricted(peer) || keys.pending(peer) != null) continue
+            if (keys.pending(peer) != null) continue
+            if (db.restricted(peer)) {
+                db.atomic { db.advance(peer, at, SignalStatus.Failed); db[id] = null }
+                continue
+            }
             val row = db.row(peer, rowId(at, true)) ?: continue
             try {
                 val reply = row.replyId?.let { db.row(peer, it) }
                 transmit(peer, at, SignalWire.message(at, row.body, reply, keys.self), id)
                 db.atomic {
                     db.advance(peer, at, SignalStatus.Sent)
-                    db.put("mirror/" + index(at), JSONObject().put("time", at).put("peer", peer))
+                    if (peer != keys.self && record.optBoolean("hasLinkedPeers", true)) db.put("mirror/" + index(at), JSONObject().put("time", at).put("peer", peer))
                 }
                 delayMs = 1000
+                problem.value = null
             } catch (e: IdentityChanged) { changed(e) }
-            catch (_: Rejected) {
-                db.atomic { db.advance(peer, at, SignalStatus.Failed); db[id] = null }
-                problem.value = "Signal rejected a message. Check the recipient or service limits."
-            } catch (_: Exception) {
-                if (reconnect?.isActive != true) retry()
-                problem.value = "Waiting to retry the same encrypted message."
-                break
+            catch (e: Exception) {
+                val cause = (e as? java.util.concurrent.ExecutionException)?.cause ?: e
+                if (cause is DeviceDeregisteredException) { markRevoked(); return }
+                if (cause is IOException || cause is java.util.concurrent.TimeoutException) {
+                    // Reload after encryption. The pre-send snapshot lacks the ratchet output.
+                    val saved = db.json(id) ?: continue
+                    val count = saved.optInt("attempts") + 1
+                    if (count < 5) {
+                        if (cause is java.util.concurrent.TimeoutException || cause is ConnectionInvalidatedException) {
+                            disconnect()
+                        }
+                        db.put(id, saved.put("attempts", count))
+                        if (reconnect?.isActive != true) retry()
+                        problem.value = "Signal connection interrupted. Retrying…"
+                        break
+                    }
+                }
+                val reason = when (cause) {
+                    is Rejected -> cause.reason
+                    is NoOtherDevice -> "Note to Self needs another linked device."
+                    is IOException, is java.util.concurrent.TimeoutException -> "Delivery unconfirmed. Retry the original packet."
+                    is NoSessionException -> "Missing Signal session. Retry to refresh device keys."
+                    else -> "Could not prepare or submit this encrypted message."
+                }
+                db.failSend(peer, at, reason)
             }
         }
         if (ids.isNotEmpty()) updatePage()

@@ -1,10 +1,18 @@
 # Default
 
-Default is a Kotlin / Jetpack Compose Android messenger built on Telegram TDLib. It currently supports **Telegram only**. DefaultCore provides an incremental internal foundation for future providers; no Signal or WhatsApp connectivity is implemented.
+Default is a Kotlin / Jetpack Compose Android messenger with Telegram TDLib and experimental native Signal primary registration and linked-device support.
 
 Android application ID: `com.vector.messenger`. Minimum Android 10 / API 29; compile and target API 36. Native packages currently target arm64-v8a.
 
 ## Features and status
+
+The standard APK includes Signal. Open navigation → **Add account** → **Signal** → **Show QR code**.
+On a separate primary phone, open Signal → Settings → Linked devices and scan the code.
+For a new primary registration choose **Use phone number** instead. This can unregister your
+existing primary Signal application and disconnect linked devices. It does not import history.
+Return to the same entry to log out locally or unlink a secondary device. Telegram keeps its existing single
+session. Use `-Pdefault.enableSignal=false` for a Telegram-only build.
+See [Signal validation and limitations](docs/SIGNAL_VALIDATION.md) before using history transfer.
 
 - One existing TDLib session for authentication, chats, history, text sending and incoming updates.
 - Chat search, unread indicators, pinned/archive actions, message selection, replies, reactions and permission-aware actions.

@@ -69,6 +69,7 @@ internal fun VectorModuleMenu(
     onTileBounds: (String, Rect?) -> Unit = { _, _ -> },
     onTilePositioned: ((String, Rect?) -> Unit)? = null,
     onSettings: (String) -> Unit = {},
+    onAddAccount: () -> Unit = onAccount,
 ) {
     val strength = VectorMotionSpec.strength(LocalAppearance.current)
     if (!open && !motion.visible && !motion.moving) return
@@ -118,7 +119,7 @@ internal fun VectorModuleMenu(
                 }
             }
         })
-        ModuleMenuContent(active, dismiss, onSelect, onAccount, onSearch, onProfile, scroll, scrollPosition, onSettings,
+        ModuleMenuContent(active, dismiss, onSelect, onAccount, onAddAccount, onSearch, onProfile, scroll, scrollPosition, onSettings,
             motion, strength, onTileBounds, onTilePositioned,
             Modifier.then(if (open) Modifier.testTag("module_menu_panel")
                 else Modifier.clearAndSetSemantics { testTag = "module_menu_panel" }))
@@ -131,6 +132,7 @@ private fun ModuleMenuContent(
     onDismiss: () -> Unit,
     onSelect: (AppModule) -> Unit,
     onAccount: () -> Unit,
+    onAddAccount: () -> Unit,
     onSearch: () -> Unit,
     onProfile: () -> Unit,
     scroll: ScrollState,
@@ -185,6 +187,13 @@ private fun ModuleMenuContent(
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                }
+                if (com.vector.messenger.signal.signalAvailable) {
+                    DefaultAction("Add account", {
+                        if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                        scrollPosition.intValue = scroll.value
+                        onAddAccount()
+                    }, Modifier.menuItemReveal(motion, strength, 38, 170), compact = true, animateTone = true)
                 }
                 DefaultIconControl(MaterialSymbols.Close, "Close navigation", onDismiss,
                     Modifier.menuItemReveal(motion, strength, 40, 170, scaleFrom = .96f), quiet = true)

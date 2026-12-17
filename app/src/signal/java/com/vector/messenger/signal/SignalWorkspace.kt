@@ -3,19 +3,13 @@ package com.vector.messenger.signal
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.os.PersistableBundle
-import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -32,6 +26,7 @@ import com.vector.messenger.feature.AdaptiveMessageInput
 import com.vector.messenger.feature.ChatWallpaperSurface
 import com.vector.messenger.feature.LocalAppearance
 import com.vector.messenger.feature.MessageBubble
+import com.vector.messenger.feature.MenuAction
 import com.vector.messenger.feature.MessageStatusTransitions
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -40,72 +35,39 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-internal fun SignalWorkspace(inbox: SignalInbox, engine: MessagingEngine, link: SignalLink, close: () -> Unit, direct: Boolean = false) {
+internal fun SignalConversation(inbox: SignalInbox, engine: MessagingEngine, link: SignalLink, close: () -> Unit) {
     val peers by inbox.peers.collectAsStateWithLifecycle()
     val page by inbox.page.collectAsStateWithLifecycle()
+    val peer = peers.firstOrNull { it.id.remoteId == page.peer } ?: return
     val state by link.provider.connection.collectAsStateWithLifecycle()
     val error by inbox.error.collectAsStateWithLifecycle()
     val typing by inbox.typing.collectAsStateWithLifecycle()
-    val peer = peers.firstOrNull { it.id.remoteId == page.peer }
-    val accent = MaterialTheme.colorScheme.primary
-    BackHandler(peer != null) { if (direct) close() else inbox.open("") }
-    Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding().imePadding().padding(horizontal = 16.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Canvas(Modifier.size(24.dp)) {
-                drawCircle(accent, size.minDimension * .34f)
-                drawCircle(accent, size.minDimension * .46f, style = Stroke(1.5.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 2.dp.toPx()))))
+    val listing = remember(peer) { SignalListing(peer.id, peer.stableKey, peer.name, "", peer.last, peer.pinned,
+        peer.unread, peer.contact, peer.photo) }
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            DefaultIconControl(MaterialSymbols.ArrowBack, "Back to chats", close)
+            Box {
+                SignalContactPortrait(listing)
+                Box(Modifier.align(Alignment.BottomEnd).background(MaterialTheme.colorScheme.surface,
+                    DefaultDesign.avatarShape)) { com.vector.messenger.feature.ProviderMark() }
             }
             Column(Modifier.weight(1f)) {
-                Text(peer?.name ?: "Signal", style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                Text(if (peer != null && typing == page.peer) "Typing…" else "Signal · " + state.name,
-                    style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(peer.name, style = MaterialTheme.typography.titleMedium, maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(when {
+                    inbox.cached -> "Offline"
+                    typing == page.peer -> "Typing…"
+                    state == ProviderConnectionState.Connected -> "Signal"
+                    else -> state.name
+                }, style = MaterialTheme.typography.labelMedium, color = DefaultDesign.colors.secondary)
             }
-            if (!direct && peer != null) TextButton(onClick = { inbox.open("") }) { Text("Chats") }
-            DefaultIconControl(MaterialSymbols.Close, "Close Signal", close, quiet = true)
+            if (inbox.cached) TextButton(onClick = link::restore) { Text("Reconnect") }
+            else if (state == ProviderConnectionState.Disconnected) TextButton(onClick = inbox::reconnect) { Text("Reconnect") }
         }
-        if (inbox.cached) TextButton(onClick = link::restore) { Text("Offline · Reconnect to Signal") }
-        else if (state == ProviderConnectionState.Disconnected) TextButton(onClick = inbox::reconnect) { Text("Reconnect") }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        AnimatedContent(page.peer, modifier = Modifier.weight(1f), label = "Signal chat") { id ->
-            if (id.isEmpty()) {
-                var username by remember { mutableStateOf("") }
-                val reads by inbox.readReceipts.collectAsStateWithLifecycle()
-                val indicators by inbox.typingIndicators.collectAsStateWithLifecycle()
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val progress by inbox.syncState.collectAsStateWithLifecycle()
-                    Text(progress, style = MaterialTheme.typography.bodyMedium)
-                    Text("Earlier history is unavailable. New supported messages appear after linking.",
-                        style = MaterialTheme.typography.bodySmall)
-                    TextButton(onClick = inbox::requestSync, enabled = state == ProviderConnectionState.Connected &&
-                        progress != "Requesting contacts" && progress != "Downloading contacts") { Text("Refresh contacts") }
-                    OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), singleLine = true,
-                        label = { Text("Exact Signal username") }, placeholder = { Text("username.12") })
-                    DefaultAction("Open conversation", { inbox.lookup(username) }, emphasized = true,
-                        enabled = username.isNotBlank() && state == ProviderConnectionState.Connected)
-                    peers.forEach { entry ->
-                        DefaultAction(entry.name + if (entry.changed) " · Check safety number" else "",
-                            { inbox.open(entry.id.remoteId) })
-                    }
-                    HorizontalDivider()
-                    Text("Privacy", style = MaterialTheme.typography.titleMedium)
-                    Text("Ghosty suppresses outgoing typing indicators and read receipts when active.",
-                        style = MaterialTheme.typography.bodySmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Typing indicators", Modifier.weight(1f))
-                        Switch(indicators, { inbox.privacy(reads, it) })
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Read receipts", Modifier.weight(1f))
-                        Switch(reads, { inbox.privacy(it, indicators) })
-                    }
-                    if (inbox.cached) RemoveAction(link, true) else RemoveAction(link, false)
-                }
-            } else if (peer != null && peer.id.remoteId == id) {
-                ConversationScreen(inbox, engine, peer, page)
-            }
-        }
+        error?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        key(peer.id) { ConversationScreen(inbox, engine, peer, page) }
     }
 }
 
@@ -119,7 +81,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val list = rememberLazyListState()
-    val transitions = remember { MessageStatusTransitions() }
+    val transitions = remember { MessageStatusTransitions("Sent to Signal") }
     var reply by remember { mutableStateOf<SignalRow?>(null) }
     var actions by remember { mutableStateOf<SignalRow?>(null) }
     var draft by remember { mutableStateOf(TextFieldValue()) }
@@ -128,7 +90,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
     var compare by remember { mutableStateOf(false) }
     val number by inbox.safetyNumber.collectAsStateWithLifecycle()
     val accounts by engine.accounts.accounts.collectAsStateWithLifecycle()
-    val writable = !peer.expires && !peer.self && !peer.changed && accounts.any { it.id == peer.id.accountId } &&
+    val writable = !peer.expires && !peer.changed && accounts.any { it.id == peer.id.accountId } &&
         engine.supports(peer.id.accountId, CoreCapability.Text)
     val rows = page.rows
     val view = remember(rows) {
@@ -176,8 +138,16 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
                         onReaction = {}, onCancelUpload = {}, onRetryUpload = {}, onOpenAttachment = {},
                         mediaViewModel = null, mediaItem = null, onMedia = {}, statusVisible = true,
                         statusTransitions = transitions, statusSession = 0, reactionsEnabled = false)
-                    if (row.outgoing) Text(row.status.name, style = MaterialTheme.typography.labelSmall,
-                        color = if (row.status == SignalStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (row.outgoing) Row(Modifier.padding(end = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(if (row.status == SignalStatus.Sending) "Pending" else row.status.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (row.status == SignalStatus.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (writable && row.retryable) TextButton(onClick = { inbox.retryMessage(CoreMessageId(peer.id, row.id)) }) {
+                            Text("Retry")
+                        }
+                    }
+                    row.failure?.let { Text(it, Modifier.padding(horizontal = 14.dp), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error) }
                 }
             }
             if (page.older) item { TextButton(onClick = inbox::older) { Text("Load earlier messages") } }
@@ -220,15 +190,21 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
         DefaultAction("Numbers match", { inbox.verify(page.peer, displayed); compare = false })
         DefaultAction("Cancel", { compare = false })
     }
-    actions?.let { row ->
-        DefaultDialog("Message", { actions = null }) {
-            if (writable) DefaultAction("Reply", { reply = row; actions = null })
-            DefaultAction("Copy", {
+    actions?.let { selected ->
+        var visible by remember(selected.id) { mutableStateOf(true) }
+        val row = rows.firstOrNull { it.id == selected.id } ?: selected
+        DefaultActionOverlay(visible, "Message", { visible = false }, onClosed = { actions = null }) {
+            if (writable && row.retryable) MenuAction("Retry message", VectorIcons.Refresh) {
+                inbox.retryMessage(CoreMessageId(peer.id, row.id))
+                visible = false
+            }
+            if (writable) MenuAction("Reply", VectorIcons.Reply) { reply = row; visible = false }
+            MenuAction("Copy", VectorIcons.Copy) {
                 val clip = ClipData.newPlainText("Signal", row.body)
                 clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
-                actions = null
-            })
+                visible = false
+            }
         }
     }
 }

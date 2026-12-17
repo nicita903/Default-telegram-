@@ -76,7 +76,9 @@ class SignalCryptoTest {
             assertEquals("body${i + 1}", c.decrypt(packets[i][1], a))
         }
         assertThrows(DuplicateMessageException::class.java) { b.decrypt(packets.first()[0], a) }
-        b.db.put("devices/" + token(a.user), JSONObject().put("ids", org.json.JSONArray().put(1)))
+        // A receiving device has no outbound device-list cache.
+        assertNull(b.db["devices/" + token(a.user)])
+        assertEquals(listOf(1), b.restore().devices(a.user))
         val reply = b.restore().packets(a.user, SignalWire.message(4, "reply", null, b.user), null).single()
         assertEquals("reply", a.decrypt(reply, b))
         assertEquals(a.restore().keys.safety(b.user), b.restore().keys.safety(a.user))
@@ -92,6 +94,33 @@ class SignalCryptoTest {
         assertArrayEquals(first.single().message.serialize(), second.single().message.serialize())
         assertEquals("hello", b.decrypt(second.single(), a))
         assertThrows(DuplicateMessageException::class.java) { b.decrypt(first.single(), a) }
+    }
+
+    @Test fun failedRetryPreservesTheEnvelopeAndLateDeliveryCancelsRetry() {
+        val sender = Device()
+        val remote = Device()
+        val db = sender.db
+        val out = "out/" + index(15)
+        val row = SignalRow(remote.user, 15, true, "one", null)
+        db.record(row)
+        db.put(out, JSONObject().put("time", 15L).put("peer", remote.user))
+        sender.restore().establish(remote.user, remote.pair.publicKey, listOf(remote.bundle))
+        val first = sender.restore().packets(remote.user, SignalWire.message(15, "one", null, sender.user), out).single()
+        db.failSend(remote.user, 15, "timeout")
+        assertTrue(db.row(remote.user, row.id)!!.retryable)
+        assertFalse(db.retrySend(sender.user, 15))
+        assertTrue(db.retrySend(remote.user, 15))
+        assertFalse(db.retrySend(remote.user, 15))
+        val second = sender.restore().packets(remote.user, byteArrayOf(), out).single()
+        assertArrayEquals(first.message.serialize(), second.message.serialize())
+        assertEquals("one", remote.decrypt(first, sender))
+        assertThrows(DuplicateMessageException::class.java) { remote.decrypt(second, sender) }
+        db.failSend(remote.user, 15, "timeout")
+        db.advance(remote.user, 15, SignalStatus.Delivered)
+        assertFalse(db.retrySend(remote.user, 15))
+        assertNull(db[out])
+        assertNull(db["failed/" + index(15)])
+        assertEquals(SignalStatus.Delivered, db.row(remote.user, row.id)!!.status)
     }
 
     @Test fun replacementNeedsExplicitComparisonAndClearsSessions() {

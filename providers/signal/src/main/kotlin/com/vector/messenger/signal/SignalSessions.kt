@@ -34,6 +34,17 @@ internal class SignalSessions(
     }
 
     private fun session(address: SignalProtocolAddress) = "$prefix/session/${token(address.name)}/${address.deviceId}"
+    // Incoming prekey messages establish a usable reply session even before a directory lookup.
+    fun establishedDevices(peer: String): List<Int> {
+        val identity = known(peer) ?: return emptyList()
+        return db.keys("$prefix/session/${token(peer)}/", limit = 128).mapNotNull { key ->
+            val id = key.substringAfterLast('/').toIntOrNull() ?: return@mapNotNull null
+            val session = loadSession(SignalProtocolAddress(peer, id))
+            id.takeIf { id in 1..127 && session.hasSenderChain() && session.remoteIdentityKey == identity &&
+                session.localIdentityKey == identityKeyPair.publicKey && session.remoteRegistrationId > 0 }
+        }.sorted()
+    }
+
     override fun loadSession(address: SignalProtocolAddress) = db[session(address)]?.let(::SessionRecord) ?: SessionRecord()
     override fun storeSession(address: SignalProtocolAddress, record: SessionRecord) { db[session(address)] = record.serialize() }
     override fun containsSession(address: SignalProtocolAddress) = db[session(address)] != null

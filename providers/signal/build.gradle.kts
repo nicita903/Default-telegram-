@@ -3,6 +3,8 @@ plugins { id("org.jetbrains.kotlin.jvm") }
 kotlin { jvmToolchain(21) }
 dependencies {
     implementation("org.signal:libsignal-client:0.109.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.googlecode.libphonenumber:libphonenumber:9.0.20")
     implementation("com.google.protobuf:protobuf-javalite:4.33.5")
     compileOnly("org.json:json:20250517")
     testImplementation("org.json:json:20250517")

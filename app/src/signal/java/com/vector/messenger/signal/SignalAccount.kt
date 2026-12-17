@@ -26,13 +26,24 @@ import com.vector.messenger.feature.LoginQr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal const val signalAvailable = true
+
 internal object Session {
     var target by mutableStateOf<com.vector.core.identity.CoreChatId?>(null)
     val avatars = android.util.LruCache<String, android.graphics.Bitmap>(32)
     var instance by mutableStateOf<SignalLink?>(null)
     lateinit var engine: com.vector.core.messaging.MessagingEngine
-    fun get(context: Context): SignalLink = instance
-        ?: SignalLink(SignalKeyStore(context.applicationContext)).also { instance = it }
+    // Both callers resume on the main dispatcher. Publish one engine even if the
+    // account picker opens while the startup check is in flight.
+    suspend fun load(context: Context, selected: Boolean) {
+        if (instance != null) return
+        val (vault, saved) = withContext(Dispatchers.IO) {
+            val store = SignalKeyStore(context.applicationContext)
+            store to store.exists()
+        }
+        if (instance != null || (!selected && !saved)) return
+        instance = SignalLink(vault).also { if (saved) it.restore() }
+    }
 }
 
 @Composable
@@ -40,14 +51,29 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
     preferences: com.vector.messenger.feature.PreferencesViewModel) {
     val context = LocalContext.current.applicationContext
     Session.engine = messaging
-    LaunchedEffect(registry) {
-        if (Session.instance == null && withContext(Dispatchers.IO) { SignalKeyStore(context).exists() }) {
-            Session.get(context).restore()
-        }
-    }
+    LaunchedEffect(registry) { Session.load(context, selected = false) }
     val link = Session.instance ?: return
     val active by link.inbox.collectAsStateWithLifecycle()
     val inbox = active ?: return
+    PublishSignalIdentity(inbox)
+    // Only observe network availability while the linked account is in the foreground.
+    LifecycleStartEffect(link) {
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            private var available = false
+            override fun onCapabilitiesChanged(net: android.net.Network, caps: android.net.NetworkCapabilities) {
+                val valid = caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (valid && !available) {
+                    val current = link.inbox.value
+                    if (current?.cached == true) link.restore() else current?.networkAvailable()
+                }
+                available = valid
+            }
+            override fun onLost(net: android.net.Network) { available = false }
+        }
+        network.registerDefaultNetworkCallback(callback)
+        onStopOrDispose { network.unregisterNetworkCallback(callback) }
+    }
     val ghost by preferences.ghostState.collectAsStateWithLifecycle()
     SideEffect { inbox.setGhost(ghost.globalEnabled == true || !ghost.initialized && ghost.globalEnabled == null) }
     DisposableEffect(registry, inbox) {
@@ -63,36 +89,27 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
             )) {
                 FloatingBackdropHost {
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        SignalWorkspace(inbox, messaging, link, ::dismiss, direct = true)
+                        SignalConversation(inbox, messaging, link, ::dismiss)
                     }
                 }
             }
         }
     }
     LifecycleStartEffect(inbox) {
-        inbox.setForeground(true)
+        inbox.setForeground(true) { region -> phoneContacts(context, region) }
         onStopOrDispose { inbox.setForeground(false) }
     }
 }
 
 @Composable
-internal fun SignalAccount() {
+internal fun SignalAccount(onClose: () -> Unit) {
     val context = LocalContext.current
-    val existing = Session.instance
-    val state = existing?.state?.collectAsStateWithLifecycle()?.value ?: LinkState.Idle
+    LaunchedEffect(Unit) { Session.load(context, selected = true) }
+    val engine = Session.instance ?: return
+    val state by engine.state.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
-    var open by remember { mutableStateOf(false) }
-    HorizontalDivider()
-    Text("Signal", style = MaterialTheme.typography.titleMedium)
-    DefaultAction(if (state == LinkState.Idle) "Connect Signal" else "Manage Signal", {
-        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-        open = true
-        Session.get(context)
-    })
-    if (!open) return
-    val engine = existing ?: return
     val inbox by engine.inbox.collectAsStateWithLifecycle()
-    fun close() { engine.cancel(); open = false }
+    fun close() { engine.cancelPhone(); engine.cancel(); onClose() }
     DisposableEffect(engine) { onDispose { engine.cancel() } }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { engine.cancel() }
     Dialog(onDismissRequest = ::close, properties = DialogProperties(
@@ -101,7 +118,8 @@ internal fun SignalAccount() {
         FloatingBackdropHost {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 if ((state == LinkState.Linked || state == LinkState.Cached) && inbox != null) {
-                    SignalWorkspace(inbox!!, Session.engine, engine, ::close)
+                    // The shared Account screen takes over once the account identity is published.
+                    Waiting("Opening account…")
                 } else {
                 Column(Modifier.fillMaxSize().designCanvas().safeDrawingPadding()
                     .verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
@@ -109,15 +127,25 @@ internal fun SignalAccount() {
                         Text("Signal", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                         DefaultIconControl(MaterialSymbols.Close, "Close Signal", ::close, quiet = true)
                     }
-                    Text("Link a device to receive new conversations. Earlier history cannot be imported.",
+                    if (state !is LinkState.Phone) Text("Link to receive new messages. Optional history imports supported direct text from archives up to 16 MiB. Keep DEFAULT open during transfer.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     AnimatedContent(state, label = "Signal account") { step ->
                         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             when (step) {
+                                is LinkState.Phone -> PhoneRegistration(engine, step)
                                 LinkState.Idle, LinkState.Expired -> {
+                                    DefaultAction("Use phone number", {
+                                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                        engine.enterPhone()
+                                    }, emphasized = true, animateTone = true)
+                                    HorizontalDivider()
                                     if (step == LinkState.Expired) Text("This code expired. Create a new code to continue.")
                                     Text("Open Signal on your primary phone. In Settings, choose Linked devices, then Link a new device.")
-                                    DefaultAction("Show QR code", engine::connect, emphasized = true)
+                                    DefaultAction("Show QR code", {
+                                        haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                        engine.connect()
+                                    }, emphasized = true)
+                                    DefaultAction("Link with text history (experimental)", engine::connectWithHistory)
                                 }
                                 LinkState.Opening -> {
                                     Waiting("Requesting a temporary code…")
@@ -133,15 +161,12 @@ internal fun SignalAccount() {
                                 LinkState.Registering -> Waiting("Registering this device with Signal…")
                                 LinkState.Checking -> Waiting("Verifying this device with Signal…")
                                 LinkState.Removing -> Waiting("Removing this device…")
-                                LinkState.Linked, LinkState.Cached -> {
-                                    Text("Device linked", style = MaterialTheme.typography.headlineSmall)
-                                    RemoveAction(engine, false)
-                                }
+                                LinkState.Linked, LinkState.Cached -> Waiting("Opening encrypted conversations…")
                                 is LinkState.Error -> {
                                     Text(step.message, color = MaterialTheme.colorScheme.error)
                                     DefaultAction("Try again", if (step.stored) engine::restore else engine::connect)
                                     if (step.stored) {
-                                        RemoveAction(engine, false)
+                                        if (!engine.primary) RemoveAction(engine, false)
                                         RemoveAction(engine, true)
                                     }
                                 }
@@ -162,12 +187,13 @@ internal fun SignalAccount() {
 
 @Composable internal fun RemoveAction(engine: SignalLink, local: Boolean) {
     var confirm by remember { mutableStateOf(false) }
-    val label = if (local) "Erase local data" else "Unlink device"
+    val label = if (engine.primary) "Log out of Signal" else if (local) "Erase local data" else "Unlink device"
     DefaultAction(label, { confirm = true }, destructive = true)
     if (confirm) DefaultDialog("$label?", { confirm = false }) {
-        Text(if (local) "This erases your Signal keys here. Remove the device separately on your primary phone."
+        Text(if (engine.primary) "Erase the local Signal keys and messages on this primary device? Your account will not be deleted. You will need to register again to receive messages."
+            else if (local) "This erases your Signal keys here. Remove the device separately on your primary phone."
             else "Remove this device from Signal and erase its local keys? Your Telegram session stays active.")
-        DefaultAction(label, { confirm = false; engine.unlink(local) }, destructive = true)
+        DefaultAction(label, { confirm = false; engine.unlink(local || engine.primary) }, destructive = true)
         DefaultAction("Cancel", { confirm = false })
     }
 }

@@ -48,7 +48,7 @@ internal class Fields(bytes: ByteArray, collect: Set<Int> = emptySet()) {
 }
 
 internal object SignalWire {
-    private fun encode(write: CodedOutputStream.() -> Unit): ByteArray {
+    internal fun encode(write: CodedOutputStream.() -> Unit): ByteArray {
         val output = ByteArrayOutputStream()
         CodedOutputStream.newInstance(output).apply { write(); flush() }
         return output.toByteArray()

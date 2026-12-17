@@ -13,6 +13,9 @@ val signalEnabled = providers.gradleProperty("default.enableSignal").orNull == "
 android {
     sourceSets["main"].java.srcDir(if (signalEnabled) "src/signal/java" else "src/noSignal/java")
     if (signalEnabled) {
+        for (variant in listOf("debug", "release")) {
+            sourceSets[variant].manifest.srcFile("src/signal/AndroidManifest.xml")
+        }
         // Match DEFAULT's verified native TDLib, calling and sticker inventory.
         defaultConfig.ndk.abiFilters += "arm64-v8a"
         val localNdk = rootProject.file(".native/android-ndk-r28c")

@@ -15,13 +15,22 @@ import java.util.UUID
 internal typealias Packet = SingleOutboundMessage<CiphertextMessage>
 internal fun <T> RequestResult<T, *>.value(): T = when (this) {
     is RequestResult.Success -> result
-    is RequestResult.NonSuccess -> throw Rejected()
-    else -> throw java.io.IOException()
+    is RequestResult.NonSuccess -> throw Rejected(error)
+    is RequestResult.ApplicationError -> throw Rejected(cause)
+    is RequestResult.RetryableNetworkError -> throw networkError
 }
-internal class Rejected : Exception()
+internal class Rejected(error: Any? = null) : Exception() {
+    val reason = when (error) {
+        is ServiceIdNotFoundException -> "Recipient unavailable or missing Signal prekeys."
+        is RateLimitChallengeException -> "Signal requires an anti-spam challenge before sending."
+        is MismatchedDeviceException -> "Recipient devices changed. Retry to refresh their keys."
+        is UnexpectedResponseException -> "Signal returned an unexpected response."
+        else -> "Signal could not complete this request."
+    }
+}
 
 internal fun replenish(db: SignalJournal, record: JSONObject, service: AuthKeysService) {
-    val counts = service.getPreKeyCount().get().value()
+    val counts = service.getPreKeyCount().get(30, java.util.concurrent.TimeUnit.SECONDS).value()
     fun fill(prefix: String, kind: ServiceId.Kind, ecCount: Int, pqCount: Int) {
         if (minOf(ecCount, pqCount) >= 10) return
         val keys = SignalSessions(db, record, prefix)
@@ -48,8 +57,8 @@ internal fun replenish(db: SignalJournal, record: JSONObject, service: AuthKeysS
             }
             db[cursor] = (start + 32).toString().encodeToByteArray()
         }
-        if (ec.isNotEmpty()) service.setOneTimeEcPreKeys(kind, ec).get().value()
-        if (pq.isNotEmpty()) service.setOneTimeKemPreKeys(kind, pq).get().value()
+        if (ec.isNotEmpty()) service.setOneTimeEcPreKeys(kind, ec).get(30, java.util.concurrent.TimeUnit.SECONDS).value()
+        if (pq.isNotEmpty()) service.setOneTimeKemPreKeys(kind, pq).get(30, java.util.concurrent.TimeUnit.SECONDS).value()
     }
     fill("aci", ServiceId.Kind.ACI, counts.aciEcPreKeyCount, counts.aciKemPreKeyCount)
     if (record.has("pni")) fill("pni", ServiceId.Kind.PNI, counts.pniEcPreKeyCount, counts.pniKemPreKeyCount)
@@ -65,7 +74,7 @@ internal class SignalCrypto(val db: SignalJournal, val keys: SignalSessions) {
 
     fun devices(peer: String) = db.json("devices/" + token(peer))?.getJSONArray("ids")?.let { ids ->
         List(ids.length()) { ids.getInt(it) }
-    }.orEmpty()
+    } ?: keys.establishedDevices(peer)
 
     fun establish(peer: String, identity: IdentityKey, bundles: List<PreKeyBundle>) {
         if (peer == keys.self) require(identity == keys.identityKeyPair.publicKey && bundles.none { it.deviceId == keys.local.deviceId })
@@ -77,7 +86,8 @@ internal class SignalCrypto(val db: SignalJournal, val keys: SignalSessions) {
                 require(bundle.identityKey == identity && bundle.deviceId in 1..127)
                 val remote = SignalProtocolAddress(peer, bundle.deviceId)
                 val session = keys.loadSession(remote)
-                if (!session.hasSenderChain() || session.remoteRegistrationId != bundle.registrationId)
+                if (!session.hasSenderChain() || session.remoteRegistrationId != bundle.registrationId ||
+                    session.remoteIdentityKey != identity || session.localIdentityKey != keys.identityKeyPair.publicKey)
                     SessionBuilder(keys, remote, keys.local).process(bundle)
                 ids.put(bundle.deviceId)
             }

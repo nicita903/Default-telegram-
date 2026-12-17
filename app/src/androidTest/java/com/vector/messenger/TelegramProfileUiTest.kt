@@ -22,10 +22,10 @@ class TelegramProfileUiTest {
             val profile = TelegramProfile(99, "Fixture", "Account", null, null, ProfilePhoto(7, file.path))
             val state = mutableStateOf(ProfileState(authenticated = true, profile = profile, connection = ProfileConnection.Ready))
             compose.setContent { DefaultTheme { AccountProfileContent(state.value, {}) } }
-            compose.waitUntil(5000) { compose.onAllNodesWithContentDescription("Telegram profile picture").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription("Telegram profile picture").assertIsDisplayed()
+            compose.waitUntil(5000) { compose.onAllNodesWithContentDescription("${profile.displayName} profile picture").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription("${profile.displayName} profile picture").assertIsDisplayed()
             compose.runOnIdle { state.value = state.value.copy(profile = profile.copy(photo = null)) }
-            compose.onNodeWithContentDescription("Telegram profile picture").assertDoesNotExist()
+            compose.onNodeWithContentDescription("${profile.displayName} profile picture").assertDoesNotExist()
             compose.onNodeWithText("Fixture Account").assertIsDisplayed()
         } finally { file.delete() }
     }

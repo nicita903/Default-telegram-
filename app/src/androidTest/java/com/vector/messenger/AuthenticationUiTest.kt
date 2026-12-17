@@ -21,7 +21,9 @@ class AuthenticationUiTest {
         compose.onNode(hasSetTextAction()).performTextInput("+1 (202) 555-0123")
         compose.onNodeWithText("Continue").performClick()
         compose.runOnIdle { assertTrue(submitted is AuthAction.Phone); assertTrue((submitted as AuthAction.Phone).value == "+12025550123") }
-        compose.onNode(hasSetTextAction()).assertTextEquals("Your phone number", "+1 (202) 555-0123").assertIsNotEnabled()
+        // A disabled Compose text field drops its SetText action while the request is pending.
+        compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
+            .assertTextEquals("Your phone number", "+1 (202) 555-0123").assertIsNotEnabled()
         compose.runOnIdle { state.value = state.value.copy(busy = false, error = AuthFailure.Network.description) }
         compose.onNode(hasSetTextAction()).assertIsEnabled().assertTextEquals("Your phone number", "+1 (202) 555-0123")
         compose.onNodeWithText(AuthFailure.Network.description).assertIsDisplayed()
@@ -77,6 +79,6 @@ class AuthenticationUiTest {
         compose.onNodeWithText("Request another code").assertIsEnabled().performClick()
         compose.runOnIdle { assertEquals(AuthAction.Resend, action); state.value = state.value.copy(error = AuthFailure.RateLimited.description) }
         compose.onNodeWithText(AuthFailure.RateLimited.description).assertIsDisplayed()
-        compose.onNodeWithText("Verification code").assertExists()
+        compose.onNode(hasSetTextAction() and hasText("Verification code")).assertExists()
     }
 }

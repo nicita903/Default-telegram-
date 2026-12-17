@@ -50,6 +50,27 @@ class PersonalProfileRedesignUiTest {
         compose.onNodeWithText("Load more").assertDoesNotExist()
     }
 
+    @Test fun providerPagerSwipesAndKeepsProviderActionsSeparate() {
+        val telegram = identity("Alice")
+        val signal = identity("Bob").copy(key = ProfileIdentityKey("signal", "Bob"))
+        var selected by mutableStateOf(telegram.key.saveKey)
+        compose.setContent {
+            DefaultTheme {
+                ProfileIdentityPager(listOf(telegram, signal), selected, { selected = it.saveKey }) { owner ->
+                    PersonalProfileHeader(owner, true, edit = if (owner == telegram) ({}) else null)
+                }
+            }
+        }
+        compose.onNodeWithText("Alice").assertIsDisplayed()
+        compose.onRoot().performTouchInput { swipeLeft() }
+        compose.onNodeWithText("Bob").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Edit profile").assertDoesNotExist()
+        compose.runOnIdle { assertEquals(signal.key.saveKey, selected) }
+        compose.onNodeWithContentDescription("telegram: Alice").performClick()
+        compose.onNodeWithContentDescription("Edit profile").assertIsDisplayed()
+        compose.runOnIdle { assertEquals(telegram.key.saveKey, selected) }
+    }
+
     @Test fun accountPagerRestoresTheGridForTheOriginalIdentity() {
         val profiles = listOf(identity("Alice"), identity("Bob"))
         var selected by mutableStateOf(profiles.first().key.saveKey)
