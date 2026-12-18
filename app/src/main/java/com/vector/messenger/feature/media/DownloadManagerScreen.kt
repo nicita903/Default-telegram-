@@ -16,7 +16,11 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 @Composable
 fun DownloadManagerScreen() {
     val viewModel = LocalMediaViewModel.current
-    if (viewModel == null) { EmptyState("Downloads", "Sign in to manage Telegram downloads."); return }
+    if (viewModel == null) {
+        Column { com.vector.messenger.signal.SignalMediaLibrary(null)
+            EmptyState("Downloads", "Sign in to manage Telegram downloads.") }
+        return
+    }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val actionError by viewModel.error.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -24,6 +28,7 @@ fun DownloadManagerScreen() {
     var selected by remember(state.session) { mutableStateOf<MediaItem?>(null) }
     var install by remember(state.session) { mutableStateOf<MediaItem?>(null) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(DefaultDesign.horizontalPadding), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { com.vector.messenger.signal.SignalMediaLibrary(null) }
         item { Text("Telegram downloads", color = colors.text, style = MaterialTheme.typography.titleMedium) }
         if (state.downloads.isNotEmpty()) item { Text("Removing an entry keeps the cached file.", color = colors.secondary, style = MaterialTheme.typography.bodySmall) }
         (actionError ?: state.error)?.let { item { Text(it, color = MaterialTheme.colorScheme.error); DefaultAction("Retry list", viewModel::loadMore) } }

@@ -80,10 +80,21 @@ internal object SignalWire {
         require(data.numbers[7] == timestamp)
         writeByteArray(1, encode {
             writeUInt64(2, timestamp)
-            writeByteArray(if (edit != null) 10 else 3, message)
+            writeByteArray(if (edit != null) 10 else 3, if (data.numbers[14] == 1L) encode {
+                writeUInt64(7, timestamp)
+                writeBool(14, true)
+                writeUInt32(12, 3)
+            } else message)
             if ((data.numbers[5] ?: 0) > 0) writeUInt64(4, started)
             writeByteArray(5, encode { writeBool(2, false); writeByteArray(6, destination) })
             writeByteArray(12, destination)
+        })
+    }
+
+    fun opened(peer: String, timestamp: Long) = content(2) {
+        writeByteArray(11, encode {
+            writeUInt64(2, timestamp)
+            writeByteArray(4, ServiceId.Aci.parseFromString(peer).toServiceIdBinary())
         })
     }
 
@@ -93,7 +104,17 @@ internal object SignalWire {
     }
 
     fun message(timestamp: Long, text: String, reply: SignalRow?, self: String,
-                seconds: Int = 0, version: Int = 0) = content(1) {
+                seconds: Int = 0, version: Int = 0, files: List<SignalFile> = emptyList(),
+                once: Boolean = false) = content(1) {
+        for (file in files) {
+            require(!file.local)
+            writeByteArray(2, file.pointer)
+        }
+        if (once) {
+            require(files.size == 1 && text.isEmpty() && reply == null)
+            writeBool(14, true)
+            writeUInt32(12, if (files.single().video) 3 else 2)
+        }
         writeUInt32(5, seconds)
         if (version > 0) writeUInt32(23, version)
         writeString(1, text)
@@ -141,8 +162,8 @@ internal object SignalWire {
         })
     }
 
-    fun receipt(read: Boolean, times: List<Long>) = content(5) {
-        writeUInt32(1, if (read) 1 else 0)
+    fun receipt(read: Boolean, times: List<Long>, viewed: Boolean = false) = content(5) {
+        writeUInt32(1, if (viewed) 2 else if (read) 1 else 0)
         times.forEach { writeUInt64(2, it) }
     }
 

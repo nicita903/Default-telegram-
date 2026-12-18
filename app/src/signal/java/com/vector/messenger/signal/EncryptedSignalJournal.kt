@@ -10,6 +10,7 @@ import javax.crypto.spec.SecretKeySpec
 
 /** SQLite and its rollback journal see only opaque indexes, timestamps and authenticated ciphertext. */
 internal class EncryptedSignalJournal(file: File, private val account: String, wrapping: SecretKey) : SignalJournal {
+    override val mediaRoot = File(file.parentFile, "attachments").apply { check(isDirectory || mkdirs()) }
     private val db = SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.CREATE_IF_NECESSARY) {
         throw IllegalStateException("Signal database needs recovery")
     }

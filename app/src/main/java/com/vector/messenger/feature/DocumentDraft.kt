@@ -31,7 +31,9 @@ internal val DocumentDraftsSaver = listSaver<List<DocumentDraft>, Any>(
     restore = { values -> values.chunked(4).map { DocumentDraft(it[0] as String, it[1] as String, it[2] as String, it[3] as Long) } },
 )
 
-internal fun ContentResolver.readDocumentDraft(uri: Uri): DocumentDraft {
+internal fun ContentResolver.readDocumentDraft(uri: Uri): DocumentDraft = readDocumentDraft(uri, true)
+
+internal fun ContentResolver.readDocumentDraft(uri: Uri, persist: Boolean): DocumentDraft {
     require(uri.scheme == ContentResolver.SCHEME_CONTENT)
     val metadata = query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
         if (!it.moveToFirst()) null else {
@@ -43,7 +45,7 @@ internal fun ContentResolver.readDocumentDraft(uri: Uri): DocumentDraft {
         }
     }
     val mime = getType(uri) ?: "application/octet-stream"
-    try { takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
+    if (persist) try { takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } catch (_: SecurityException) { }
     return DocumentDraft(uri.toString(), metadata?.first?.takeIf(String::isNotBlank) ?: "Document",
         mime, metadata?.second ?: 0L)
 }

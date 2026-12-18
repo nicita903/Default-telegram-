@@ -41,10 +41,21 @@ class SignalEventsTest {
         assertEquals("reply", db.info(peer).getString("preview"))
     }
 
+    @Test fun earlyEditsAndReactionsAreBoundToTheAuthor() {
+        val target = SignalRow(peer, 10, true, "original", null)
+        receive(12, SignalWire.edit(12, target, "updated"))
+        receive(11, SignalWire.reaction(11, target, peer, "👍"))
+        receive(10, SignalWire.message(10, "original", null, peer))
+        val row = db.row(peer, rowId(10, false))!!
+        assertEquals("updated", row.body)
+        assertEquals("👍", row.theirs)
+        assertTrue(db.keys("early/").isEmpty())
+    }
+
     @Test fun incomingCannotModifyMyTextOrApplyGroupEvents() {
         copy(10, SignalWire.message(10, "mine", null, self))
         val original = db.row(peer, rowId(10, true))!!
-        assertFalse(receive(11, SignalWire.edit(11, original, "forged")))
+        receive(11, SignalWire.edit(11, original, "forged"))
         receive(12, SignalWire.delete(12, original))
         assertEquals("mine", db.row(peer, original.id)!!.body)
         val group = SignalWire.encode {

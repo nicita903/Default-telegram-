@@ -150,6 +150,16 @@ internal class SignalSync(private val db: SignalJournal, private val self: Strin
                 if (db[peerKey(peer)] != null) updates.add(peer)
             }
         }
+        sync.blobs[11]?.let {
+            val opened = Fields(it)
+            val peer = opened.aci(4, 3) ?: return
+            val id = rowId(opened.numbers[2] ?: return, false)
+            db["opened/" + messagePrefix(peer) + id] = byteArrayOf(1)
+            db.row(peer, id)?.takeIf { row -> row.once }?.let { row ->
+                db.consume(row)
+                updates.add(peer)
+            }
+        }
         val sent = Fields(sync.blobs[1] ?: return)
         if (sent.isPni(12, 7) || sent.numbers[6] == 1L || 8 in sent.blobs) return
         val peer = sent.aci(12, 7) ?: return

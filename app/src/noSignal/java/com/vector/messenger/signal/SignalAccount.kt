@@ -14,3 +14,5 @@ internal fun openSignal(entry: SignalListing) = Unit
 internal fun pinSignal(entry: SignalListing) = Unit
 @Composable internal fun SignalProfileEdit(identity: com.vector.messenger.feature.profile.ProfileIdentity) = Unit
 @Composable internal fun SignalAccountControls(onConversation: () -> Unit) = Unit
+
+@Composable internal fun SignalMediaLibrary(chat: com.vector.core.identity.CoreChatId?) = Unit

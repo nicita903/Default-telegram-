@@ -1,6 +1,13 @@
 package com.vector.messenger.signal
 
 import android.content.ClipData
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.vector.messenger.feature.DocumentDraft
+import com.vector.messenger.feature.DocumentDrafts
+import com.vector.messenger.feature.readDocumentDraft
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import android.content.ClipboardManager
 import android.os.PersistableBundle
 import androidx.compose.foundation.background
@@ -108,6 +115,48 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
     var draft by remember { mutableStateOf(TextFieldValue()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var documents by remember { mutableStateOf<List<DocumentDraft>>(emptyList()) }
+    var once by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+    var gallery by remember { mutableStateOf(false) }
+    fun selectFiles(uris: List<android.net.Uri>) {
+        if (uris.isNotEmpty()) scope.launch {
+            busy = true
+            try {
+                documents = withContext(Dispatchers.IO) {
+                    require(uris.size <= 10)
+                    uris.distinct().map { context.contentResolver.readDocumentDraft(it, false).also { d ->
+                        require(d.size in 1..104857600L)
+                    } }
+                }
+                once = false
+                error = null
+            } catch (_: Exception) { error = "Choose up to 10 readable files, each 1 byte to 100 MiB." }
+            finally { busy = false }
+        }
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { selectFiles(it) }
+    if (gallery) {
+        var selected by remember { mutableStateOf<List<String>>(emptyList()) }
+        val library = remember(context) { com.vector.messenger.feature.media.LocalPhotoGallery(context.applicationContext) }
+        com.vector.messenger.feature.media.PhotoGalleryPanel(library, selected, com.vector.core.media.PhotoQuality.FILE,
+            busy, false, error, { selected = it }, null, {
+                gallery = false
+                selectFiles(selected.map { android.net.Uri.parse(it) })
+            }, { gallery = false }, maxSelection = 10, confirmLabel = "Attach",
+            onDocument = { gallery = false; picker.launch(arrayOf("*/*")) })
+    }
+    if (picking) DefaultActionOverlay(true, "Attach", { picking = false }, onClosed = { picking = false }) {
+        MenuAction("Photo gallery", VectorIcons.Views) { picking = false; gallery = true }
+        MenuAction("Photos and videos", VectorIcons.VideoCamera) {
+            picking = false
+            picker.launch(arrayOf("image/*", "video/*"))
+        }
+        MenuAction("Documents", VectorIcons.Attach) {
+            picking = false
+            picker.launch(arrayOf("*/*"))
+        }
+    }
     var compare by remember { mutableStateOf(false) }
     val number by inbox.safetyNumber.collectAsStateWithLifecycle()
     val accounts by engine.accounts.accounts.collectAsStateWithLifecycle()
@@ -132,7 +181,9 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
                 else -> Delivery.Sent
             }
             val time = clockFormat.format(Instant.ofEpochMilli(row.timestamp).atZone(ZoneId.systemDefault()))
-            Message(row.presentationId(), 0, row.body, time, delivery, replyTo = row.replyId?.let { 1L },
+            Message(row.presentationId(), 0, if (row.once) {
+                if (row.viewed || (row.opened && !row.outgoing)) "View once · Opened" else "View once"
+            } else row.body.ifEmpty { row.preview }, time, delivery, replyTo = row.replyId?.let { 1L },
                 date = row.timestamp / 1000, outgoing = row.outgoing)
         }
     }
@@ -201,9 +252,12 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
             itemsIndexed(view, key = { i, _ -> rows[i].id }) { i, message ->
                 val row = rows[i]
                 Column(Modifier.fillMaxWidth().animateItem(), horizontalAlignment = if (row.outgoing) Alignment.End else Alignment.Start) {
+                    if ((row.files.isNotEmpty() || row.once) && !(row.once && row.outgoing)) {
+                        SignalAttachments(inbox, CoreMessageId(peer.id, row.id), row.files, row.once, row.seconds > 0)
+                    }
                     MessageBubble(message, row.replyId?.let(byId::get),
                         MessageGrouping.position(view.getOrNull(i+1), message, view.getOrNull(i-1)),
-                        onActions = { actions = row.id }, onReply = { if (writable && row.accepted && !search && editing == null) replyId = row.id },
+                        onActions = { actions = row.id }, onReply = { if (writable && row.accepted && !row.once && !search && editing == null && !once) replyId = row.id },
                         onReaction = {}, onCancelUpload = {}, onRetryUpload = {}, onOpenAttachment = {},
                         mediaViewModel = null, mediaItem = null, onMedia = {}, statusVisible = true,
                         statusTransitions = transitions, statusSession = 0, reactionsEnabled = false)
@@ -228,6 +282,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
         }
         if (writable && !search) AdaptiveMessageInput(0, (editRow ?: reply)?.presentationId(), draft, {
             if (draft.text != it.text) inbox.composing(page.peer, it.text.isNotBlank())
+            if (it.text.isNotEmpty()) once = false
             draft = it
         }, live = true, enabled = true, busy = busy, recording = false, editing = editing != null,
             contextTitle = if (editing != null) "Edit message" else reply?.let { "Reply" },
@@ -236,13 +291,42 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
                 if (editing != null) draft = TextFieldValue()
                 editing = null
             },
-            attachmentName = null, onRemoveAttachment = {}, error = error, onAttach = {}, textOnly = true, onSubmit = {
-                if (!busy && draft.text.isNotBlank()) {
+            attachmentName = documents.firstOrNull()?.name, onRemoveAttachment = { documents = emptyList(); once = false },
+            attachmentContent = {
+                Column {
+                    DocumentDrafts(documents, !busy) { documents = documents - it; once = false }
+                    if (!peer.self && documents.size == 1 && reply == null && draft.text.isEmpty() &&
+                        (documents[0].mime.startsWith("image/") || documents[0].mime.startsWith("video/"))) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(once, { once = it }, enabled = !busy)
+                            Text("View once")
+                        }
+                    }
+                }
+            },
+            error = error, onAttach = { picking = true }, textOnly = true, allowFiles = true, onSubmit = {
+                if (!busy && (draft.text.isNotBlank() || documents.isNotEmpty())) {
                     busy = true
                     val text = draft.text
                     val target = reply?.let { CoreMessageId(peer.id, it.id) }
                     scope.launch {
                         try {
+                            if (documents.isNotEmpty()) {
+                                val sources = documents.map { doc ->
+                                    SignalSource(doc.name, doc.mime, doc.size) {
+                                        checkNotNull(context.contentResolver.openInputStream(android.net.Uri.parse(doc.uri)))
+                                    }
+                                }
+                                if (inbox.sendMedia(peer.id, text, target, sources, once)) {
+                                    documents = emptyList()
+                                    once = false
+                                    replyId = null
+                                    draft = TextFieldValue()
+                                    error = null
+                                    haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                                } else error = if (once) "View once requires one photo or video without a caption." else "Could not encrypt or queue the attachment."
+                                return@launch
+                            }
                             val edit = editing
                             if (edit != null) {
                                 if (engine.edit(CoreMessageRef(CoreMessageId(peer.id, edit)), text) is CoreResult.Success) {
@@ -317,8 +401,8 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
                         }
                     }
                 }
-                MenuAction("Reply", VectorIcons.Reply) { replyId = row.id; visible = false }
-                if (row.canEdit(System.currentTimeMillis(), peer.self) && draft.text.isEmpty()) {
+                if (!row.once && !once) MenuAction("Reply", VectorIcons.Reply) { replyId = row.id; visible = false }
+                if (documents.isEmpty() && row.canEdit(System.currentTimeMillis(), peer.self) && draft.text.isEmpty()) {
                     MenuAction("Edit", MaterialSymbols.Edit) {
                         replyId = null
                         editing = row.id
@@ -328,7 +412,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
                 }
                 MenuAction("Delete", MaterialSymbols.Delete, destructive = true) { deleting = row.id; visible = false }
             }
-            MenuAction("Copy", VectorIcons.Copy) {
+            if (!row.once && row.body.isNotEmpty()) MenuAction("Copy", VectorIcons.Copy) {
                 val clip = ClipData.newPlainText("Signal", row.body)
                 clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
                 context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)

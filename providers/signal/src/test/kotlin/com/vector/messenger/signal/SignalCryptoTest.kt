@@ -66,6 +66,29 @@ class SignalCryptoTest {
         }
     }
 
+    @Test fun encryptedAttachmentPointerSurvivesRatchetAndOfflineRetry() {
+        val sender = Device()
+        val receiver = Device()
+        val path = java.io.File.createTempFile("signal-test", ".cipher")
+        try {
+            val clear = ByteArray(91000) { (it * 17).toByte() }
+            val source = SignalSource("report.pdf", "application/pdf", clear.size.toLong()) { clear.inputStream() }
+            val item = SignalFile.stage(source, path) {}.uploaded(3, "test_key")
+            sender.restore().establish(receiver.user, receiver.pair.publicKey, listOf(receiver.bundle))
+            sender.db.put("out/100", JSONObject().put("peer", receiver.user))
+            val wire = SignalWire.message(100, "caption", null, sender.user, files = listOf(item))
+            val sent = sender.restore().packets(receiver.user, wire, "out/100").single()
+            val retry = sender.restore().packets(receiver.user, wire, "out/100").single()
+            assertArrayEquals(sent.message.serialize(), retry.message.serialize())
+            val opened = receiver.open(retry, sender)
+            assertTrue(receiver.db.applyDirect(sender.user, receiver.user, 100, false, opened.blobs[1], null))
+            val received = receiver.db.row(sender.user, rowId(100, false))!!
+            assertEquals("caption", received.body)
+            assertArrayEquals(clear, received.files.single().verified(path).use { it.readBytes() })
+            assertThrows(DuplicateMessageException::class.java) { receiver.open(sent, sender) }
+        } finally { path.delete() }
+    }
+
     @Test fun encryptedDirectChangesAcrossSessionRestarts() {
         val a = Device()
         val b = Device()

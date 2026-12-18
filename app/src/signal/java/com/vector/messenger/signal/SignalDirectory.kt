@@ -57,7 +57,7 @@ internal fun SignalContactPortrait(entry: SignalListing) {
                 Text("Signal", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
             }, actions = {
                 ProfileTile(VectorIcons.Chat, "Message", { show = false; openSignal(entry) }, Modifier.fillMaxWidth(), primary = true)
-            }, avatar = { SignalAvatar(entry, 60) }, details = {})
+            }, avatar = { SignalAvatar(entry, 60) }, details = { SignalMediaLibrary(entry.id) })
         }
     }
 }
