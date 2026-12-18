@@ -71,13 +71,17 @@ internal object SignalWire {
         writeByteArray(8, ByteArray(32).also(java.security.SecureRandom()::nextBytes))
     }
 
-    fun sentCopy(peer: String, timestamp: Long, paddedContent: ByteArray) = content(2) {
+    fun sentCopy(peer: String, timestamp: Long, paddedContent: ByteArray, started: Long = timestamp) = content(2) {
         val destination = ServiceId.Aci.parseFromString(peer).toServiceIdBinary()
-        val message = parse(paddedContent).blobs.getValue(1)
-        require(Fields(message).directText(timestamp) != null)
+        val fields = parse(paddedContent).blobs
+        val edit = fields[11]
+        val message = edit ?: fields.getValue(1)
+        val data = Fields(if (edit != null) Fields(edit).blobs.getValue(2) else message)
+        require(data.numbers[7] == timestamp)
         writeByteArray(1, encode {
             writeUInt64(2, timestamp)
-            writeByteArray(3, message)
+            writeByteArray(if (edit != null) 10 else 3, message)
+            if ((data.numbers[5] ?: 0) > 0) writeUInt64(4, started)
             writeByteArray(5, encode { writeBool(2, false); writeByteArray(6, destination) })
             writeByteArray(12, destination)
         })
@@ -88,15 +92,52 @@ internal object SignalWire {
         for (at in timestamps) writeByteArray(5, encode { writeUInt64(2, at); writeByteArray(4, source) })
     }
 
-    fun message(timestamp: Long, text: String, reply: SignalRow?, self: String) = content(1) {
+    fun message(timestamp: Long, text: String, reply: SignalRow?, self: String,
+                seconds: Int = 0, version: Int = 0) = content(1) {
+        writeUInt32(5, seconds)
+        if (version > 0) writeUInt32(23, version)
         writeString(1, text)
         writeUInt64(7, timestamp)
         if (reply != null) writeByteArray(8, encode {
             val author = if (reply.outgoing) self else reply.peer
-            writeUInt64(1, reply.timestamp)
-            writeString(3, reply.body)
+            writeUInt64(1, reply.revision)
+            if (reply.seconds == 0) writeString(3, reply.body)
             writeString(5, author)
             writeByteArray(8, ServiceId.Aci.parseFromString(author).toServiceIdBinary())
+        })
+    }
+
+    fun timer(at: Long, seconds: Int, version: Int) = content(1) {
+        writeUInt64(7, at)
+        writeUInt32(4, 2)
+        writeUInt32(5, seconds)
+        writeUInt32(23, version)
+    }
+
+    fun edit(at: Long, row: SignalRow, text: String) = content(11) {
+        writeUInt64(1, row.revision)
+        writeByteArray(2, encode {
+            writeUInt64(7, at)
+            writeString(1, text)
+            writeUInt32(5, row.seconds)
+        })
+    }
+
+    fun delete(at: Long, row: SignalRow) = content(1) {
+        writeUInt64(7, at)
+        writeByteArray(17, encode { writeUInt64(1, row.revision) })
+    }
+
+    fun reaction(at: Long, row: SignalRow, self: String, emoji: String) = content(1) {
+        writeUInt64(7, at)
+        writeUInt32(12, 4)
+        writeByteArray(16, encode {
+            val author = if (row.outgoing) self else row.peer
+            writeString(1, emoji)
+            writeBool(2, emoji == row.mine)
+            writeString(4, author)
+            writeUInt64(5, row.revision)
+            writeByteArray(6, ServiceId.Aci.parseFromString(author).toServiceIdBinary())
         })
     }
 

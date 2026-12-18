@@ -13,10 +13,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 
-internal object SignalProvider : MessagingProvider, TextMessaging {
+internal object SignalProvider : MessagingProvider, TextMessaging, MessageEditing, MessageReactions {
     override val providerId = ProviderId("signal")
     @Volatile private var inbox: SignalInbox? = null
-    override val capabilities get() = ProviderCapabilities(if (inbox != null) setOf(CoreCapability.Text) else emptySet())
+    override val capabilities get() = ProviderCapabilities(if (inbox != null) setOf(CoreCapability.Text, CoreCapability.Editing, CoreCapability.Reactions) else emptySet())
     override val privacyCapabilities = setOf(PrivacyCapability.Typing, PrivacyCapability.ReadReporting)
     private val status = MutableStateFlow(ProviderConnectionState.Unavailable)
     override val connection = status.asStateFlow()
@@ -39,6 +39,14 @@ internal object SignalProvider : MessagingProvider, TextMessaging {
 
     override suspend fun sendText(chat: CoreChatId, text: String, replyTo: CoreMessageId?) =
         inbox?.send(chat, text, replyTo) ?: CoreResult.Failure(ProviderError.AccountUnavailable)
+
+    override suspend fun edit(message: CoreMessageRef, text: String): CoreResult<CommandReceipt> =
+        if (message.origin == CoreMessageOrigin.Provider && inbox?.edit(message.id, text) == true)
+            CoreResult.Success(CommandReceipt.Accepted) else CoreResult.Failure(ProviderError.PermissionDenied)
+
+    override suspend fun react(message: CoreMessageRef, reaction: String): CoreResult<CommandReceipt> =
+        if (message.origin == CoreMessageOrigin.Provider && inbox?.react(message.id, reaction) == true)
+            CoreResult.Success(CommandReceipt.Accepted) else CoreResult.Failure(ProviderError.PermissionDenied)
 
     override fun observeChats(account: AccountId) = inbox?.takeIf { it.account == account }?.peers?.map { peers ->
         peers.filter { it.last > 0 }.map { CoreChat(it.id, it.name, it.preview, "", it.unread, it.pinned, false, it.last,

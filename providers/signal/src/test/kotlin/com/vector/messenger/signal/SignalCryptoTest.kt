@@ -56,13 +56,36 @@ class SignalCryptoTest {
             .put("aciSignedPreKey", SignedPreKeyRecord(1, System.currentTimeMillis(), signed, ecSig).serialize().base64())
             .put("aciPqLastResortPreKey", KyberPreKeyRecord(1, System.currentTimeMillis(), kem, pqSig).serialize().base64())
         fun restore() = SignalCrypto(db, SignalSessions(db, record))
-        fun decrypt(packet: Packet, sender: Device): String = db.atomic {
+        fun decrypt(packet: Packet, sender: Device): String = Fields(open(packet, sender).blobs.getValue(1)).text(1)!!
+        fun open(packet: Packet, sender: Device): Fields = db.atomic {
             val s = restore().keys
             val cipher = SessionCipher(s, s.local, SignalProtocolAddress(sender.user, sender.device))
             val msg = packet.message
             val raw = if (msg is PreKeySignalMessage) cipher.decrypt(msg) else cipher.decrypt(msg as SignalMessage)
-            Fields(SignalWire.parse(raw).blobs.getValue(1)).text(1)!!
+            SignalWire.parse(raw)
         }
+    }
+
+    @Test fun encryptedDirectChangesAcrossSessionRestarts() {
+        val a = Device()
+        val b = Device()
+        a.restore().establish(b.user, b.pair.publicKey, listOf(b.bundle))
+        fun deliver(time: Long, content: ByteArray) {
+            val packet = a.restore().packets(b.user, content, null).single()
+            val opened = b.open(packet, a)
+            assertTrue(b.db.applyDirect(a.user, b.user, time, false, opened.blobs[1], opened.blobs[11]))
+        }
+        deliver(10, SignalWire.timer(10, 30, 1))
+        deliver(11, SignalWire.message(11, "test", null, a.user, 30, 1))
+        val row = SignalRow(b.user, 11, true, "test", null)
+        deliver(12, SignalWire.reaction(12, row, a.user, "👍"))
+        deliver(13, SignalWire.edit(13, row, "edited"))
+        val actual = b.db.row(a.user, rowId(11, false))!!
+        assertEquals("edited", actual.body)
+        assertEquals("👍", actual.theirs)
+        assertEquals(30, actual.seconds)
+        deliver(14, SignalWire.delete(14, actual))
+        assertTrue(b.db.keys("m/").isEmpty())
     }
 
     @Test fun multiDeviceRestartOutOfOrderAndReplay() {
