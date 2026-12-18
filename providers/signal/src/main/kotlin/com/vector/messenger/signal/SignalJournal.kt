@@ -7,6 +7,7 @@ import java.util.Base64
 
 /** Single owner on the account's IO queue. All values are encrypted before SQLite sees them. */
 interface SignalJournal : Closeable {
+    val mediaRoot: java.io.File? get() = null
     operator fun get(key: String): ByteArray?
     operator fun set(key: String, bytes: ByteArray?)
     fun keys(prefix: String, before: String? = null, limit: Int = 100): List<String>
@@ -35,6 +36,18 @@ class SignalRow internal constructor(internal val data: JSONObject) {
     val timestamp = data.getLong("time")
     val outgoing = data.getBoolean("out")
     val body = data.getString("text")
+    val files by lazy(LazyThreadSafetyMode.PUBLICATION) { data.files() }
+    val once get() = data.optBoolean("once")
+    val viewed get() = data.optBoolean("viewed")
+    val opened get() = data.optBoolean("opened")
+    val preview get() = if (once) "View once" else body.ifEmpty { files.firstOrNull()?.name.orEmpty() }
+    val seconds = data.optInt("seconds")
+    val revision = data.optLong("revision", timestamp)
+    val mine = data.optString("mine")
+    val theirs = data.optString("theirs")
+    val accepted get() = status != SignalStatus.Sending && status != SignalStatus.Failed
+    fun canDelete(now: Long) = outgoing && accepted && now - timestamp in 0 until DAY
+    fun canEdit(now: Long, self: Boolean) = !once && !data.has("files") && outgoing && accepted && (self || (canDelete(now) && data.optInt("edits") < 10))
     val retryable get() = status == SignalStatus.Failed && failure != null
     val failure get() = data.optString("failure").takeIf { it.isNotEmpty() }
     val status get() = SignalStatus.valueOf(data.getString("status"))
@@ -49,14 +62,18 @@ class SignalRow internal constructor(internal val data: JSONObject) {
 
 internal fun SignalJournal.row(peer: String, id: String) = json(messagePrefix(peer) + id)?.let(::SignalRow)
 internal fun SignalJournal.record(row: SignalRow) {
+    if (get("gone/" + row.key) != null) return
     if (get(row.key) == null) {
+        if (row.data.has("files") && !row.once) put("media/" + index(row.timestamp) + "/" + token(row.key),
+            JSONObject().put("peer", row.peer).put("id", row.id))
         val info = info(row.peer)
         if (row.timestamp >= info.optLong("last")) {
-            info.put("last", row.timestamp).put("preview", row.body.take(120))
+            info.put("last", row.timestamp).put("preview", row.preview.take(120))
         }
         if (!row.outgoing) {
             val marker = "seen/" + token(row.peer) + "/" + row.id
             if (get(marker) != null) {
+                startExpiry(row, this[marker]?.decodeToString()?.toLongOrNull() ?: row.timestamp)
                 row.data.put("seen", true)
                 this[marker] = null
             } else if (!row.data.optBoolean("seen")) info.put("unread", info.optInt("unread") + 1)
@@ -91,12 +108,19 @@ internal fun SignalJournal.retrySend(peer: String, time: Long): Boolean = atomic
 }
 
 internal fun SignalJournal.advance(peer: String, time: Long, status: SignalStatus) {
-    val row = row(peer, rowId(time, true)) ?: return
+    val row = resolve(peer, time, true) ?: return
+    if (time != row.revision) return
     if (row.status == SignalStatus.Read || (row.status == SignalStatus.Delivered && status != SignalStatus.Read)) return
     if (row.status == SignalStatus.Sent && status == SignalStatus.Failed) return
     row.data.remove("failure")
+    if (row.seconds > 0 && !row.data.has("deadline") && status != SignalStatus.Failed) {
+        val now = System.currentTimeMillis()
+        row.data.put("started", now)
+        startExpiry(row, now)
+    }
     row.data.put("status", status.name)
     record(row)
+    if (row.once && !row.opened && status != SignalStatus.Failed) consume(row)
     if (status in listOf(SignalStatus.Read, SignalStatus.Delivered, SignalStatus.Sent)) {
         for (prefix in listOf("out/", "failed/")) {
             val key = prefix + index(time)

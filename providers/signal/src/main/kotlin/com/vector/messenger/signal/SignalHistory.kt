@@ -93,7 +93,7 @@ internal class SignalHistory(private val self: String, private val db: SignalJou
         val outgoing = 9 in item.blobs
         if (outgoing && author != selfId) return false
         if (!outgoing && (8 !in item.blobs || author != destination || peer == self)) return false
-        if (db.row(peer, rowId(time, outgoing)) != null) return false
+        if (db.resolve(peer, time, outgoing) != null || db["gone/" + messagePrefix(peer) + rowId(time, outgoing)] != null) return false
         val row = SignalRow(peer, time, outgoing, text, null)
         if (outgoing) {
             val detail = Fields(item.blobs.getValue(9))

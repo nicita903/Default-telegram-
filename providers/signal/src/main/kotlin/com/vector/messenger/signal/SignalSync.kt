@@ -56,7 +56,7 @@ internal class SignalSync(private val db: SignalJournal, private val self: Strin
 
     fun contacts(bytes: ByteArray, complete: Boolean, timestamp: Long, changed: MutableSet<String> = mutableSetOf()) {
         val missing = if (complete) db.keys("contact/", limit = Int.MAX_VALUE).toMutableSet() else mutableSetOf()
-        SignalContacts.parse(bytes) { peer, name, avatar, timer ->
+        SignalContacts.parse(bytes) { peer, name, avatar, timer, version ->
             if (peer == self) return@parse
             val hash = token(peer)
             val index = "contact/$hash"
@@ -64,7 +64,7 @@ internal class SignalSync(private val db: SignalJournal, private val self: Strin
             val info = db.info(peer)
             if (timestamp <= info.optLong("contactTime")) return@parse
             changed.add(peer)
-            info.put("contactTime", timestamp).put("contact", true).put("expires", timer > 0)
+            info.put("contactTime", timestamp).put("contact", true).apply { applyTimer(timestamp, timer, version) }
                 .put("name", name ?: info.optString("username", "Signal · " + peer.take(8)))
             val avatarKey = "avatar/$hash"
             if (avatar != null || complete) {
@@ -89,14 +89,15 @@ internal class SignalSync(private val db: SignalJournal, private val self: Strin
         }
     }
 
-    fun read(peer: String, time: Long) {
+    fun read(peer: String, time: Long, started: Long = System.currentTimeMillis()) {
         val id = rowId(time, false)
-        val row = db.row(peer, id)
+        val row = db.resolve(peer, time, false)
         if (row == null) {
-            db["seen/" + token(peer) + "/" + id] = byteArrayOf(1)
+            db["seen/" + token(peer) + "/" + id] = started.toString().encodeToByteArray()
             return
         }
         if (row.data.optBoolean("seen") || row.data.optBoolean("read")) return
+        db.startExpiry(row, started)
         db.put(row.key, row.data.put("seen", true))
         val info = db.info(peer)
         db.put(peerKey(peer), info.put("unread", (info.optInt("unread") - 1).coerceAtLeast(0)))
@@ -119,6 +120,7 @@ internal class SignalSync(private val db: SignalJournal, private val self: Strin
             if (peer in blocked) {
                 db.advance(peer, out.getLong("time"), SignalStatus.Failed)
                 db[key] = null
+                db.clearAction(peer, out.getLong("time"))
             }
         }
         db["blockTime"] = time.toString().encodeToByteArray()
@@ -144,32 +146,31 @@ internal class SignalSync(private val db: SignalJournal, private val self: Strin
             val peer = event.aci(4, 3) ?: return@forEach
             val at = event.numbers[2] ?: return@forEach
             if (at > 0 && !db.blocked(peer)) {
-                read(peer, at)
+                read(peer, at, time)
                 if (db[peerKey(peer)] != null) updates.add(peer)
             }
         }
+        sync.blobs[11]?.let {
+            val opened = Fields(it)
+            val peer = opened.aci(4, 3) ?: return
+            val id = rowId(opened.numbers[2] ?: return, false)
+            db["opened/" + messagePrefix(peer) + id] = byteArrayOf(1)
+            db.row(peer, id)?.takeIf { row -> row.once }?.let { row ->
+                db.consume(row)
+                updates.add(peer)
+            }
+        }
         val sent = Fields(sync.blobs[1] ?: return)
-        if (sent.isPni(12, 7) || sent.numbers[6] == 1L || 8 in sent.blobs || 10 in sent.blobs) return
+        if (sent.isPni(12, 7) || sent.numbers[6] == 1L || 8 in sent.blobs) return
         val peer = sent.aci(12, 7) ?: return
         val at = sent.numbers[2] ?: return
-        if (at <= 0 || db.restricted(peer) || db.row(peer, rowId(at, true)) != null) return
-        val message = Fields(sent.blobs[3] ?: return)
-        val text = message.directText(at) ?: return
-        val row = SignalRow(peer, at, true, text, message.reply(peer, self))
-        row.data.put("status", SignalStatus.Sent.name)
-        db.record(row)
-        updates.add(peer)
+        if (db.applyDirect(peer, self, at, true, sent.blobs[3], sent.blobs[10], sent.numbers[4] ?: at)) updates.add(peer)
     }
-}
-
-internal fun Fields.directText(time: Long): String? {
-    if (numbers[7] != time || 15 in blobs || 2 in blobs || 21 in blobs || (numbers[5] ?: 0L) != 0L ||
-        numbers[14] == 1L || (numbers[4] ?: 0L) != 0L) return null
-    return text(1)?.takeIf { it.isNotBlank() }
 }
 
 internal fun Fields.reply(peer: String, self: String): String? {
     val quote = Fields(blobs[8] ?: return null)
+    if (9 in quote.blobs) return null
     val author = quote.aci(8, 5)
     return quote.numbers[1]?.takeIf { author == peer || author == self }?.let { rowId(it, author == self) }
 }

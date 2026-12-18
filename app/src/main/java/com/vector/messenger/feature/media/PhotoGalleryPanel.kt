@@ -45,7 +45,17 @@ fun PhotoGalleryPanel(
     singleSelection: Boolean = false,
     onDocument: (() -> Unit)? = null,
 ) {
-    val library = viewModel.photoGallery ?: return
+    PhotoGalleryPanel(viewModel.photoGallery ?: return, selected, quality, busy, uncertain, error, onSelection,
+        onPreview, onSend, onDismiss, singleSelection, onDocument)
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun PhotoGalleryPanel(
+    library: LocalPhotoGallery, selected: List<String>, quality: PhotoQuality, busy: Boolean, uncertain: Boolean, error: String?,
+    onSelection: (List<String>) -> Unit, onPreview: ((String) -> Unit)?, onSend: () -> Unit, onDismiss: () -> Unit,
+    singleSelection: Boolean = false, onDocument: (() -> Unit)? = null, maxSelection: Int = 100, confirmLabel: String = "Send"
+) {
     val scope = rememberCoroutineScope()
     val controller = remember(library, scope) { LocalGalleryController(library, scope) }
     val state by controller.state.collectAsStateWithLifecycle()
@@ -67,7 +77,7 @@ fun PhotoGalleryPanel(
         limit = false
         if (uri in selected) onSelection(selected.filterNot { it == uri })
         else if (singleSelection) onSelection(listOf(uri))
-        else if (selected.size < 100) onSelection(selected + uri) else limit = true
+        else if (selected.size < maxSelection) onSelection(selected + uri) else limit = true
     }
     LaunchedEffect(Unit) {
         controller.refresh()
@@ -142,7 +152,8 @@ fun PhotoGalleryPanel(
                             val number = selected.indexOf(photo.uri) + 1
                             Box(Modifier.aspectRatio(1f).background(colors.raised).combinedClickable(onClick = {
                                 if (!busy && !closing) {
-                                    if (number == 0 && selected.size >= 100) limit = true
+                                    if (number == 0 && selected.size >= maxSelection) limit = true
+                                    else if (onPreview == null) toggle(photo.uri)
                                     else { if (number == 0) onSelection(if (singleSelection) listOf(photo.uri) else selected + photo.uri); onPreview(photo.uri) }
                                 }
                             }, onLongClick = { toggle(photo.uri) })) {
@@ -163,10 +174,10 @@ fun PhotoGalleryPanel(
                     }
                     (error ?: state.error)?.let { Text(it, Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
                     if (state.error != null) DefaultAction("Refresh gallery", controller::refresh, Modifier.padding(horizontal = 12.dp), compact = true)
-                    if (limit) Text("Select up to 100 photos per send.", Modifier.padding(horizontal = 12.dp), color = colors.secondary, style = MaterialTheme.typography.labelSmall)
+                    if (limit) Text("Select up to $maxSelection photos per send.", Modifier.padding(horizontal = 12.dp), color = colors.secondary, style = MaterialTheme.typography.labelSmall)
                     Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(if (singleSelection) "Profile photo" else "${selected.size} selected · ${quality.name}", Modifier.weight(1f), color = colors.secondary, style = MaterialTheme.typography.labelSmall)
-                        DefaultAction(if (busy) "Preparing…" else if (singleSelection) "Crop" else "Send", onSend, emphasized = true, enabled = selected.isNotEmpty() && !busy && !uncertain && !closing)
+                        DefaultAction(if (busy) "Preparing…" else if (singleSelection) "Crop" else confirmLabel, onSend, emphasized = true, enabled = selected.isNotEmpty() && !busy && !uncertain && !closing)
                     }
                 }
             }

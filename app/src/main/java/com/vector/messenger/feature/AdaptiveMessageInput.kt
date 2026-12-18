@@ -80,6 +80,7 @@ fun AdaptiveMessageInput(
     onBackdropHeight: (Int) -> Unit = {},
     attachmentContent: (@Composable () -> Unit)? = null,
     textOnly: Boolean = false,
+    allowFiles: Boolean = !textOnly,
 ) {
     val video = if (textOnly) null else com.vector.messenger.feature.video.LocalVideoNotes.current
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
@@ -243,7 +244,7 @@ fun AdaptiveMessageInput(
                             CustomEmojiEditorOverlays(value, editorLayout, emojiMedia)
                         }
                     })
-                if (textOnly) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
+                if (!allowFiles) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
                     enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.attachmentColor ?: settings.composer.buttons, inset = { 3.dp * (1f - morph.value) })
                 if (textOnly) Spacer(Modifier.size(0.dp)) else ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
                     if (emojiOpen) "Show keyboard" else "Choose emoji, stickers or GIFs", {

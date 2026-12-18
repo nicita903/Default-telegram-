@@ -56,13 +56,59 @@ class SignalCryptoTest {
             .put("aciSignedPreKey", SignedPreKeyRecord(1, System.currentTimeMillis(), signed, ecSig).serialize().base64())
             .put("aciPqLastResortPreKey", KyberPreKeyRecord(1, System.currentTimeMillis(), kem, pqSig).serialize().base64())
         fun restore() = SignalCrypto(db, SignalSessions(db, record))
-        fun decrypt(packet: Packet, sender: Device): String = db.atomic {
+        fun decrypt(packet: Packet, sender: Device): String = Fields(open(packet, sender).blobs.getValue(1)).text(1)!!
+        fun open(packet: Packet, sender: Device): Fields = db.atomic {
             val s = restore().keys
             val cipher = SessionCipher(s, s.local, SignalProtocolAddress(sender.user, sender.device))
             val msg = packet.message
             val raw = if (msg is PreKeySignalMessage) cipher.decrypt(msg) else cipher.decrypt(msg as SignalMessage)
-            Fields(SignalWire.parse(raw).blobs.getValue(1)).text(1)!!
+            SignalWire.parse(raw)
         }
+    }
+
+    @Test fun encryptedAttachmentPointerSurvivesRatchetAndOfflineRetry() {
+        val sender = Device()
+        val receiver = Device()
+        val path = java.io.File.createTempFile("signal-test", ".cipher")
+        try {
+            val clear = ByteArray(91000) { (it * 17).toByte() }
+            val source = SignalSource("report.pdf", "application/pdf", clear.size.toLong()) { clear.inputStream() }
+            val item = SignalFile.stage(source, path) {}.uploaded(3, "test_key")
+            sender.restore().establish(receiver.user, receiver.pair.publicKey, listOf(receiver.bundle))
+            sender.db.put("out/100", JSONObject().put("peer", receiver.user))
+            val wire = SignalWire.message(100, "caption", null, sender.user, files = listOf(item))
+            val sent = sender.restore().packets(receiver.user, wire, "out/100").single()
+            val retry = sender.restore().packets(receiver.user, wire, "out/100").single()
+            assertArrayEquals(sent.message.serialize(), retry.message.serialize())
+            val opened = receiver.open(retry, sender)
+            assertTrue(receiver.db.applyDirect(sender.user, receiver.user, 100, false, opened.blobs[1], null))
+            val received = receiver.db.row(sender.user, rowId(100, false))!!
+            assertEquals("caption", received.body)
+            assertArrayEquals(clear, received.files.single().verified(path).use { it.readBytes() })
+            assertThrows(DuplicateMessageException::class.java) { receiver.open(sent, sender) }
+        } finally { path.delete() }
+    }
+
+    @Test fun encryptedDirectChangesAcrossSessionRestarts() {
+        val a = Device()
+        val b = Device()
+        a.restore().establish(b.user, b.pair.publicKey, listOf(b.bundle))
+        fun deliver(time: Long, content: ByteArray) {
+            val packet = a.restore().packets(b.user, content, null).single()
+            val opened = b.open(packet, a)
+            assertTrue(b.db.applyDirect(a.user, b.user, time, false, opened.blobs[1], opened.blobs[11]))
+        }
+        deliver(10, SignalWire.timer(10, 30, 1))
+        deliver(11, SignalWire.message(11, "test", null, a.user, 30, 1))
+        val row = SignalRow(b.user, 11, true, "test", null)
+        deliver(12, SignalWire.reaction(12, row, a.user, "👍"))
+        deliver(13, SignalWire.edit(13, row, "edited"))
+        val actual = b.db.row(a.user, rowId(11, false))!!
+        assertEquals("edited", actual.body)
+        assertEquals("👍", actual.theirs)
+        assertEquals(30, actual.seconds)
+        deliver(14, SignalWire.delete(14, actual))
+        assertTrue(b.db.keys("m/").isEmpty())
     }
 
     @Test fun multiDeviceRestartOutOfOrderAndReplay() {

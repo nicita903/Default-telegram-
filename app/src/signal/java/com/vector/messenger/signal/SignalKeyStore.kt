@@ -65,6 +65,7 @@ internal class SignalKeyStore(context: Context) : SignalVault {
     override fun erase() {
         store.deleteEntry(alias)
         android.database.sqlite.SQLiteDatabase.deleteDatabase(database)
+        File(database.parentFile, "attachments").listFiles()?.filter { it.isFile }?.forEach { it.delete() }
         file.delete()
         check(!exists() && !database.exists() && !store.containsAlias(alias))
     }

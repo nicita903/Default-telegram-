@@ -13,7 +13,7 @@ import java.util.concurrent.TimeUnit
 
 data class SignalPeer internal constructor(val id: CoreChatId, val name: String, val changed: Boolean, val verified: Boolean,
     val contact: Boolean, val last: Long, val preview: String, val unread: Int, val pinned: Boolean, val photo: String,
-    val expires: Boolean, val self: Boolean) {
+    val expires: Boolean, val self: Boolean, val seconds: Int, val action: String?) {
     val stableKey = "signal/" + token(id.accountId.accountKey + "/" + id.remoteId)
     override fun toString() = "SignalPeer([redacted])"
 }
@@ -90,7 +90,39 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     val safetyNumber = number.asStateFlow()
     private var next = db["clock"]?.decodeToString()?.toLong() ?: 0L
 
-    init { refresh() }
+    private var expiry: Job? = null
+    private var deadline: Long? = null
+
+    val transfers = SignalTransfers(db, this, scope, queue, { chat }, { peer ->
+        updatePeer(peer)
+        if (selected == peer) updatePage()
+        transfersChanged()
+    }, ::drain)
+    private fun transfersChanged() { transfers.invalidate() }
+    internal fun mediaClock() = clock()
+    internal fun viewed(row: SignalRow) {
+        if (row.once && !row.outgoing && reads.value && !ghost && keys.pending(row.peer) == null)
+            queueReceipt(row.peer, true, listOf(row.timestamp), viewed = true)
+    }
+
+    init { sweep(); refresh() }
+
+    private fun sweep() {
+        val affected = mutableSetOf<String>()
+        val nextAt = db.expire(System.currentTimeMillis(), affected)
+        if (affected.isNotEmpty()) transfersChanged()
+        affected.forEach(::updatePeer)
+        if (selected in affected) updatePage()
+        if (nextAt == deadline && expiry?.isActive == true) return
+        expiry?.cancel()
+        deadline = nextAt
+        expiry = nextAt?.let { due ->
+            scope.launch {
+                delay((due - System.currentTimeMillis()).coerceAtLeast(1))
+                task { sweep() }
+            }
+        }
+    }
 
     private fun clock(): Long {
         next = maxOf(next + 1, System.currentTimeMillis())
@@ -127,7 +159,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     fun setForeground(active: Boolean, contacts: ((String) -> Map<String, String>)? = null) {
         phonebook = if (active && discoverContacts) contacts else null
         foreground = active
-        task { if (active) connect() else disconnect() }
+        task { if (active) { sweep(); connect() } else disconnect() }
     }
 
     fun setGhost(enabled: Boolean) { ghost = enabled }
@@ -261,7 +293,8 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         return SignalPeer(CoreChatId(account, peer), if (peer == keys.self) "Note to Self" else info.getString("name"), pending,
             !pending && has("verified/"), info.optBoolean("contact"),
             info.optLong("last"), info.optString("preview"), info.optInt("unread"),
-            info.optBoolean("pinned"), info.optString("photo"), info.optBoolean("expires"), peer == keys.self)
+            info.optBoolean("pinned"), info.optString("photo"), info.optBoolean("expires"), peer == keys.self,
+            info.optInt("seconds"), info.optString("action").takeIf { it.isNotEmpty() })
     }
 
     private fun refresh() {
@@ -272,7 +305,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                 val peer = info.getString("peer")
                 db.page(messagePrefix(peer), null, 1).firstOrNull()?.let {
                     val latest = SignalRow(JSONObject(it.decodeToString()))
-                    info.put("last", latest.timestamp).put("preview", latest.body.take(120))
+                    info.put("last", latest.timestamp).put("preview", latest.preview.take(120))
                     db.put(peerKey(peer), info)
                 }
             }
@@ -283,6 +316,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     }
 
     private fun updatePeer(peer: String) {
+        transfersChanged()
         val entry = project(db.info(peer)) ?: return
         val list = directory.value
         val i = list.indexOfFirst { it.id == entry.id }
@@ -506,12 +540,14 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     }
 
     fun safety(peer: String) = task {
-        if (keys.known(peer) == null) establish(peer)
+        if (peer != selected || peer == keys.self || cached || revoked) return@task
+        number.value = null
+        if (keys.known(peer) == null && keys.pending(peer) == null) establish(peer)
         if (selected == peer) number.value = keys.safety(peer)
     }
 
     fun verify(peer: String, compared: String) = task {
-        require(selected == peer)
+        require(selected == peer && !cached && !revoked && number.value == compared)
         db.atomic {
             if (keys.pending(peer) != null) {
                 for (id in listOf("out/", "failed/").flatMap { db.keys(it, limit = Int.MAX_VALUE) }) {
@@ -519,6 +555,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                     if (entry.getString("peer") == peer) {
                         db.advance(peer, entry.getLong("time"), SignalStatus.Failed)
                         db[id] = null
+                        db.clearAction(peer, entry.getLong("time"))
                     }
                 }
             }
@@ -531,14 +568,33 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         connect()
     }
 
-    internal suspend fun send(id: CoreChatId, text: String, reply: CoreMessageId?): CoreResult<CommandReceipt> = withContext(queue) {
+    suspend fun sendMedia(id: CoreChatId, caption: String, reply: CoreMessageId?, files: List<SignalSource>, once: Boolean): Boolean {
+        if (files.size !in 1..MAX_ITEMS || (once && (files.size != 1 || caption.isNotEmpty() || reply != null || id.remoteId == keys.self))) return false
+        return send(id, caption, reply, files, once) is CoreResult.Success
+    }
+
+    internal suspend fun send(id: CoreChatId, text: String, reply: CoreMessageId?,
+                              sources: List<SignalSource> = emptyList(), once: Boolean = false): CoreResult<CommandReceipt> = withContext(queue) {
         if (revoked || cached || closed || id.accountId != account || directory.value.none { it.id == id } || (reply != null && reply.chatId != id))
             return@withContext CoreResult.Failure(ProviderError.InvalidIdentity)
-        if (text.isBlank()) return@withContext CoreResult.Failure(ProviderError.EmptyText)
+        if (sources.isEmpty() && text.isBlank()) return@withContext CoreResult.Failure(ProviderError.EmptyText)
         if (text.encodeToByteArray().size > 2000) return@withContext CoreResult.Failure(ProviderError.TextTooLong)
-        if (db.restricted(id.remoteId) || keys.pending(id.remoteId) != null) return@withContext CoreResult.Failure(ProviderError.PermissionDenied)
+        if (reply != null && db.row(id.remoteId, reply.remoteId)?.accepted != true)
+            return@withContext CoreResult.Failure(ProviderError.MessageNotFound)
+        if (db.info(id.remoteId).has("action") || db.restricted(id.remoteId) || keys.pending(id.remoteId) != null) return@withContext CoreResult.Failure(ProviderError.PermissionDenied)
         val row = SignalRow(id.remoteId, clock(), true, text, reply?.remoteId)
+        if (sources.isNotEmpty()) {
+            try { transfers.stage(row, sources, once) }
+            catch (e: CancellationException) { throw e }
+            catch (_: Exception) { return@withContext CoreResult.Failure(ProviderError.FileUnavailable) }
+            if (closed || revoked || db.restricted(row.peer) || keys.pending(row.peer) != null || db.info(row.peer).has("action")) {
+                row.files.forEach { db.mediaFile(row, it).delete() }
+                return@withContext CoreResult.Failure(ProviderError.PermissionDenied)
+            }
+        }
         db.atomic {
+            val info = db.info(row.peer)
+            row.data.put("seconds", info.optInt("seconds")).put("version", info.optInt("version"))
             db.record(row)
             db.put("out/" + index(row.timestamp), JSONObject().put("time", row.timestamp).put("peer", row.peer))
         }
@@ -546,6 +602,92 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         updatePage()
         task { drain() }
         CoreResult.Success(CommandReceipt.Accepted)
+    }
+
+    suspend fun search(id: CoreChatId, query: String): List<SignalRow> = withContext(queue) {
+        if (closed || id.accountId != account || selected != id.remoteId || query.isBlank()) return@withContext emptyList()
+        val results = ArrayList<SignalRow>()
+        var before: String? = null
+        while (!closed && selected == id.remoteId) {
+            val batch = db.page(messagePrefix(selected), before, 64)
+            for (bytes in batch) {
+                val row = try { SignalRow(JSONObject(bytes.decodeToString())) } finally { bytes.fill(0) }
+                before = row.key
+                if (row.body.contains(query, ignoreCase = true) && row.data.optLong("deadline", Long.MAX_VALUE) > System.currentTimeMillis())
+                    results.add(row)
+                if (results.size >= 100) return@withContext results
+            }
+            if (batch.size < 64) break
+            yield()
+        }
+        results
+    }
+
+    internal suspend fun react(id: CoreMessageId, emoji: String): Boolean = withContext(queue) {
+        if (emoji !in setOf("❤️", "👍", "😂", "😮", "😢", "👎")) return@withContext false
+        change(id.chatId, id) { at, row -> SignalWire.reaction(at, row!!, keys.self, emoji) }
+    }
+
+    fun delete(id: CoreMessageId, everyone: Boolean) = task {
+        if (everyone) change(id.chatId, id) { at, row ->
+            require(row!!.canDelete(at))
+            SignalWire.delete(at, row)
+        } else if (id.chatId.accountId == account && selected == id.chatId.remoteId && !cached) {
+            val row = db.row(selected, id.remoteId) ?: return@task
+            if (!row.accepted || db.info(selected).has("action")) return@task
+            db.atomic { db.erase(row) }
+            updatePeer(selected)
+            updatePage()
+        }
+    }
+
+    fun timer(id: CoreChatId, seconds: Int) = task {
+        require(seconds in 0..MAX_TIMER)
+        change(id, null) { at, _ -> SignalWire.timer(at, seconds, Math.addExact(db.info(selected).optInt("version"), 1)) }
+    }
+
+    internal suspend fun edit(id: CoreMessageId, text: String): Boolean = withContext(queue) {
+        if (text.isBlank() || text.encodeToByteArray().size > 2000) return@withContext false
+        change(id.chatId, id) { at, row ->
+            if (!row!!.canEdit(at, selected == keys.self)) null else SignalWire.edit(at, row, text)
+        }
+    }
+
+    private fun change(chatId: CoreChatId, target: CoreMessageId?, encode: (Long, SignalRow?) -> ByteArray?): Boolean {
+        if (cached || revoked || closed || chatId.accountId != account || selected != chatId.remoteId ||
+            db.blocked(selected) || keys.pending(selected) != null) return false
+        val info = db.info(selected)
+        if (info.has("action")) return false
+        val row = target?.let { db.row(selected, it.remoteId)?.takeIf { r -> r.accepted } ?: return false }
+        val at = clock()
+        val payload = encode(at, row) ?: return false
+        db.atomic {
+            db.put("out/" + index(at), JSONObject().put("time", at).put("peer", selected)
+                .put("target", row?.id).put("event", payload.base64()))
+            db.put(peerKey(selected), info.put("action", "Update pending").put("actionAt", at))
+        }
+        updatePeer(selected)
+        task { drain() }
+        return true
+    }
+
+    fun retryUpdate(id: CoreChatId, cancel: Boolean) = task {
+        if (id.accountId != account || selected != id.remoteId || cached || revoked) return@task
+        val info = db.info(selected)
+        val suffix = index(info.optLong("actionAt"))
+        val item = db.json("failed/" + suffix) ?: return@task
+        if (!item.has("event") || item.optString("peer") != selected) return@task
+        db.atomic {
+            db["failed/" + suffix] = null
+            if (cancel) info.remove("action") else {
+                item.remove("attempts")
+                db.put("out/" + suffix, item)
+                info.put("action", "Update pending")
+            }
+            db.put(peerKey(selected), info)
+        }
+        updatePeer(selected)
+        if (!cancel) drain()
     }
 
     private class NoOtherDevice : Exception()
@@ -560,7 +702,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         if (chat == null) connect() else drain()
     }
 
-    private fun transmit(peer: String, at: Long, body: ByteArray, out: String? = null, ephemeral: Boolean = false) {
+    private fun transmit(peer: String, at: Long, body: ByteArray, out: String? = null, ephemeral: Boolean = false, urgent: Boolean = out != null) {
         val socket = chat ?: throw IOException()
         val frozen = out != null && db.json(out)?.has("packets") == true
         if (peer == keys.self && !record.optBoolean("hasLinkedPeers", true)) throw NoOtherDevice()
@@ -581,7 +723,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                 crypto.packets(peer, content, out)
             }
             val result = if (self) service.sendSyncMessage(at, packets, true).get(30, TimeUnit.SECONDS)
-                else service.sendMessage(ServiceId.Aci.parseFromString(peer), at, packets, ephemeral, out != null).get(30, TimeUnit.SECONDS)
+                else service.sendMessage(ServiceId.Aci.parseFromString(peer), at, packets, ephemeral, urgent).get(30, TimeUnit.SECONDS)
             when (result) {
                 is RequestResult.Success -> return
                 is RequestResult.NonSuccess -> {
@@ -604,6 +746,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         val socket = chat ?: return
         for (key in db.keys("mirror/", limit = Int.MAX_VALUE).asReversed()) {
             if (!foreground || closed) return
+            if (deadline?.let { it <= System.currentTimeMillis() } == true) sweep()
             try {
                 val item = db.json(key) ?: continue
                 val at = item.getLong("time")
@@ -614,12 +757,17 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                     continue
                 }
                 if (crypto.devices(keys.self).isEmpty()) establish(keys.self)
-                val body = if (read) SignalWire.readCopy(peer, item.getJSONArray("times").let { times ->
+                val body = if (item.has("opened")) SignalWire.opened(peer, item.getLong("opened"))
+                else if (item.has("onceCopy")) item.getString("onceCopy").unbase()
+                else if (read) SignalWire.readCopy(peer, item.getJSONArray("times").let { times ->
                     List(times.length()) { times.getLong(it) }
-                }) else {
+                }) else if (item.has("event")) {
+                    SignalWire.sentCopy(peer, at, item.getString("event").unbase(), item.optLong("started", at))
+                } else {
                     val row = checkNotNull(db.row(peer, rowId(at, true)))
                     val reply = row.replyId?.let { db.row(peer, it) }
-                    SignalWire.sentCopy(peer, at, SignalWire.message(at, row.body, reply, keys.self))
+                    SignalWire.sentCopy(peer, at, SignalWire.message(at, row.body, reply, keys.self, row.seconds,
+                        row.data.optInt("version")), row.data.optLong("started", at))
                 }
                 for (attempt in 0..1) {
                     val packets = crypto.packets(keys.self, body, key)
@@ -637,7 +785,13 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                 // A sole primary has no other device to mirror to.
                 db[key] = null
             } catch (_: Exception) {
-                problem.value = "Linked-device update pending. Reconnect to retry."
+                val saved = db.json(key) ?: continue
+                val count = saved.optInt("attempts") + 1
+                db.put(key, saved.put("attempts", count))
+                if (count < 5) {
+                    problem.value = "Linked-device update pending. Retrying…"
+                    if (reconnect?.isActive != true) retry()
+                } else problem.value = "Linked-device update pending. Reconnect to retry."
                 return
             }
         }
@@ -646,24 +800,74 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
     private fun drain() {
         if (chat == null || revoked || closed || !foreground || reconnect?.isActive == true) return
         val ids = db.keys("out/", limit = Int.MAX_VALUE).asReversed()
+        var pageChanged = false
         for (id in ids) {
             if (!foreground || closed) break
+            if (deadline?.let { it <= System.currentTimeMillis() } == true) sweep()
             val pending = db.json(id) ?: continue
             val at = pending.getLong("time")
             val peer = pending.getString("peer")
             if (keys.pending(peer) != null) continue
-            if (db.restricted(peer)) {
-                db.atomic { db.advance(peer, at, SignalStatus.Failed); db[id] = null }
+            if (pending.has("receipt")) {
+                val read = pending.getBoolean("receipt")
+                if (db.blocked(peer) || keys.pending(peer) != null || (read && (ghost || !reads.value))) {
+                    db[id] = null
+                    continue
+                }
+                val times = pending.getJSONArray("times")
+                try {
+                    transmit(peer, at, SignalWire.receipt(read, List(times.length()) { times.getLong(it) }, pending.optBoolean("viewed")), id, urgent = false)
+                    db[id] = null
+                } catch (e: IdentityChanged) {
+                    db[id] = null
+                    changed(e)
+                } catch (e: Exception) {
+                    val saved = db.json(id) ?: continue
+                    val count = saved.optInt("attempts") + 1
+                    if (count >= 5 || e is Rejected) db[id] = null else {
+                        db.put(id, saved.put("attempts", count))
+                        if (reconnect?.isActive != true) retry()
+                        break
+                    }
+                }
                 continue
             }
-            val row = db.row(peer, rowId(at, true)) ?: continue
+            if (peer == selected) pageChanged = true
+            val upload = if (pending.has("event")) null else db.row(peer, rowId(at, true))
+            if (upload != null && upload.files.any { it.local } && !db.restricted(peer)) {
+                transfers.upload(upload)
+                continue
+            }
+            val event = pending.optString("event").takeIf { it.isNotEmpty() }?.unbase()
+            if (db.blocked(peer) || (event == null && db.restricted(peer))) {
+                db.atomic { db.advance(peer, at, SignalStatus.Failed); db[id] = null; db.clearAction(peer, at) }
+                continue
+            }
             try {
-                val reply = row.replyId?.let { db.row(peer, it) }
-                transmit(peer, at, SignalWire.message(at, row.body, reply, keys.self), id)
-                db.atomic {
-                    db.advance(peer, at, SignalStatus.Sent)
-                    if (peer != keys.self && record.optBoolean("hasLinkedPeers", true)) db.put("mirror/" + index(at), JSONObject().put("time", at).put("peer", peer))
+                val body = event ?: run {
+                    val row = checkNotNull(db.row(peer, rowId(at, true)))
+                    val reply = row.replyId?.let { db.row(peer, it) }
+                    SignalWire.message(at, row.body, reply, keys.self, row.seconds, row.data.optInt("version"), row.files, row.once)
                 }
+                transmit(peer, at, body, id)
+                db.atomic {
+                    if (event != null) {
+                        val fields = SignalWire.parse(event)
+                        db.applyDirect(peer, keys.self, at, true, fields.blobs[1], fields.blobs[11])
+                        db[id] = null
+                        db.clearAction(peer, at)
+                    } else {
+                        db.advance(peer, at, SignalStatus.Sent)
+                    }
+                    if (peer != keys.self && record.optBoolean("hasLinkedPeers", true)) {
+                        val copy = JSONObject().put("time", at).put("peer", peer)
+                        if (upload?.once == true) copy.put("onceCopy", SignalWire.sentCopy(peer, at, body).base64())
+                        else copy.put("event", body.base64()).put("target", pending.opt("target")).put("started", System.currentTimeMillis())
+                        db.put("mirror/" + index(at), copy)
+                    }
+                }
+                updatePeer(peer)
+                sweep()
                 delayMs = 1000
                 problem.value = null
             } catch (e: IdentityChanged) { changed(e) }
@@ -691,10 +895,17 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                     is NoSessionException -> "Missing Signal session. Retry to refresh device keys."
                     else -> "Could not prepare or submit this encrypted message."
                 }
-                db.failSend(peer, at, reason)
+                if (event == null) db.failSend(peer, at, reason) else {
+                    db.atomic {
+                        db.put("failed/" + index(at), db.json(id)!!)
+                        db[id] = null
+                        db.put(peerKey(peer), db.info(peer).put("action", reason))
+                    }
+                    updatePeer(peer)
+                }
             }
         }
-        if (ids.isNotEmpty()) updatePage()
+        if (pageChanged) updatePage()
         mirror()
     }
 
@@ -706,22 +917,30 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         transmit(peer, at, SignalWire.typing(at, active), ephemeral = true)
     }
 
+    private fun queueReceipt(peer: String, read: Boolean, times: List<Long>, viewed: Boolean = false) {
+        val at = clock()
+        db.put("out/" + index(at), JSONObject().put("time", at).put("peer", peer)
+            .put("receipt", read).put("viewed", viewed).put("times", org.json.JSONArray(times)))
+    }
+
     fun visible(peer: String, ids: List<String>) = task {
         if (!foreground || peer != selected || db.blocked(peer)) return@task
-        val visible = ids.mapNotNull { db.row(peer, it) }.filter { !it.outgoing }
-        db.atomic { visible.filterNot { it.data.optBoolean("seen") }.forEach { sync.read(peer, it.timestamp) } }
-        if (visible.isNotEmpty()) updatePeer(peer)
-        if (ghost || !reads.value || chat == null || keys.pending(peer) != null) return@task
-        val rows = visible.filterNot { it.data.optBoolean("read") || it.data.optBoolean("seen") }
+        val rows = ids.mapNotNull { db.row(peer, it) }.filter { !it.outgoing && !it.data.optBoolean("seen") }
         if (rows.isEmpty()) return@task
-        transmit(peer, clock(), SignalWire.receipt(true, rows.map { it.timestamp }))
-        val at = clock()
+        val report = !cached && !revoked && !ghost && reads.value && keys.pending(peer) == null
         db.atomic {
-            rows.forEach { it.data.put("read", true).put("seen", true); db.record(it) }
-            db.put("mirror/" + index(at), JSONObject().put("time", at).put("peer", peer).put("read", true)
-                .put("times", org.json.JSONArray(rows.map { it.timestamp })))
+            rows.forEach { sync.read(peer, it.timestamp) }
+            if (report) {
+                val times = rows.map { it.revision }
+                queueReceipt(peer, true, times)
+                val at = clock()
+                db.put("mirror/" + index(at), JSONObject().put("time", at).put("peer", peer).put("read", true)
+                    .put("times", org.json.JSONArray(times)))
+            }
         }
-        mirror()
+        sweep()
+        updatePeer(peer)
+        if (report) drain()
     }
 
     private fun receive(bytes: ByteArray, ack: Ack) {
@@ -761,10 +980,15 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                     val receipt = Fields(it)
                     val state = when (receipt.numbers[1] ?: 0L) {
                         0L -> SignalStatus.Delivered
-                        1L -> SignalStatus.Read
+                        1L, 2L -> SignalStatus.Read
                         else -> return@atomic
                     }
-                    receipt.repeated.forEach { at -> db.advance(peer, at, state) }
+                    receipt.repeated.forEach { at ->
+                        db.advance(peer, at, state)
+                        if (receipt.numbers[1] == 2L) db.resolve(peer, at, true)?.takeIf { it.once }?.let {
+                            db.put(it.key, it.data.put("viewed", true))
+                        }
+                    }
                     refreshPage = selected == peer
                 }
                 content.blobs[6]?.let {
@@ -775,17 +999,18 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                         typingEnd = scope.launch { delay(15_000); typingPeer.value = null }
                     }
                 }
-                val msg = Fields(content.blobs[1] ?: return@atomic)
-                val body = msg.directText(time) ?: return@atomic
-                if (db.row(peer, rowId(time, false)) != null) return@atomic
-                db.record(SignalRow(peer, time, false, body, msg.reply(peer, keys.self)))
+                if (!db.applyDirect(peer, keys.self, time, false, content.blobs[1], content.blobs[11])) return@atomic
                 updated = peer
                 refreshPage = selected == peer
-                if (type == 6) delivery = peer
+                if (type == 6 && keys.pending(peer) == null) {
+                    queueReceipt(peer, false, listOf(time))
+                    delivery = peer
+                }
             }
         } catch (_: DuplicateMessageException) { ack.send(); return }
         catch (_: org.signal.libsignal.metadata.ProtocolDuplicateMessageException) { ack.send(); return }
         ack.send()
+        sweep()
         if (fromSelf) {
             if (reload) refresh() else {
                 updates.forEach(::updatePeer)
@@ -795,8 +1020,6 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         }
         updated?.let(::updatePeer)
         if (refreshPage) updatePage()
-        delivery?.let { peer ->
-            if (keys.pending(peer) == null) transmit(peer, clock(), SignalWire.receipt(false, listOf(time)))
-        }
+        if (delivery != null) drain()
     }
 }
