@@ -210,7 +210,8 @@ fun AdaptiveMessageInput(
                 ChatMotion.geometry(settings), label = "Composer morph")
             val draftShape = settings.composer.radius?.let { RoundedCornerShape(it.dp) } ?: DefaultDesign.messageShape(MessageGroupPosition.SINGLE, true)
             val messageStyle = settings.composer.style == ComposerStyle.Message
-            val editorVisible = !messageStyle || value.text.isNotEmpty()
+            val editorVisible = !messageStyle || value.text.isNotEmpty() ||
+                (textOnly && (editingRequested || imeVisible))
             val keyboardHidden by animateFloatAsState(if (imeVisible || emojiOpen || keyboardHandoff) 1f else 0f, ChatMotion.geometry(settings), label = "Keyboard action")
             val draftFill by animateColorAsState(if (value.text.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else settings.composer.buttons?.let { androidx.compose.ui.graphics.Color(it) } ?: composerControlSurface(),
                 VectorMotionSpec.feedback(settings), label = "Draft reveal")

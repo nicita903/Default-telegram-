@@ -20,16 +20,82 @@ class SignalSyncTest {
     private fun contact(aci: String, name: String) = encode {
         writeByteArrayNoTag(encode {
             writeString(9, aci)
+            writeString(1, "+12025550123")
             writeString(2, name)
             writeByteArray(3, encode { writeUInt32(2, 2) })
         })
         writeRawBytes(byteArrayOf(3, 4))
     }
 
+    @Test fun localNumbersPreferSelectedRegionAndRecoverFromBadAndroidNormalization() {
+        assertEquals("+40721234567", SignalNumbers.contactNumber("0721 234 567", "", "RO"))
+        assertEquals("+37369123456", SignalNumbers.contactNumber("069\u00a0123\u2011456", "+1069123456", "MD"))
+        assertEquals("+40721234567", SignalNumbers.contactNumber("+40 721 234 567", null, "MD"))
+        assertEquals("+40721234567", SignalNumbers.contactNumber(null, "+40721234567", "US"))
+        assertNull(SignalNumbers.contactNumber("invalid", "", "RO"))
+    }
+
+    @Test fun linkedPhonebookDoesNotReplacePrimaryContactsOrSnapshot() {
+        val phone = "+12025550123"
+        sync.contacts(contact(peer, "From primary"), true, 10)
+        sync.applyPhonebook(mapOf(peer to phone), mapOf(phone to "Local"), 20, linked = true)
+        assertEquals("Local", db.info(peer).getString("localName"))
+        assertNull(db["snapshot"])
+        sync.contacts(contact(peer, "Updated"), true, 15)
+        assertEquals("Local", db.info(peer).getString("localName"))
+        sync.applyPhonebook(emptyMap(), emptyMap(), 30, linked = true)
+        assertFalse(db.info(peer).has("localName"))
+        assertTrue(db.info(peer).getBoolean("contact"))
+        assertEquals("Updated", db.info(peer).getString("name"))
+    }
+
+    @Test fun pniOnlyResultStaysTypedAndNeverFallsBackFromABlockedAccount() {
+        val pni = "PNI:" + UUID.randomUUID()
+        val phone = "+40721234567"
+        val requested = setOf(phone)
+        assertEquals(pni, sync.recipient(null, pni, phone, requested))
+        assertEquals(peer, sync.recipient(peer, pni, phone, requested))
+        assertNull(SignalSync(db, self, pni).recipient(null, pni, phone, requested))
+        assertNull(sync.recipient(null, pni, phone, emptySet()))
+        db["blocked/" + token(peer)] = byteArrayOf(1)
+        assertNull(sync.recipient(peer, pni, phone, requested))
+        db["localBlock/" + token(pni)] = byteArrayOf(1)
+        assertNull(sync.recipient(null, pni, phone, requested))
+    }
+
+    @Test fun cacheKeyIsStableButDetectsNamesAndNumbers() {
+        val a = mapOf("1" to "One", "2" to "Two")
+        assertEquals(phonebookFingerprint(a), phonebookFingerprint(a.toList().reversed().toMap()))
+        assertNotEquals(phonebookFingerprint(a), phonebookFingerprint(a + ("3" to "Three")))
+        assertNotEquals(phonebookFingerprint(a), phonebookFingerprint(a + ("1" to "New")))
+    }
+
+    @Test fun restrictedDiscoveryCannotCreateARecipient() {
+        val phone = "+12025550123"
+        val requested = setOf(phone)
+        assertNull(sync.recipient(null, null, phone, requested))
+        assertNull(sync.recipient(peer, null, "+12025550124", requested))
+        assertNull(sync.recipient(self, null, phone, requested))
+        db["blocked/" + token(peer)] = byteArrayOf(1)
+        assertNull(sync.recipient(peer, null, phone, requested))
+        assertNull(db[peerKey(peer)])
+    }
+
+    @Test fun localBlockAndRequestRestrictSending() {
+        db.put(peerKey(peer), db.info(peer).put("request", true))
+        assertTrue(db.restricted(peer))
+        db.put(peerKey(peer), db.info(peer).put("request", false))
+        assertFalse(db.restricted(peer))
+        db["localBlock/" + token(peer)] = byteArrayOf(1)
+        assertTrue(db.blocked(peer))
+        assertTrue(db.restricted(peer))
+    }
+
     @Test fun snapshotDeltaAndDeletionPreserveConversationAndSeparateNames() {
         val other = UUID.randomUUID().toString()
         sync.contacts(contact(peer, "Same") + contact(other, "Same"), true, 10)
         assertEquals(2, db.keys("contact/").size)
+        assertEquals("+12025550123", db.info(peer).getString("phone"))
         sync.contacts(contact(peer, "Changed"), false, 12)
         sync.contacts(contact(peer, "Old"), false, 11)
         assertEquals("Changed", db.info(peer).getString("name"))

@@ -63,14 +63,22 @@ class SignalCaptchaActivity : Activity() {
     }
 }
 
+private val addressBookTypes = setOf(null, "", "com.google", "com.android.localphone",
+    "vnd.sec.contact.phone", "vnd.sec.contact.phone_personal", "com.android.contacts",
+    "com.samsung.android.contacts", "com.osp.app.signin", "vnd.sec.contact.sim",
+    "vnd.sec.contact.sim2", "com.android.sim", "com.android.sim2", "com.android.local", "vnd.sec.contact.sim1", "com.android.phone",
+    "com.samsung.android.contacts.local", "com.samsung.android.contacts.sim")
+
 internal fun phoneContacts(context: Context, region: String): Map<String, String> {
+    if (context.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED)
+        throw SecurityException()
     val result = mutableMapOf<String, String>()
     // Do not feed contact rows synchronized by Telegram or other messaging apps into CDSI.
     val accounts = mutableSetOf<Long>()
     val projection = arrayOf(RawContacts._ID, RawContacts.ACCOUNT_TYPE)
-    checkNotNull(context.contentResolver.query(RawContacts.CONTENT_URI, projection, null, null, null)).use { cursor ->
+    checkNotNull(context.contentResolver.query(RawContacts.CONTENT_URI, projection, "${RawContacts.DELETED}=0", null, null)).use { cursor ->
         while (cursor.moveToNext()) {
-            if (cursor.getString(1) in setOf(null, "com.google", "com.android.localphone", "vnd.sec.contact.phone")) {
+            if (cursor.getString(1) in addressBookTypes) {
                 accounts.add(cursor.getLong(0))
             }
         }
@@ -79,9 +87,9 @@ internal fun phoneContacts(context: Context, region: String): Map<String, String
     checkNotNull(context.contentResolver.query(Phone.CONTENT_URI, columns, null, null, null)).use { cursor ->
         while (cursor.moveToNext()) {
             if (cursor.getLong(3) !in accounts) continue
-            val name = cursor.getString(2)?.trim()?.take(128)?.takeIf(String::isNotEmpty) ?: continue
-            val number = SignalNumbers.parse(cursor.getString(0) ?: cursor.getString(1) ?: continue, region) ?: continue
-            result[number] = name
+            val number = SignalNumbers.contactNumber(cursor.getString(1), cursor.getString(0), region) ?: continue
+            val name = cursor.getString(2)?.trim()?.take(128).orEmpty()
+            if (name.isNotEmpty() || number !in result) result[number] = name.ifEmpty { number }
         }
     }
     return result
@@ -90,7 +98,7 @@ internal fun phoneContacts(context: Context, region: String): Map<String, String
 private class Country(val code: String, val label: String)
 
 @Composable
-private fun NumberForm(engine: SignalLink) {
+private fun signalCountries(): List<Country> {
     val locale = Locale.getDefault()
     val countries by produceState<List<Country>>(emptyList(), locale) {
         value = withContext(Dispatchers.IO) {
@@ -99,10 +107,37 @@ private fun NumberForm(engine: SignalLink) {
             }.sortedBy { it.label }
         }
     }
+    return countries
+}
+
+@Composable
+internal fun ContactRegion(region: String, select: (String) -> Unit) {
+    CountryPicker(signalCountries(), region, select)
+}
+
+@Composable
+private fun CountryPicker(countries: List<Country>, region: String, select: (String) -> Unit) {
+    var show by remember { mutableStateOf(false) }
+    DefaultAction(countries.find { it.code == region }?.label ?: "Choose country", { show = true },
+        modifier = if (countries.isNotEmpty()) Modifier.testTag("signal_country") else Modifier, enabled = countries.isNotEmpty())
+    if (show) DefaultDialog("Choose country", { show = false }) {
+        var query by remember { mutableStateOf("") }
+        OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Country or calling code") })
+        LazyColumn(Modifier.heightIn(max = 300.dp)) {
+            items(countries.filter { it.label.contains(query.trim(), true) }, key = { it.code }) { item ->
+                TextButton(onClick = { select(item.code); show = false }, modifier = Modifier.fillMaxWidth()) { Text(item.label) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberForm(engine: SignalLink) {
+    val locale = Locale.getDefault()
+    val countries = signalCountries()
     val context = LocalContext.current
     var region by remember { mutableStateOf(locale.country) }
     var number by remember { mutableStateOf("") }
-    var show by remember { mutableStateOf(false) }
     var sync by remember { mutableStateOf(false) }
     var denied by remember { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
@@ -112,21 +147,11 @@ private fun NumberForm(engine: SignalLink) {
     Text("Register a primary device", style = MaterialTheme.typography.titleLarge)
     Text("Registering this number may unregister your existing primary Signal app. Previous history won’t transfer. Use QR linking to keep that phone active.",
         color = MaterialTheme.colorScheme.error)
-    DefaultAction(countries.find { it.code == region }?.label ?: "Choose country", { show = true },
-        modifier = if (countries.isNotEmpty()) Modifier.testTag("signal_country") else Modifier, enabled = countries.isNotEmpty())
-    if (show) DefaultDialog("Choose country", { show = false }) {
-        var query by remember { mutableStateOf("") }
-        OutlinedTextField(query, { query = it }, singleLine = true, label = { Text("Country or calling code") })
-        LazyColumn(Modifier.heightIn(max = 300.dp)) {
-            items(countries.filter { it.label.contains(query.trim(), true) }, key = { it.code }) { item ->
-                TextButton(onClick = { region = item.code; show = false }, modifier = Modifier.fillMaxWidth()) { Text(item.label) }
-            }
-        }
-    }
+    CountryPicker(countries, region) { region = it }
     OutlinedTextField(number, { number = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), label = { Text("Signal phone number") })
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Find Signal users in local and Google contacts", Modifier.weight(1f))
+        Text("Find Signal users in phone, SIM, Samsung and Google contacts", Modifier.weight(1f))
         Switch(sync, {
             if (it) permission.launch(Manifest.permission.READ_CONTACTS) else sync = false
         })

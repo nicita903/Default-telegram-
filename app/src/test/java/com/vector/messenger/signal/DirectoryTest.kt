@@ -7,6 +7,30 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class DirectoryTest {
+    @Test fun newChatListsOnlyDistinctContactsIncludingOnesWithoutHistory() {
+        val saved = entry("saved", 0).copy(title = "alice")
+        val existing = entry("other", 55).copy(title = "Bob")
+        val unknown = entry("unknown", 70).copy(contact = false)
+        assertEquals(listOf(saved, existing), listOf(existing, unknown, saved, saved).signalContacts())
+    }
+
+    @Test fun deniedPermissionStopsPhonebookSyncButLinkedSyncNeedsNoPermission() {
+        assertEquals(ContactAccess.Ask, contactAccess(readsPhonebook = true, granted = false, requested = false))
+        assertEquals(ContactAccess.Denied, contactAccess(readsPhonebook = true, granted = false, requested = true))
+        assertEquals(ContactAccess.Sync, contactAccess(readsPhonebook = false, granted = false, requested = false))
+        assertEquals(ContactAccess.Sync, contactAccess(readsPhonebook = true, granted = true, requested = true))
+    }
+
+    @Test fun savedContactNeedsNoHistoryAndMatchesEachLocalIdentifier() {
+        val contact = entry("saved", 0).copy(username = "sample.12", phone = "+12025550123")
+        assertTrue(contact.matchesSignal("same"))
+        assertTrue(contact.matchesSignal("@Sample.12"))
+        assertTrue(contact.matchesSignal("+1 (202) 555-0123"))
+        assertFalse(contact.matchesSignal("@"))
+        assertFalse(contact.matchesSignal("9999"))
+        assertFalse(contact.toString().contains("sample"))
+    }
+
     private val telegram = listOf(
         Chat(1, "Same", "", "", lastActivityEpochSeconds = 20),
         Chat(2, "Same", "", "", pinned = true, lastActivityEpochSeconds = 2))

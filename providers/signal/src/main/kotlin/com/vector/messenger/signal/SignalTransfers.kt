@@ -102,6 +102,7 @@ class SignalTransfers internal constructor(
         transfer(key, row.key, { cancelled ->
             db.failSend(row.peer, row.timestamp, if (cancelled) "Upload cancelled." else "Attachment upload interrupted. Retry to continue.")
             refresh(row.peer)
+            drain()
         }) { job ->
             val files = row.files.toMutableList()
             val total = files.filter { it.local }.sumOf { db.mediaFile(row, it).length() }

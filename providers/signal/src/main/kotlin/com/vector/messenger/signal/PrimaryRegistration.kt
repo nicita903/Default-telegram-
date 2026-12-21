@@ -18,6 +18,13 @@ import javax.crypto.spec.SecretKeySpec
 object SignalNumbers {
     private val util by lazy { PhoneNumberUtil.getInstance() }
     fun regions(): List<Pair<String, Int>> = util.supportedRegions.map { it to util.getCountryCodeForRegion(it) }
+    fun contactNumber(raw: String?, normalized: String?, region: String): String? {
+        // A national number may have been normalized using the device language or a roaming SIM.
+        val number = raw.orEmpty().filterNot { it.isWhitespace() || it in "\u200E\u200F\u202A\u202C" }
+            .replace('‑', '-').replace('–', '-')
+        return parse(number, region) ?: normalized?.takeIf { it.startsWith("+") }?.let { parse(it, region) }
+    }
+
     fun parse(input: String, region: String): String? {
         if (input.length !in 3..40 || input.any { !it.isDigit() && it !in "+ ()-." }) return null
         return try {

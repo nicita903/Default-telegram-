@@ -56,7 +56,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: () -> Unit = {},
-    listState: LazyListState = rememberLazyListState(), spatialPull: PullSearchState? = null) {
+    listState: LazyListState = rememberLazyListState(), spatialPull: PullSearchState? = null, onNewChat: (() -> Unit)? = null) {
     val chats by viewModel.filteredChats.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val filter by viewModel.selectedFilter.collectAsStateWithLifecycle()
@@ -98,13 +98,20 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             })
         }
 
-        if (signal != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        if (signal != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             AccountFilter.entries.forEach { option ->
                 androidx.compose.material3.TextButton(onClick = {
                     source = option
                     if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                 }) { Text(option.name, color = if (option == source) colors.accent else colors.secondary,
                     fontWeight = if (option == source) FontWeight.Bold else FontWeight.Normal) }
+            }
+            if (onNewChat != null) {
+                Spacer(Modifier.weight(1f))
+                DefaultIconControl(MaterialSymbols.Add, "New chat", {
+                    if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    onNewChat()
+                })
             }
         }
         Text("${orderedChats.size} conversations", style = MaterialTheme.typography.labelSmall, color = colors.secondary,
@@ -208,14 +215,14 @@ internal fun ProviderMark() {
 }
 
 @Composable
-internal fun SignalChatRow(entry: SignalListing, modifier: Modifier) {
+internal fun SignalChatRow(entry: SignalListing, modifier: Modifier, onOpen: () -> Unit = { openSignal(entry) }) {
     var menu by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
     val enabled = LocalAppearance.current.haptics
     val time = remember(entry.time) { java.time.Instant.ofEpochMilli(entry.time).atZone(java.time.ZoneId.systemDefault())
         .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")) }
     Box(modifier) {
-        ConversationRow(entry.title, time, entry.unread, entry.pinned, { openSignal(entry) }, {
+        ConversationRow(entry.title, if (entry.time > 0) time else "", entry.unread, entry.pinned, onOpen, {
             if (enabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             menu = true
         }, Modifier, true, avatar = {
@@ -342,13 +349,26 @@ internal fun ChatPreviewThumbnail(media: TelegramMedia, modifier: Modifier, chat
 @Composable
 fun ContactsScreen(contacts: List<Chat>, unified: Boolean = false, onSelect: (Long) -> Unit) {
     val entries = if (unified) signalListings() else null
-    val signal = remember(entries) { entries.orEmpty().filter { it.contact }.sortedBy { it.title.lowercase() } }
+    val signal = remember(entries) { entries.orEmpty().signalContacts() }
     val haptic = LocalHapticFeedback.current
     val haptics = LocalAppearance.current.haptics
+    var manage by remember(entries != null) { mutableStateOf(false) }
     LazyColumn {
+        if (entries != null) item(key = "signal/controls") {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+                androidx.compose.material3.TextButton(onClick = {
+                    if (haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
+                    manage = !manage
+                }) {
+                    ProviderMark()
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (manage) "Hide discovery settings" else "Signal contacts · ${signal.size} · Manage")
+                }
+                if (manage) SignalSearchAction("", true) { manage = false }
+            }
+        }
         items(signal, key = { it.key }, contentType = { "signalContact" }) { entry ->
-            ContactDirectoryRow(entry.title, null, 0, false, status = "Signal", modifier = Modifier.padding(horizontal = 20.dp),
-                avatar = { SignalContactPortrait(entry) }, trailing = { ProviderMark() }) {
+            SignalContactRow(entry, Modifier.padding(horizontal = 20.dp)) {
                 if (haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
                 openSignal(entry)
             }
@@ -361,6 +381,12 @@ fun ContactsScreen(contacts: List<Chat>, unified: Boolean = false, onSelect: (Lo
             DefaultRule(Modifier.padding(start = 76.dp))
         }
     }
+}
+
+@Composable
+internal fun SignalContactRow(entry: SignalListing, modifier: Modifier, onClick: () -> Unit) {
+    ContactDirectoryRow(entry.title, null, 0, false, status = entry.phone.ifBlank { "Signal" },
+        modifier = modifier, avatar = { SignalContactPortrait(entry) }, trailing = { ProviderMark() }, onClick = onClick)
 }
 
 @Composable

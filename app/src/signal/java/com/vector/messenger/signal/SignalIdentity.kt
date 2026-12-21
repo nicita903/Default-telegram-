@@ -77,7 +77,6 @@ internal fun SignalAccountControls(onConversation: () -> Unit) {
     val inbox = active ?: return
     val state by link.provider.connection.collectAsStateWithLifecycle()
     val error by inbox.error.collectAsStateWithLifecycle()
-    val progress by inbox.syncState.collectAsStateWithLifecycle()
     val history by inbox.history.collectAsStateWithLifecycle()
     val reads by inbox.readReceipts.collectAsStateWithLifecycle()
     val indicators by inbox.typingIndicators.collectAsStateWithLifecycle()
@@ -94,13 +93,11 @@ internal fun SignalAccountControls(onConversation: () -> Unit) {
     Text("Signal · " + if (inbox.cached) "Offline" else state.name, style = MaterialTheme.typography.titleMedium)
     if (inbox.cached) DefaultAction("Reconnect", link::restore)
     else if (state == ProviderConnectionState.Disconnected) DefaultAction("Reconnect", inbox::reconnect)
-    Text(progress, style = MaterialTheme.typography.bodyMedium)
     Text(history, style = MaterialTheme.typography.bodySmall)
-    if (!inbox.primary || inbox.discoverContacts) DefaultAction("Refresh contacts", inbox::requestSync,
-        enabled = state == ProviderConnectionState.Connected && progress != "Requesting contacts" && progress != "Downloading contacts")
+    if (!inbox.cached) SignalSearchAction("", state == ProviderConnectionState.Connected, onConversation)
     if (!inbox.cached) {
         OutlinedTextField(username, { username = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("Exact Signal username") })
+            label = { Text("Exact Signal username or +phone number") })
         DefaultAction("Open conversation", { opening = true; inbox.lookup(username) }, emphasized = true,
             enabled = username.isNotBlank() && state == ProviderConnectionState.Connected)
         if (!inbox.primary) DefaultAction("Note to Self", { opening = true; inbox.openNotes() })
