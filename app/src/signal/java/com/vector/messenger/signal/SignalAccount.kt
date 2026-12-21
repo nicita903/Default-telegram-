@@ -83,7 +83,12 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
     Session.target?.takeIf { it.accountId == inbox.account }?.let { target ->
         fun dismiss() { Session.target = null; inbox.open("") }
         val page by inbox.page.collectAsStateWithLifecycle()
-        if (page.peer == target.remoteId) {
+        if (page.previousAddress == target.remoteId && page.peer.isNotEmpty()) {
+            LaunchedEffect(target, page.peer) {
+                if (Session.target == target) Session.target = com.vector.core.identity.CoreChatId(inbox.account, page.peer)
+            }
+        }
+        if (page.peer == target.remoteId || page.previousAddress == target.remoteId) {
             Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(
                 usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn
             )) {
@@ -95,9 +100,29 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
             }
         }
     }
+    val automatic by inbox.discoveryEnabled.collectAsStateWithLifecycle()
+    var permission by remember(inbox) { mutableStateOf(false) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(inbox, automatic) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(context,
+            android.Manifest.permission.READ_CONTACTS) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (automatic && granted && !permission) inbox.contactsChanged()
+        permission = granted
+        onPauseOrDispose { }
+    }
     LifecycleStartEffect(inbox) {
         inbox.setForeground(true) { region -> phoneContacts(context, region) }
         onStopOrDispose { inbox.setForeground(false) }
+    }
+    LifecycleStartEffect(inbox, automatic, permission) {
+        val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) = inbox.contactsChanged()
+        }
+        if (automatic && permission) try {
+            context.contentResolver.registerContentObserver(android.provider.ContactsContract.AUTHORITY_URI, true, observer)
+        } catch (_: SecurityException) { permission = false }
+        onStopOrDispose {
+            context.contentResolver.unregisterContentObserver(observer)
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 package com.vector.messenger.feature.search
 
+import com.vector.messenger.signal.*
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -48,6 +49,7 @@ internal fun SearchOverlay(
     spatial: MenuMotion = rememberMenuMotion(open, verticalSearch = true), onMusic: () -> Unit = {},
     onCreated: (com.vector.core.Chat, String?) -> Unit = { chat, _ -> onOpen(chat.id) },
     pull: PullSearchState? = null,
+    newSignalChat: Boolean = false,
     onMessage: (com.vector.core.Chat, Long) -> Unit = { chat, _ -> onOpen(chat.id) },
 ) {
     val chats = rememberLazyListState()
@@ -63,7 +65,7 @@ internal fun SearchOverlay(
     val compact = keyboard || query.isNotBlank()
     val haptic = LocalHapticFeedback.current
     val status by viewModel.status.collectAsStateWithLifecycle()
-    var category by rememberSaveable(status.session, scope) {
+    var category by rememberSaveable(status.session, scope, newSignalChat) {
         mutableStateOf(if (scope == SearchScope.Music) GlobalCategory.Music else GlobalCategory.All)
     }
     val canCreate = status.live && viewModel.telegramContacts?.available == true
@@ -88,14 +90,31 @@ internal fun SearchOverlay(
                 SearchField(viewModel, scope, inputEnabled, spatial, null, Modifier.fillMaxWidth().padding(horizontal = 20.dp))
             } else Spacer(Modifier.height(52.dp))
 
-            ContactCreationActions(!compact && canCreate, inputEnabled, spatial, pull?.sharedIcon == true) { origin ->
+            val entries = signalListings()
+            var provider by rememberSaveable(entries != null, scope, newSignalChat) {
+                mutableStateOf(if (newSignalChat && entries != null) AccountFilter.Signal else AccountFilter.All)
+            }
+            ContactCreationActions(!compact && canCreate && provider != AccountFilter.Signal, inputEnabled, spatial, pull?.sharedIcon == true) { origin ->
                 feedback()
                 creationForm = origin
                 formVisible = true
             }
             Column(Modifier.weight(1f).fillMaxWidth().clipToBounds()
                 .menuItemReveal(spatial, strength, 100, 260, horizontal = 0, vertical = 12).testTag("search_workspace")) {
-                GlobalCategories(category) { category = it }
+                if (entries != null && scope == SearchScope.Chats) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+                        AccountFilter.entries.forEach { option ->
+                            androidx.compose.material3.TextButton(onClick = {
+                                feedback()
+                                provider = option
+                                category = GlobalCategory.All
+                            }) {
+                                androidx.compose.material3.Text(option.name, color = if (provider == option) DefaultDesign.colors.accent else DefaultDesign.colors.secondary)
+                            }
+                        }
+                    }
+                }
+                if (provider != AccountFilter.Signal) GlobalCategories(category) { category = it }
                 // Keep the layer stable across keystrokes, even when the network is slow.
                 val reveal = remember { Animatable(1f) }
                 val resultsMode = category.takeIf { query.isNotBlank() }
@@ -114,8 +133,10 @@ internal fun SearchOverlay(
                     alpha = .55f + .45f * reveal.value
                     translationY = 9.dp.toPx() * strength * (1f - reveal.value)
                 }) {
-                    SearchWorkspace(viewModel, query.trim(), category, chats, open && inputEnabled,
-                        onOpen, onMusic, { onCreated(it, null) }, onMessage)
+                    key(provider) {
+                        SearchWorkspace(viewModel, query.trim(), category, chats, open && inputEnabled,
+                            onOpen, onMusic, { onCreated(it, null) }, onMessage, provider, entries.orEmpty(), ::dismiss)
+                    }
                 }
             }
 

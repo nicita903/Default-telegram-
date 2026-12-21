@@ -124,6 +124,18 @@ internal class SignalCrypto(val db: SignalJournal, val keys: SignalSessions) {
         packets
     }
 
+    // Only call with content authenticated by decrypt(). The PNI identity signs the sender's ACI key.
+    fun verifiedPhoneIdentity(sender: String, proof: ByteArray): String? {
+        val fields = runCatching { Fields(proof) }.getOrNull() ?: return null
+        val uuid = fields.blobs[1]?.takeIf { it.size == 16 } ?: return null
+        val pni = ServiceId.Pni.parseFromFixedWidthBinary(byteArrayOf(1) + uuid).toServiceIdString()
+        val signature = fields.blobs[2]?.takeIf { it.size == 64 } ?: return null
+        if (keys.pending(pni) != null || keys.pending(sender) != null || db.blocked(pni) || db.blocked(sender)) return null
+        val phoneKey = keys.known(pni) ?: return null
+        val accountKey = keys.known(sender) ?: return null
+        return pni.takeIf { phoneKey.verifyAlternateIdentity(accountKey, signature) }
+    }
+
     fun decrypt(envelope: Fields): Pair<String, Fields>? {
         val content = envelope.blobs.getValue(8)
         val type = envelope.numbers.getValue(1).toInt()

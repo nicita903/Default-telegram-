@@ -143,7 +143,9 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         }
     }
     val appearance = LocalAppearance.current
-    fun openSearch(fromPull: Boolean = false) {
+    var newSignalChat by rememberSaveable { mutableStateOf(false) }
+    fun openSearch(fromPull: Boolean = false, newChat: Boolean = false) {
+        newSignalChat = newChat
         if (!fromPull) searchPull.sharedIcon = false
         if (!searchOpen) search.query(SearchScope.Chats, "")
         searchMotion.armSearch()
@@ -451,7 +453,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     if (destination.first) ProfileNavigationHost(profileNav) { profileBack() }
                                     else VectorNavigationHost(module, controllers.getValue(module), chats, preferences,
                                         soundHost, listInset = if (chatHost && !overlayHeader) listTop else null, searchPull = searchPull, onDirectory = if (chatStatus.live) ({ id -> directoryProfile = id }) else null,
-                                        onSearch = { openSearch(searchPull.tracking) })
+                                        onNewChat = { openSearch(newChat = true) }, onSearch = { openSearch(searchPull.tracking) })
                                 }
                             }
                         }
@@ -521,7 +523,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 startConversation(chat.id)
                 if (notice != null) scope.launch { snackbar.showSnackbar(notice) }
             },
-            modifier = Modifier.zIndex(-1f), spatial = searchMotion, pull = searchPull,
+            modifier = Modifier.zIndex(-1f), spatial = searchMotion, pull = searchPull, newSignalChat = newSignalChat,
             onMusic = {
                 closeSearch()
                 transientChats = false
@@ -576,6 +578,7 @@ private fun VectorNavigationHost(
     listInset: androidx.compose.ui.unit.Dp? = null,
     searchPull: PullSearchState? = null,
     onDirectory: ((Long) -> Unit)? = null,
+    onNewChat: (() -> Unit)? = null,
     onSearch: () -> Unit,
 ) {
     val appearance = LocalAppearance.current
@@ -599,7 +602,7 @@ private fun VectorNavigationHost(
                     SideEffect { lastTop = top }
                     Box(Modifier.fillMaxSize().padding(top = top)) {
                         val open: (Long) -> Unit = { id -> chats.open(id); nav.navigate(Routes.conversation(id)) { launchSingleTop = true } }
-                        if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch, spatialPull = searchPull)
+                        if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch, spatialPull = searchPull, onNewChat = onNewChat)
                         else {
                             val allChats by chats.chats.collectAsStateWithLifecycle()
                             ContactsScreen(allChats.filter { it.isContact }, unified = true, onSelect = onDirectory ?: open)

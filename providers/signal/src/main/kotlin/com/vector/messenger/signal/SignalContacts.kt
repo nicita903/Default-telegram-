@@ -73,7 +73,7 @@ internal object SignalContacts {
         } finally { clear.fill(0); key.fill(0) }
     }
 
-    fun parse(bytes: ByteArray, accept: (String, String?, ByteArray?, Long, Long) -> Unit) {
+    fun parse(bytes: ByteArray, accept: (String, String?, ByteArray?, Long, Long, String?) -> Unit) {
         val stream = CodedInputStream.newInstance(bytes)
         while (!stream.isAtEnd) {
             val length = stream.readUInt32()
@@ -84,7 +84,7 @@ internal object SignalContacts {
             val avatar = if (count in 1L..524288L) stream.readRawBytes(count.toInt())
                 else { stream.skipRawBytes(count.toInt()); null }
             val peer = details.aci(13, 9) ?: continue
-            accept(peer, details.text(2)?.trim()?.take(160)?.ifBlank { null }, avatar, details.numbers[8] ?: 0L, details.numbers[12] ?: 0L)
+            accept(peer, details.text(2)?.trim()?.take(160)?.ifBlank { null }, avatar, details.numbers[8] ?: 0L, details.numbers[12] ?: 0L, details.text(1)?.takeIf { it.matches(Regex("[+][0-9]{6,15}")) })
         }
     }
 }

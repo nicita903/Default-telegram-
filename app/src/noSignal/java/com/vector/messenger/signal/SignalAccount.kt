@@ -16,3 +16,5 @@ internal fun pinSignal(entry: SignalListing) = Unit
 @Composable internal fun SignalAccountControls(onConversation: () -> Unit) = Unit
 
 @Composable internal fun SignalMediaLibrary(chat: com.vector.core.identity.CoreChatId?) = Unit
+
+@Composable internal fun SignalSearchAction(term: String, enabled: Boolean, dismiss: () -> Unit) = Unit

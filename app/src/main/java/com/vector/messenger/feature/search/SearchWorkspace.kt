@@ -1,5 +1,6 @@
 package com.vector.messenger.feature.search
 
+import com.vector.messenger.signal.*
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -36,7 +37,36 @@ internal fun SearchWorkspace(
     viewModel: SearchViewModel, term: String, category: GlobalCategory, listState: LazyListState,
     enabled: Boolean, onOpen: (Long) -> Unit, onMusic: () -> Unit, onDiscovered: (Chat) -> Unit,
     onMessage: (Chat, Long) -> Unit,
+    provider: AccountFilter, entries: List<SignalListing>, dismiss: () -> Unit,
 ) {
+    val signal = remember(entries, provider, category, term) {
+        if (provider == AccountFilter.Telegram || !category.accepts(ChatKind.Contact)) emptyList()
+        else entries.filter { it.matchesSignal(term) }
+    }
+    if (provider == AccountFilter.Signal) {
+        val contacts = remember(signal) { signal.signalContacts() }
+        LaunchedEffect(term) { listState.scrollToItem(0) }
+        LazyColumn(Modifier.fillMaxSize().testTag("search_results"), state = listState,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
+            if (term.isBlank()) item {
+                Text("New conversation", style = MaterialTheme.typography.titleLarge, color = DefaultDesign.colors.text)
+            }
+            item { key(term) { SignalSearchAction(term, enabled, dismiss) } }
+            if (contacts.isNotEmpty()) item { SearchCaption("Signal contacts · ${contacts.size}") }
+            items(contacts, key = { "person/" + it.key }) { entry ->
+                com.vector.messenger.feature.SignalContactRow(entry, Modifier.animateItem()) {
+                    if (enabled) {
+                        dismiss()
+                        openSignal(entry)
+                    }
+                }
+            }
+            if (term.isNotBlank()) signalRows(signal.filterNot { it.contact }, dismiss)
+            if (contacts.isEmpty() && term.isBlank()) item { SearchCaption("No Signal contacts saved yet") }
+            else if (signal.isEmpty()) item { SearchCaption("No local Signal matches") }
+        }
+        return
+    }
     val status by viewModel.status.collectAsStateWithLifecycle()
     LaunchedEffect(term, category, status.session) { listState.scrollToItem(0) }
     if (term.isEmpty()) {
@@ -70,7 +100,7 @@ internal fun SearchWorkspace(
         return
     }
     key(status.session, term, category) {
-        GlobalResults(viewModel, term, category, listState, enabled, onOpen, onMusic, onDiscovered, onMessage)
+        GlobalResults(viewModel, term, category, listState, enabled, onOpen, onMusic, onDiscovered, onMessage, signal, dismiss)
     }
 }
 
@@ -79,6 +109,7 @@ private fun GlobalResults(
     vm: SearchViewModel, term: String, category: GlobalCategory, listState: LazyListState,
     enabled: Boolean, onOpen: (Long) -> Unit, onMusic: () -> Unit, onDiscovered: (Chat) -> Unit,
     onMessage: (Chat, Long) -> Unit,
+    signal: List<SignalListing>, dismiss: () -> Unit,
 ) {
     val chats by vm.chats.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
@@ -208,6 +239,7 @@ private fun GlobalResults(
     LazyColumn(Modifier.fillMaxSize().testTag("search_results"), state = listState,
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        signalRows(signal, dismiss)
         if (matchingChats.isNotEmpty() || extraPeople.isNotEmpty()) item { SearchCaption(if (category == GlobalCategory.All) "People, groups and channels" else category.name) }
         items(matchingChats, key = { "chat:${it.id}" }) { chat ->
             val hit = if (chat.id in byId) null else public[chat.id]?.second
@@ -271,7 +303,7 @@ private fun GlobalResults(
             ProviderError.AccountUnavailable, ProviderError.AuthenticationRequired -> "Public search requires an active account."
             else -> "Public search could not finish. Try again shortly."
         }) }
-        if (!loading && !pending && !failed && error == null && matchingChats.isEmpty() && extraPeople.isEmpty() && matches.isEmpty() && songs.isEmpty())
+        if (signal.isEmpty() && !loading && !pending && !failed && error == null && matchingChats.isEmpty() && extraPeople.isEmpty() && matches.isEmpty() && songs.isEmpty())
             item { SearchCaption("No results") }
     }
 }
@@ -300,6 +332,18 @@ internal fun SearchResultRow(title: String, subtitle: String, icon: androidx.com
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, color = DefaultDesign.colors.text, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle.isNotBlank()) Text(subtitle, color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun LazyListScope.signalRows(entries: List<SignalListing>, dismiss: () -> Unit) {
+    if (entries.isNotEmpty()) item { SearchCaption("Signal") }
+    items(entries, key = { "signal/" + it.key }) { entry ->
+        val open = { dismiss(); openSignal(entry) }
+        if (entry.contact && entry.time == 0L) {
+            com.vector.messenger.feature.SignalContactRow(entry, Modifier.animateItem(), open)
+        } else {
+            com.vector.messenger.feature.SignalChatRow(entry, Modifier.animateItem(), open)
         }
     }
 }

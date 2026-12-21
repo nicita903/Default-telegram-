@@ -72,7 +72,19 @@ internal class SignalProfile(private val db: SignalJournal, private val record: 
         current.value = SignalOwner(profile.givenName, profile.familyName, profile.about, photo)
     }
 
-    private fun download(url: String): ByteArray {
+    fun recipient(socket: AuthenticatedChatConnection, peer: String, shared: ByteArray,
+                  identity: IdentityKey): Pair<String, ByteArray?> {
+        val recipientKey = ProfileKey(shared)
+        val address = ServiceId.Aci.parseFromString(peer)
+        val result = requireNotNull(AuthProfilesService(socket).getProfile(address, recipientKey, null, config)
+            .get(20, TimeUnit.SECONDS).value())
+        check(result.identityKey == identity)
+        val profile = result.profile
+        val name = listOf(profile.givenName, profile.familyName).filter(String::isNotBlank).joinToString(" ").take(160)
+        return name to profile.avatar?.let { download(it, recipientKey) }
+    }
+
+    private fun download(url: String, avatarKey: ProfileKey = key): ByteArray {
         require(prefixes.any(url::startsWith) && config.validateUrl(url))
         val connection = URI(url).toURL().openConnection() as HttpsURLConnection
         val bytes = try {
@@ -95,7 +107,7 @@ internal class SignalProfile(private val db: SignalJournal, private val record: 
             }
         } finally { connection.disconnect() }
         require(bytes.size > 28)
-        val cipher = Aes256GcmDecryption(key.serialize(), bytes.copyOfRange(0, 12), byteArrayOf())
+        val cipher = Aes256GcmDecryption(avatarKey.serialize(), bytes.copyOfRange(0, 12), byteArrayOf())
         val image = bytes.copyOfRange(12, bytes.size - 16)
         cipher.decrypt(image)
         if (!cipher.verifyTag(bytes.copyOfRange(bytes.size - 16, bytes.size))) {

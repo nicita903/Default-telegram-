@@ -36,6 +36,14 @@ internal class Fields(bytes: ByteArray, collect: Set<Int> = emptySet()) {
     fun text(field: Int) = blobs[field]?.decodeToString(throwOnInvalidSequence = true)
     fun isPni(binary: Int, string: Int) =
         blobs[binary]?.let { it.size == 17 && it[0] == 1.toByte() } == true || text(string)?.startsWith("PNI:") == true
+    fun destination(binary: Int, string: Int): String? {
+        if (!isPni(binary, string)) return aci(binary, string)
+        val id = text(string)?.takeIf { it.isNotEmpty() }?.let { ServiceId.Pni.parseFromString(it) }
+        val parsed = blobs[binary]?.let { ServiceId.Pni.parseFromFixedWidthBinary(it) }
+        require(parsed == null || id == null || parsed == id)
+        return (parsed ?: id)?.toServiceIdString()
+    }
+
     fun aci(binary: Int, string: Int): String? {
         val bytes = blobs[binary]?.takeIf { it.isNotEmpty() }
         val id = text(string)?.takeIf { it.isNotEmpty() }?.let { ServiceId.Aci.parseFromString(it) }
@@ -72,7 +80,7 @@ internal object SignalWire {
     }
 
     fun sentCopy(peer: String, timestamp: Long, paddedContent: ByteArray, started: Long = timestamp) = content(2) {
-        val destination = ServiceId.Aci.parseFromString(peer).toServiceIdBinary()
+        val destination = ServiceId.parseFromString(peer).toServiceIdBinary()
         val fields = parse(paddedContent).blobs
         val edit = fields[11]
         val message = edit ?: fields.getValue(1)

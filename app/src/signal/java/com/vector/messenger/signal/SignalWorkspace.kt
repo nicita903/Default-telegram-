@@ -75,7 +75,7 @@ internal fun SignalConversation(inbox: SignalInbox, engine: MessagingEngine, lin
             else if (state == ProviderConnectionState.Disconnected) TextButton(onClick = inbox::reconnect) { Text("Reconnect") }
         }
         error?.let { Text(it, Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        key(peer.id) { ConversationScreen(inbox, engine, peer, page) }
+        key(peer.id) { ConversationScreen(inbox, engine, peer, page, close) }
     }
 }
 
@@ -91,7 +91,7 @@ private val clockFormat = DateTimeFormatter.ofPattern("HH:mm")
 
 /** Only create numeric presentation keys inside this composition. All commands use scoped IDs. */
 @Composable
-private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer: SignalPeer, page: SignalPage) {
+private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer: SignalPeer, page: SignalPage, close: () -> Unit) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -160,7 +160,8 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
     var compare by remember { mutableStateOf(false) }
     val number by inbox.safetyNumber.collectAsStateWithLifecycle()
     val accounts by engine.accounts.accounts.collectAsStateWithLifecycle()
-    val writable = !inbox.cached && peer.action == null && !peer.expires && !peer.changed && accounts.any { it.id == peer.id.accountId } &&
+    val phoneOnly = page.peer.startsWith("PNI:")
+    val writable = !peer.request && !inbox.cached && peer.action == null && !peer.expires && !peer.changed && accounts.any { it.id == peer.id.accountId } &&
         engine.supports(peer.id.accountId, CoreCapability.Text)
     val rows = if (search && query.isNotBlank()) matches else page.rows
     val reply = rows.firstOrNull { it.id == replyId }
@@ -192,8 +193,8 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
         if (peer.unread == 0 && rows.firstOrNull()?.outgoing == true && list.firstVisibleItemIndex == 0) list.animateScrollToItem(0)
     }
     val reads by inbox.readReceipts.collectAsStateWithLifecycle()
-    LaunchedEffect(page.peer, reads, search) {
-        if (search) return@LaunchedEffect
+    LaunchedEffect(page.peer, reads, search, peer.request) {
+        if (search || peer.request) return@LaunchedEffect
         snapshotFlow { list.layoutInfo.visibleItemsInfo.mapNotNull { it.key as? String }.filter { it.endsWith("r") } }
             .distinctUntilChanged().collect { if (it.isNotEmpty()) inbox.visible(page.peer, it) }
     }
@@ -205,7 +206,10 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
             replyId = null
             haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
         })
-        if (!peer.self && !inbox.cached) TextButton(onClick = { compare = true; inbox.safety(page.peer) }) {
+        if (phoneOnly) {
+            Text(if (peer.changed) "Phone identity changed · Sending paused" else "Safety number available after an authenticated reply",
+                style = MaterialTheme.typography.labelSmall)
+        } else if (!peer.self && !inbox.cached) TextButton(onClick = { compare = true; inbox.safety(page.peer) }) {
             Text(when {
                 peer.changed -> "Identity changed · Compare safety number"
                 peer.verified -> "Verified · View safety number"
@@ -213,7 +217,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
             })
         }
         Spacer(Modifier.weight(1f))
-        if (!inbox.cached && !peer.changed && peer.action == null) Box {
+        if (!phoneOnly && !inbox.cached && !peer.changed && peer.action == null) Box {
             TextButton(onClick = { timers = true }) {
                 Text(if (peer.seconds > 0) timerLabel(peer.seconds) else "Timer")
             }
@@ -280,6 +284,17 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
             if (page.older && !search) item { TextButton(onClick = inbox::older) { Text("Load earlier messages") } }
             }
         }
+        if (peer.request && !inbox.cached) {
+            Text("Message request · Decisions apply on this device", Modifier.padding(horizontal = 16.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                SignalInbox.RequestDecision.entries.forEach { choice ->
+                    TextButton(onClick = {
+                        inbox.respond(page.peer, choice)
+                        if (choice != SignalInbox.RequestDecision.Accept) close()
+                    }) { Text(choice.name) }
+                }
+            }
+        }
         if (writable && !search) AdaptiveMessageInput(0, (editRow ?: reply)?.presentationId(), draft, {
             if (draft.text != it.text) inbox.composing(page.peer, it.text.isNotBlank())
             if (it.text.isNotEmpty()) once = false
@@ -304,7 +319,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
                     }
                 }
             },
-            error = error, onAttach = { picking = true }, textOnly = true, allowFiles = true, onSubmit = {
+            error = error, onAttach = { picking = true }, textOnly = true, allowFiles = !phoneOnly, onSubmit = {
                 if (!busy && (draft.text.isNotBlank() || documents.isNotEmpty())) {
                     busy = true
                     val text = draft.text
@@ -356,7 +371,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
     rows.firstOrNull { it.id == deleting }?.let { row ->
         DefaultDialog("Delete message?", { deleting = null }) {
             Text("Deleting for everyone is best effort. Other people may have saved a copy.")
-            if (row.canDelete(System.currentTimeMillis())) DefaultAction("Delete for everyone", {
+            if (!phoneOnly && row.canDelete(System.currentTimeMillis())) DefaultAction("Delete for everyone", {
                 inbox.delete(CoreMessageId(peer.id, row.id), true)
                 deleting = null
             })
@@ -384,7 +399,7 @@ private fun ConversationScreen(inbox: SignalInbox, engine: MessagingEngine, peer
                 inbox.retryMessage(CoreMessageId(peer.id, row.id))
                 visible = false
             }
-            if (writable && row.accepted && !search && editing == null) {
+            if (!phoneOnly && writable && row.accepted && !search && editing == null) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                     for (emoji in listOf("❤️", "👍", "😂", "😮", "😢", "👎")) {
                         TextButton(onClick = {

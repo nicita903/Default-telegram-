@@ -66,6 +66,48 @@ class SignalCryptoTest {
         }
     }
 
+    @Test fun onlyAuthenticatedPhoneProofCanPromoteTextHistory() {
+        val me = Device()
+        val phone = Device(user = "PNI:" + UUID.randomUUID())
+        val account = Device()
+        val crypto = me.restore()
+        val sync = SignalSync(me.db, me.user)
+        val number = "+40721234567"
+        sync.applyPhonebook(mapOf(phone.user to number), mapOf(number to "Name"), 1, false)
+        me.db.record(SignalRow(phone.user, 10, true, "first", null))
+        me.db.advance(phone.user, 10, SignalStatus.Sent)
+        crypto.keys.checkPeer(phone.user, phone.pair.publicKey)
+        crypto.keys.checkPeer(account.user, account.pair.publicKey)
+        fun proof(signer: IdentityKeyPair) = SignalWire.encode {
+            writeByteArray(1, ServiceId.parseFromString(phone.user).toServiceIdBinary().copyOfRange(1, 17))
+            writeByteArray(2, signer.signAlternateIdentity(account.pair.publicKey))
+        }
+        assertNull(crypto.verifiedPhoneIdentity(account.user, proof(me.pair)))
+        assertNull(crypto.verifiedPhoneIdentity(account.user, byteArrayOf(1)))
+        val verified = requireNotNull(crypto.verifiedPhoneIdentity(account.user, proof(phone.pair)))
+        assertEquals(phone.user, verified)
+        me.db.atomic { assertTrue(sync.promotePhone(verified, account.user)) }
+        assertNull(me.db[peerKey(phone.user)])
+        assertEquals("Name", me.db.info(account.user).getString("name"))
+        assertEquals("first", me.db.resolve(account.user, 10, true)?.body)
+        assertEquals(account.user, sync.recipient(null, phone.user, number, setOf(number)))
+        assertNull(me.db["verified/" + token(account.user)])
+    }
+
+    @Test fun pniRecipientUsesTypedPrekeysAndRealRatchet() {
+        val sender = Device()
+        val receiver = Device(user = "PNI:" + UUID.randomUUID())
+        val peer = ServiceId.parseFromString(receiver.user)
+        assertTrue(peer is ServiceId.Pni)
+        val crypto = sender.restore()
+        crypto.establish(receiver.user, receiver.pair.publicKey, listOf(receiver.bundle))
+        val wire = SignalWire.message(100, "hello", null, sender.user)
+        val packet = sender.restore().packets(receiver.user, wire, null).single()
+        assertEquals("hello", receiver.decrypt(packet, sender))
+        val sync = Fields(SignalWire.parse(SignalWire.sentCopy(receiver.user, 100, wire)).blobs.getValue(2))
+        assertTrue(Fields(sync.blobs.getValue(1)).isPni(12, 7))
+    }
+
     @Test fun encryptedAttachmentPointerSurvivesRatchetAndOfflineRetry() {
         val sender = Device()
         val receiver = Device()
