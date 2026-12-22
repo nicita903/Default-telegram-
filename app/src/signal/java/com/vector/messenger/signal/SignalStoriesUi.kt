@@ -124,26 +124,27 @@ private fun SignalStoryViewer(inbox: SignalInbox, story: SignalStory, close: () 
 }
 
 @Composable
-internal fun signalStoryPublishingAvailable(): Boolean {
-    val inbox = Session.instance?.inbox?.collectAsStateWithLifecycle()?.value ?: return false
-    val peers by inbox.peers.collectAsStateWithLifecycle()
-    return !inbox.cached && peers.any { it.storyAudience() }
-}
+internal fun signalStoryComposerAvailable(): Boolean =
+    Session.instance?.inbox?.collectAsStateWithLifecycle()?.value != null
 
 private fun SignalPeer.storyAudience() = contact && !self && !changed && !request && !id.remoteId.startsWith("PNI:")
 
 @Composable
 internal fun SignalStoryComposer(close: () -> Unit) {
-    val inbox = Session.instance?.inbox?.collectAsStateWithLifecycle()?.value
-    if (inbox == null) {
+    val link = Session.instance
+    val inbox = link?.inbox?.collectAsStateWithLifecycle()?.value
+    if (link == null || inbox == null) {
         LaunchedEffect(Unit) { close() }
         return
     }
-    key(inbox) { SignalStoryComposer(inbox, close) }
+    val connection by link.provider.connection.collectAsStateWithLifecycle()
+    key(inbox) {
+        SignalStoryComposer(inbox, connection == com.vector.core.provider.ProviderConnectionState.Connected && !inbox.cached, close)
+    }
 }
 
 @Composable
-private fun SignalStoryComposer(inbox: SignalInbox, close: () -> Unit) {
+private fun SignalStoryComposer(inbox: SignalInbox, connected: Boolean, close: () -> Unit) {
     val context = LocalContext.current
     val peers by inbox.peers.collectAsStateWithLifecycle()
     val available = remember(peers) { peers.filter { it.storyAudience() }.sortedBy { it.name.lowercase() } }
@@ -171,6 +172,7 @@ private fun SignalStoryComposer(inbox: SignalInbox, close: () -> Unit) {
     }
     val selected = audience.intersect(available.map { it.id }.toSet())
     DefaultDialog("New Signal story", { if (!busy) close() }) {
+        if (!connected) Text("Reconnect to Signal to publish the story.")
         val attachment = media
         if (attachment == null) OutlinedTextField(text, { text = it }, enabled = !busy && !attempted,
             label = { Text("Story text") }, modifier = Modifier.fillMaxWidth())
@@ -189,6 +191,7 @@ private fun SignalStoryComposer(inbox: SignalInbox, close: () -> Unit) {
             val query = contactQuery.trim().removePrefix("@")
             available.filter { it.name.contains(query, true) || it.username.contains(query, true) || it.phone.contains(query) }
         }
+        if (available.isEmpty()) Text("No eligible Signal contacts for this story.")
         LazyColumn(Modifier.weight(1f, fill = false)) {
             items(matches.size, key = { matches[it].stableKey }) { index ->
                 val peer = matches[index]
@@ -207,9 +210,10 @@ private fun SignalStoryComposer(inbox: SignalInbox, close: () -> Unit) {
         notice?.let { Text(it) }
         if (attempted) DefaultAction("Done", close, enabled = !busy)
         else DefaultAction(if (busy) "Publishing…" else "Publish to ${selected.size} contacts", {
-            scope.launch {
+            if (!busy && !attempted && connected) {
                 busy = true
                 attempted = true
+                scope.launch {
                 try {
                     val source = attachment?.let { doc ->
                         SignalSource(doc.name, doc.mime, doc.size) {
@@ -221,8 +225,9 @@ private fun SignalStoryComposer(inbox: SignalInbox, close: () -> Unit) {
                 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                 catch (_: Exception) { notice = "Could not confirm publication. Check before posting again." }
                 finally { busy = false }
+                }
             }
-        }, enabled = !busy && selected.isNotEmpty() && (attachment != null ||
+        }, enabled = connected && !busy && selected.isNotEmpty() && (attachment != null ||
             text.isNotBlank() && text.encodeToByteArray().size <= 2000))
     }
 }

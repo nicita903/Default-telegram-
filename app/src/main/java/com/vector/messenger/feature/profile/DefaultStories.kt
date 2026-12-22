@@ -1,6 +1,7 @@
 package com.vector.messenger.feature.profile
 
 import androidx.compose.animation.core.animateFloatAsState
+import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -60,7 +61,7 @@ internal fun DefaultStoriesButton(active: Boolean, open: () -> Unit) {
     val phase by animateFloatAsState(if (active) 1f else 0f, VectorMotionSpec.feedback(settings), label = "Story ring")
     val colors = DefaultDesign.colors
     DefaultIconControl(MaterialSymbols.Add, if (active) "Stories" else "Add story", { tick(); open() },
-        quiet = true, iconContent = { tint ->
+        Modifier.excludeModuleGestures(), quiet = true, iconContent = { tint ->
             Canvas(Modifier.size(24.dp)) {
                 val progress = phase.coerceIn(0f, 1f)
                 val stroke = 2.dp.toPx()
@@ -98,6 +99,20 @@ internal fun DefaultStoriesHub(entries: List<StoryEntry>, close: () -> Unit, cre
             }
         }
         create?.let { DefaultAction("New story", it, icon = MaterialSymbols.Add) }
+    }
+}
+
+@Composable
+internal fun DefaultStoryAccountPicker(
+    telegram: Boolean, signal: Boolean, onClose: () -> Unit, onTelegram: () -> Unit, onSignal: () -> Unit,
+) {
+    DefaultDialog("Publish story from", onClose) {
+        if (telegram) DefaultAction("Telegram", onTelegram)
+        if (signal) DefaultAction("Signal", onSignal)
+        if (!telegram && !signal) {
+            Text("Connect an account to publish a story.", color = DefaultDesign.colors.secondary)
+            DefaultAction("Close", onClose)
+        }
     }
 }
 

@@ -7,7 +7,7 @@ import com.vector.messenger.feature.profile.StoryEntry
 internal fun signalStoryEntries(): List<StoryEntry> = emptyList()
 
 @Composable
-internal fun signalStoryPublishingAvailable() = false
+internal fun signalStoryComposerAvailable() = false
 
 @Composable
 internal fun SignalStoryComposer(close: () -> Unit) { androidx.compose.runtime.LaunchedEffect(Unit) { close() } }

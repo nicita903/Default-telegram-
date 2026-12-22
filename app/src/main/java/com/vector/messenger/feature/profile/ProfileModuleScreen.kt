@@ -58,7 +58,7 @@ import java.time.format.FormatStyle
 internal val LocalProfileModuleViewModel = staticCompositionLocalOf<ProfileModuleViewModel?> { null }
 
 @Composable
-internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onBack: () -> Unit, onEdit: () -> Unit, onNew: () -> Unit, onPost: (String) -> Unit) {
+internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onBack: () -> Unit, onEdit: () -> Unit, onNew: (() -> Unit)?, onPost: (String) -> Unit) {
     val identities by vm.identities.collectAsStateWithLifecycle()
     val selected by vm.displayedProfile.collectAsStateWithLifecycle()
     val login = LocalAccountAction.current
@@ -86,7 +86,11 @@ internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onBack: () -> Unit, o
                             .clickable(onClickLabel = "View Signal profile photo") { showPhoto = true })
                         ProfileCard(identity.displayName, bitmap != null, rounding,
                             subtitle = { Text("Signal", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium) },
-                            actions = { com.vector.messenger.signal.SignalProfileEdit(identity) },
+                            actions = {
+                                com.vector.messenger.signal.SignalProfileEdit(identity)
+                                if (onNew != null && com.vector.messenger.signal.signalStoryComposerAvailable())
+                                    ProfileTile(VectorIcons.Plus, "Post", onNew, Modifier.fillMaxWidth(), description = "Create post")
+                            },
                             avatar = { IdentityAvatar(identity, 60.dp) },
                             details = { PersonalDetails(identity, null) })
                     }
@@ -175,7 +179,7 @@ internal fun ProfileAction(icon: ImageVector, label: String, click: () -> Unit, 
 }
 
 @Composable
-private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIdentity, onBack: () -> Unit, onEdit: () -> Unit, onNew: () -> Unit, onPost: (String) -> Unit) {
+private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIdentity, onBack: () -> Unit, onEdit: () -> Unit, onNew: (() -> Unit)?, onPost: (String) -> Unit) {
     val account by vm.account.collectAsStateWithLifecycle()
     val state by vm.state.collectAsStateWithLifecycle()
     val stories by remember(vm) { vm.storyState.map { it.copy(files = emptyMap()) }.distinctUntilChanged() }
@@ -204,7 +208,7 @@ private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIde
                     changePhoto::changeOwnPhoto, Modifier.weight(1f), description = "Change profile photo")
                 if (username != null && owner != null) ProfileTile(VectorIcons.Share, "Share",
                     { shareOpen = true }, Modifier.weight(1f), description = "Share profile")
-                if (identity.capabilities.canPublish && owner != null) ProfileTile(VectorIcons.Plus,
+                if (onNew != null && identity.capabilities.canPublish && owner != null) ProfileTile(VectorIcons.Plus,
                     "Post", onNew, Modifier.weight(1f), description = "Create post")
             }
         }) {
