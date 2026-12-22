@@ -13,7 +13,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.sp
 import com.vector.messenger.design.DesignIcon
 import com.vector.messenger.feature.composerControlSurface
 import com.vector.messenger.navigation.MenuMotion
@@ -39,57 +38,84 @@ internal data class ContactFormOrigin(val action: ContactCreation, val bounds: R
 internal val SearchContact.statusLabel: String
     get() = username?.takeUnless { name == "@$it" }?.let { "@$it" } ?: if (userId != null) "Telegram contact" else "Contact"
 
+private data class CreationShortcut(
+    val label: String,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val open: (Rect?) -> Unit,
+)
+
 @Composable
 internal fun ContactCreationActions(visible: Boolean, enabled: Boolean, search: MenuMotion, floating: Boolean,
+    allowTelegram: Boolean, onConversation: () -> Unit, onStory: (() -> Unit)?,
     onAction: (ContactFormOrigin) -> Unit) {
     val appearance = LocalAppearance.current
     val motion = rememberMenuMotion(visible)
     val strength = VectorMotionSpec.strength(appearance)
-    if (visible || motion.visible) {
-        Box(Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
-            val content = measurable.measure(constraints)
-            val height = (content.height * motion.progress).toInt()
-            layout(content.width, height) { content.place(0, 0) }
-        }) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp).testTag("search_create"),
-                horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                ContactCreation.entries.forEachIndexed { index, action ->
-                    var bounds by remember { mutableStateOf<Rect?>(null) }
-                    val interaction = remember { MutableInteractionSource() }
-                    val pressed by interaction.collectIsPressedAsState()
-                    val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.96f, appearance) else 1f,
-                        VectorMotionSpec.press(pressed, appearance), label = "Shortcut press")
-                    val colors = DefaultDesign.colors
-                    val fill = animateColorAsState(if (pressed) colors.text.copy(alpha = .14f) else composerControlSurface(),
-                        VectorMotionSpec.feedback(appearance), label = "Shortcut surface")
-                    val ready by remember(search, floating) {
-                        derivedStateOf { shortcutReveal(search.progress, floating, index) >= .95f }
-                    }
-                    Box(Modifier.weight(1f).graphicsLayer {
-                        // Reverse on the same timeline on dismissal, including interrupted drags.
-                        val phase = shortcutReveal(search.progress, floating, index)
-                        alpha = phase
-                        translationY = (1f - phase) * strength * 6.dp.toPx()
-                    }.menuItemReveal(motion, strength, 50 + index * 12, 184 + index * 12,
-                        horizontal = 0, vertical = 7, scaleFrom = .96f)
-                        .clickable(interactionSource = interaction, indication = null, role = Role.Button,
-                            enabled = enabled && visible && ready) { onAction(ContactFormOrigin(action, bounds)) }
-                        .padding(vertical = 6.dp)) {
-                        Column(Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                            .onGloballyPositioned { bounds = it.boundsInWindow() }
-                            .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-                            .clip(RoundedCornerShape(20.dp)).background(fill.value)
-                            .padding(horizontal = 4.dp, vertical = 6.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
-                            DesignIcon(contactCreationIcon(action), null, Modifier.size(17.dp), tint = colors.text)
-                            Text(action.title, color = colors.text, style = MaterialTheme.typography.labelMedium,
-                                fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    if (!visible && !motion.visible) return
+
+    val primary = buildList {
+        add(CreationShortcut("New chat", com.vector.messenger.design.VectorIcons.Chat) { onConversation() })
+        onStory?.let { open ->
+            add(CreationShortcut("New story", com.vector.messenger.design.MaterialSymbols.AutoStories) { open() })
+        }
+    }
+    val contactActions = if (allowTelegram) ContactCreation.entries.map { action ->
+        CreationShortcut(action.label, contactCreationIcon(action)) { bounds ->
+            onAction(ContactFormOrigin(action, bounds))
+        }
+    } else emptyList()
+
+    Box(Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
+        val content = measurable.measure(constraints)
+        val height = (content.height * motion.progress).toInt()
+        layout(content.width, height) { content.place(0, 0) }
+    }) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp).testTag("search_create"),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(primary, contactActions).forEachIndexed { row, shortcuts ->
+                if (shortcuts.isEmpty()) return@forEachIndexed
+                val ready by remember(search, floating, row) {
+                    derivedStateOf { shortcutReveal(search.progress, floating, row) >= .95f }
+                }
+                Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).graphicsLayer {
+                    val phase = shortcutReveal(search.progress, floating, row)
+                    alpha = phase
+                    translationY = (1f - phase) * strength * 6.dp.toPx()
+                }.menuItemReveal(motion, strength, 50 + row * 12, 184 + row * 12,
+                    horizontal = 0, vertical = 7, scaleFrom = .96f), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    shortcuts.forEach { shortcut ->
+                        key(shortcut.label) {
+                            CreationTile(shortcut, enabled && visible && ready, Modifier.weight(1f).fillMaxHeight())
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun CreationTile(shortcut: CreationShortcut, enabled: Boolean, modifier: Modifier) {
+    val appearance = LocalAppearance.current
+    val colors = DefaultDesign.colors
+    var bounds by remember { mutableStateOf<Rect?>(null) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.97f, appearance) else 1f,
+        VectorMotionSpec.press(pressed, appearance), label = "Shortcut press")
+    val fill by animateColorAsState(if (pressed) colors.text.copy(alpha = .14f) else composerControlSurface(),
+        VectorMotionSpec.feedback(appearance), label = "Shortcut surface")
+    Row(modifier.heightIn(min = 48.dp)
+        .onGloballyPositioned { bounds = it.boundsInWindow() }
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .clip(RoundedCornerShape(14.dp)).background(fill)
+        .clickable(interactionSource = interaction, indication = null, role = Role.Button,
+            enabled = enabled) { shortcut.open(bounds) }.padding(horizontal = 6.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically) {
+        DesignIcon(shortcut.icon, null, Modifier.size(17.dp), tint = colors.accent)
+        Text(shortcut.label, color = colors.text, style = MaterialTheme.typography.labelMedium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -107,7 +107,10 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             queueReceipt(row.peer, true, listOf(row.timestamp), viewed = true)
     }
 
-    init { sweep(); refresh() }
+    private val privateStories = SignalStoryStore(db, account, scope)
+    val stories = privateStories.stories
+
+    init { sweep(); refresh(); privateStories.refresh() }
 
     private fun sweep() {
         val affected = mutableSetOf<String>()
@@ -214,6 +217,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             scope.cancel()
             window.value = SignalPage("", emptyList(), false)
             directory.value = emptyList()
+        privateStories.close()
             db.close()
         }
     }
@@ -270,7 +274,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         SignalProvider.state(ProviderConnectionState.Connecting)
         try {
             val socket = network.connectAuthChat(if (primary) keys.self else keys.self + "." + keys.local.deviceId,
-                record.getString("password"), false, listener).get(25, TimeUnit.SECONDS)
+                record.getString("password"), true, listener).get(25, TimeUnit.SECONDS)
             chat = socket
             socket.start()
             SignalProvider.state(ProviderConnectionState.Connected)
@@ -1032,7 +1036,10 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
                 val body = event ?: run {
                     val row = checkNotNull(db.row(peer, rowId(at, true)))
                     val reply = row.replyId?.let { db.row(peer, it) }
-                    SignalWire.message(at, row.body, reply, keys.self, row.seconds, row.data.optInt("version"), row.files, row.once)
+                    val story = row.data.optLong("storyAt").takeIf { it > 0 }?.let {
+                        SignalRow(peer, it, false, "", null)
+                    }
+                    SignalWire.message(at, row.body, reply, keys.self, row.seconds, row.data.optInt("version"), row.files, row.once, story)
                 }
                 transmit(peer, at, body, id)
                 db.atomic {
@@ -1128,10 +1135,142 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         if (report) drain()
     }
 
+    suspend fun publishPrivateStory(audience: Set<CoreChatId>, text: String, source: SignalSource?,
+        replies: Boolean): Int = withContext(queue) {
+        val socket = chat ?: error("Signal is offline")
+        check(!cached && !closed && !revoked)
+        require(audience.size in 1..32 && text.encodeToByteArray().size <= 2000)
+        require(if (source == null) text.isNotBlank() else text.isBlank())
+        fun allowed(id: CoreChatId) = id.accountId == account && id.remoteId != keys.self &&
+            !id.remoteId.startsWith("PNI:") && !db.restricted(id.remoteId) && keys.pending(id.remoteId) == null &&
+            directory.value.any { it.id == id && it.contact && !it.changed && !it.request }
+        require(audience.all(::allowed))
+        val file = source?.let { transfers.uploadStory(it) }
+        check(!closed && !revoked && chat === socket)
+        require(audience.all(::allowed))
+        val response = socket.send(ChatConnection.Request("GET", "/v1/certificate/delivery?includeE164=false",
+            emptyMap(), null, 25000)).get(30, TimeUnit.SECONDS)
+        check(response.status() == 200)
+        val certificate = org.signal.libsignal.metadata.certificate.SenderCertificate(
+            JSONObject(response.body().decodeToString()).getString("certificate").unbase())
+        val profile = record.getString("profileKey").unbase()
+        val message = try { SignalWire.privateStory(text, file, profile, replies) } finally { profile.fill(0) }
+        val connection = network.connectUnauthChat(listener).get(25, TimeUnit.SECONDS)
+        try {
+            connection.start()
+            val at = clock()
+            val service = UnauthMessagesService(connection)
+            var accepted = 0
+            for (id in audience) {
+                ensureActive()
+                if (!allowed(id)) continue
+                try {
+                    val peer = id.remoteId
+                    if (crypto.devices(peer).isEmpty()) establish(peer)
+                    fun sendStory() = service.sendMessage(ServiceId.Aci.parseFromString(peer), at,
+                        crypto.storyPackets(peer, message, certificate), UserBasedSendAuthorization.Story,
+                        false, false).get(30, TimeUnit.SECONDS)
+                    var result = sendStory()
+                    if (result is RequestResult.NonSuccess && result.error is MismatchedDeviceException) {
+                        establish(peer)
+                        if (allowed(id)) result = sendStory()
+                    }
+                    if (result is RequestResult.Success) accepted++
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (identity: IdentityChanged) {
+                    changed(identity)
+                } catch (_: Exception) {
+                    // Do not retry an unknown delivery outcome or use authenticated messaging as a fallback.
+                }
+            }
+            accepted
+        } finally {
+            message.fill(0)
+            connection.disconnect()
+        }
+    }
+
+    suspend fun reactToPrivateStory(id: CoreMessageId, emoji: String): Boolean = withContext(queue) {
+        val peer = id.chatId.remoteId
+        if (emoji !in setOf("❤️", "👍") || !id.remoteId.startsWith("story/") || id.chatId.accountId != account ||
+            cached || closed || revoked || chat == null || db.restricted(peer) || keys.pending(peer) != null) return@withContext false
+        val story = db.story(peer, id.remoteId) ?: return@withContext false
+        if (!story.data.optBoolean("allowsReplies") || story.data.optLong("deadline") <= System.currentTimeMillis())
+            return@withContext false
+        try {
+            val at = clock()
+            transmit(peer, at, SignalWire.privateStoryReaction(at, story, emoji), urgent = true)
+            true
+        } catch (cancelled: CancellationException) { throw cancelled }
+        catch (identity: IdentityChanged) { changed(identity); false }
+        catch (_: Exception) { false }
+    }
+
+    suspend fun replyToPrivateStory(id: CoreMessageId, text: String): Boolean = withContext(queue) {
+        val peer = id.chatId.remoteId
+        if (!id.remoteId.startsWith("story/") || id.chatId.accountId != account || cached || revoked || closed ||
+            text.isBlank() || text.encodeToByteArray().size > 2000 || db.restricted(peer) || keys.pending(peer) != null)
+            return@withContext false
+        val story = db.story(peer, id.remoteId) ?: return@withContext false
+        if (!story.data.optBoolean("allowsReplies") || story.data.optLong("deadline") <= System.currentTimeMillis()) return@withContext false
+        val row = SignalRow(peer, clock(), true, text, null)
+        val info = db.info(peer)
+        if (info.has("action")) return@withContext false
+        row.data.put("seconds", info.optInt("seconds")).put("version", info.optInt("version"))
+            .put("storyAt", story.timestamp)
+        db.atomic {
+            db.record(row)
+            db.put("out/" + index(row.timestamp), JSONObject().put("time", row.timestamp).put("peer", peer))
+        }
+        updatePeer(peer)
+        if (selected == peer) updatePage()
+        task { drain() }
+        true
+    }
+
+    fun storyViewReceiptsAllowed(): Boolean = !cached && !revoked && !closed && !ghost && reads.value
+
+    fun reportPrivateStoryView(id: CoreMessageId) = task {
+        val peer = id.chatId.remoteId
+        if (!id.remoteId.startsWith("story/") || id.chatId.accountId != account || cached || revoked || ghost ||
+            !reads.value || db.restricted(peer) || keys.pending(peer) != null) return@task
+        val story = db.story(peer, id.remoteId) ?: return@task
+        if (story.data.optLong("deadline") <= System.currentTimeMillis() || story.data.optBoolean("viewReported")) return@task
+        db.atomic {
+            queueReceipt(peer, true, listOf(story.timestamp), viewed = true)
+            db.put(storyKey(peer, story.id), story.data.put("viewReported", true))
+        }
+        drain()
+    }
+
+    private fun receivePrivateStory(envelope: Fields, time: Long, ack: Ack) {
+        if (envelope.numbers[1] !in listOf(1L, 3L, 6L) || envelope.isPni(19, 11) ||
+            envelope.isPni(20, 13) || envelope.aci(20, 13)?.let { it != keys.self } == true) {
+            ack.send()
+            return
+        }
+        val stored = try {
+            db.atomic {
+                val (peer, content) = crypto.decrypt(envelope) ?: return@atomic false
+                if (peer == keys.self || keys.pending(peer) != null) return@atomic false
+                val payload = content.blobs[9] ?: return@atomic false
+                privateStories.accept(peer, time, payload)
+            }
+        } catch (_: DuplicateMessageException) { false }
+        catch (_: org.signal.libsignal.metadata.ProtocolDuplicateMessageException) { false }
+        ack.send()
+        if (stored) privateStories.refresh()
+    }
+
     private fun receive(bytes: ByteArray, ack: Ack) {
         val envelope = Fields(bytes)
         val type = envelope.numbers[1]?.toInt()
         val time = envelope.numbers[5] ?: return
+        if (envelope.numbers[16] == 1L) {
+            receivePrivateStory(envelope, time, ack)
+            return
+        }
         // A PNI receipt can only advance an existing message, never create a conversation.
         if (type !in listOf(1, 3, 5, 6) || envelope.numbers[16] == 1L ||
             envelope.isPni(20, 13) || (type != 5 && envelope.isPni(19, 11))) {

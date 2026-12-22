@@ -208,7 +208,7 @@ internal fun SignalAttachments(inbox: SignalInbox, id: CoreMessageId, currentFil
 }
 
 @Composable
-private fun SignalPhoto(content: SignalContent, close: () -> Unit, navigate: (Int) -> Unit) {
+internal fun SignalPhoto(content: SignalContent, close: () -> Unit, navigate: (Int) -> Unit) {
     if (content.item.mime == "image/gif" && content.item.size <= 12 * 1024 * 1024) {
         val drawable by produceState<android.graphics.drawable.Drawable?>(null, content) {
             value = withContext(Dispatchers.IO) { runCatching {
@@ -235,7 +235,7 @@ private fun SignalPhoto(content: SignalContent, close: () -> Unit, navigate: (In
 }
 
 @Composable
-private fun SignalVideo(content: SignalContent, close: () -> Unit, once: Boolean, navigate: (Int) -> Unit) {
+internal fun SignalVideo(content: SignalContent, close: () -> Unit, once: Boolean, navigate: (Int) -> Unit) {
     var ratio by remember { mutableFloatStateOf(16f / 9) }
     var failure by remember { mutableStateOf(false) }
     val player = remember { MediaPlayer() }

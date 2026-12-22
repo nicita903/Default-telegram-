@@ -57,7 +57,7 @@ import kotlin.math.roundToInt
 
 @Composable
 fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: () -> Unit = {},
-    listState: LazyListState = rememberLazyListState(), spatialPull: PullSearchState? = null, onNewChat: (() -> Unit)? = null) {
+    listState: LazyListState = rememberLazyListState(), spatialPull: PullSearchState? = null) {
     val chats by viewModel.filteredChats.collectAsStateWithLifecycle()
     val status by viewModel.status.collectAsStateWithLifecycle()
     val filter by viewModel.selectedFilter.collectAsStateWithLifecycle()
@@ -71,7 +71,17 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
     val density = androidx.compose.ui.platform.LocalDensity.current
     val strength = VectorMotionSpec.strength(appearance)
     val signal = signalListings()
-    var source by remember(signal != null) { mutableStateOf(AccountFilter.All) }
+    val source = if (signal != null) LocalProviderFilter.current else AccountFilter.All
+    val slide = remember { androidx.compose.animation.core.Animatable(0f) }
+    var previousSource by remember { mutableStateOf(source) }
+    LaunchedEffect(source, strength) {
+        if (source != previousSource) {
+            val direction = if (source.ordinal > previousSource.ordinal) 1f else -1f
+            previousSource = source
+            slide.snapTo(direction * strength)
+            slide.animateTo(0f, VectorMotionSpec.transition(appearance))
+        }
+    }
     val orderedChats = remember(chats, signal, source, filter) { directoryRows(chats, signal.orEmpty(), source, filter) }
     val telegram = source != AccountFilter.Signal
     val pinnedCount = orderedChats.indexOfFirst { !it.pinned }.let { if (it == -1) orderedChats.size else it }
@@ -99,25 +109,6 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             })
         }
 
-        if (signal != null) Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AccountFilter.entries.forEach { option ->
-                androidx.compose.material3.TextButton(onClick = {
-                    source = option
-                    if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                }) { Text(option.name, color = if (option == source) colors.accent else colors.secondary,
-                    fontWeight = if (option == source) FontWeight.Bold else FontWeight.Normal) }
-            }
-            if (onNewChat != null) {
-                Spacer(Modifier.weight(1f))
-                DefaultIconControl(MaterialSymbols.Add, "New chat", {
-                    if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.ContextClick)
-                    onNewChat()
-                })
-            }
-        }
-        Text("${orderedChats.size} conversations", style = MaterialTheme.typography.labelSmall, color = colors.secondary,
-            modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 2.dp, bottom = 5.dp))
-
         if (telegram) status.error?.let { DefaultAction(it, viewModel::moreChats, Modifier.padding(horizontal = 20.dp)) }
         if (orderedChats.isEmpty() && !telegram) EmptyState("No conversations", "No Signal conversations in this folder.")
         if (orderedChats.isEmpty() && telegram) {
@@ -128,7 +119,7 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             .semantics { customActions = listOf(CustomAccessibilityAction("Open Chat Search") { onSearch(); true }) }) {
         if (spatialPull == null && showingPull) Icon(MaterialSymbols.Search, "Release to search", Modifier.align(Alignment.TopCenter).padding(top = 8.dp).size(22.dp)
             .graphicsLayer { alpha = (pull.distance / with(density) { appearance.pullDistance.dp.toPx() }).coerceIn(0f, 1f) }, tint = colors.accent)
-        LazyColumn(Modifier.fillMaxSize().then(if (spatialPull == null) Modifier.graphicsLayer {
+        LazyColumn(Modifier.fillMaxSize().graphicsLayer { translationX = 14.dp.toPx() * slide.value }.then(if (spatialPull == null) Modifier.graphicsLayer {
             translationY = if (pull.distance > 0) pull.distance * .45f * strength else offset.value
         } else Modifier).drawBehind {
             val extent = pinnedExtent.value

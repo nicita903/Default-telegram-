@@ -66,6 +66,29 @@ internal class TelegramStories @Inject constructor(private val account: ProfileR
             }
         }
     }
+    internal fun activeStories() = kotlinx.coroutines.flow.channelFlow {
+        val loaded = linkedMapOf<Long, List<com.vector.messenger.telegram.ContactStoryRef>>()
+        launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            client.updates.collect { event ->
+                val active = event.optJSONObject("active_stories") ?: return@collect
+                val chat = active.optLong("story_poster_chat_id")
+                if (chat == 0L) return@collect
+                val items = active.optJSONArray("stories")
+                val entries = (0 until (items?.length() ?: 0)).mapNotNull { index ->
+                    val item = items?.optJSONObject(index) ?: return@mapNotNull null
+                    val id = item.optInt("story_id")
+                    if (id <= 0) null else com.vector.messenger.telegram.ContactStoryRef(id, item.optLong("date"))
+                }
+                if (entries.isEmpty() || active.optLong("order") == 0L) loaded.remove(chat)
+                else loaded[chat] = entries
+                send(loaded.toMap())
+            }
+        }
+        try { client.loadActiveStories() }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: StoryFailure) { /* Updates can still arrive for a previously loaded list. */ }
+    }
+
     private fun publishRecords() { mutable.update { it.copy(posts = records.values.filter { post -> post.posted && !post.pending }.sortedWith(compareByDescending<TelegramPost> { it.date }.thenByDescending { it.id }), files = files.toMap()) } }
     private fun apply(post: TelegramPost) {
         if (post.chat != state.value.chat) return

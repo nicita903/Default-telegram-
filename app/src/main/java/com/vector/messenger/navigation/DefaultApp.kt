@@ -1,6 +1,11 @@
 package com.vector.messenger.navigation
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
+import com.vector.messenger.signal.AccountFilter
+import com.vector.messenger.signal.signalListings
+import com.vector.messenger.signal.signalStoryPublishingAvailable
+import com.vector.messenger.signal.SignalStoryComposer
 import androidx.compose.animation.*
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.graphicsLayer
@@ -143,9 +148,23 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         }
     }
     val appearance = LocalAppearance.current
-    var newSignalChat by rememberSaveable { mutableStateOf(false) }
-    fun openSearch(fromPull: Boolean = false, newChat: Boolean = false) {
-        newSignalChat = newChat
+    var storyHub by remember { mutableStateOf(false) }
+    val uiPreferences = LocalContext.current.getSharedPreferences("default_navigation", 0)
+    var provider by remember(uiPreferences) {
+        mutableStateOf(AccountFilter.entries.firstOrNull { it.name == uiPreferences.getString("chat_provider", null) }
+            ?: AccountFilter.All)
+    }
+    val hasSignal = signalListings() != null
+    val canPublishSignal = signalStoryPublishingAvailable()
+    var storyAccountPicker by remember { mutableStateOf(false) }
+    var composeSignalStory by remember { mutableStateOf(false) }
+    fun openStoryEditor() {
+        if (profileModule == null) return
+        closeSearch()
+        openProfile()
+        profileNav.navigate(Routes.NewPost) { launchSingleTop = true }
+    }
+    fun openSearch(fromPull: Boolean = false) {
         if (!fromPull) searchPull.sharedIcon = false
         if (!searchOpen) search.query(SearchScope.Chats, "")
         searchMotion.armSearch()
@@ -162,6 +181,16 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
     val allChats by chats.chats.collectAsStateWithLifecycle()
     com.vector.messenger.telegram.SessionUiTimeline(allChats.isNotEmpty() && displayedModule == AppModule.Chats && !conversation)
     val chatStatus by chats.status.collectAsStateWithLifecycle()
+    val activeStories = defaultStoryEntries(allChats, chatStatus.session)
+    val canPublishTelegram = profileModule != null && chatStatus.live
+    val canPublish = canPublishTelegram || canPublishSignal
+    fun newStory() {
+        when {
+            canPublishTelegram && canPublishSignal -> storyAccountPicker = true
+            canPublishSignal -> composeSignalStory = true
+            canPublishTelegram -> openStoryEditor()
+        }
+    }
     val messageSelection by chats.selectionHeader.collectAsStateWithLifecycle()
     var directoryProfile by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
     var contactProfileChat by rememberSaveable(chatStatus.session) { mutableStateOf<Long?>(null) }
@@ -260,7 +289,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         if (nav.popBackStack()) avatarMotion.flight = returning
     }
     CompositionLocalProvider(LocalGestureExclusions provides exclusions, LocalAvatarMotion provides avatarMotion,
-        LocalHeaderAvatar provides headerAvatar) {
+        LocalHeaderAvatar provides headerAvatar, LocalProviderFilter provides provider) {
         val openGesture = if ((searchCoversScreen && !searchPull.tracking) || menu || (!menuMotion.dragging && menuMotion.visible)) Modifier else
             Modifier.vectorModuleGestures(gesture, modulePolicy, release, config = gestureConfig, haptics = appearance.haptics,
                 enabled = !searchOwnsInput && !settingsSearching, scopeKey = gestureScope, contentEnabled = !conversation,
@@ -331,7 +360,17 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             compactModuleSpacing = !settingsOpen && !profileOpen && displayedModule == AppModule.Chats,
                             selectionCount = messageSelection?.takeIf {conversation && !profileOpen && it.session==chatStatus.session && it.chatId==entry?.arguments?.getLong("chatId")}?.count ?: 0,
                             onExitSelection = {entry?.arguments?.getLong("chatId")?.let(chats::exitMessageSelection)},
-                            subtitleContent = if (conversation) ({ key(entry?.id, chatStatus.session) { ConversationHeaderStatus(subtitleSource) } }) else null,
+                            subtitleContent = when {
+                                conversation -> ({ key(entry?.id, chatStatus.session) { ConversationHeaderStatus(subtitleSource) } })
+                                hasSignal && !internalBack && !settingsOpen && !profileOpen &&
+                                    displayedModule == AppModule.Chats && !searchCoversScreen -> ({
+                                    ProviderCarousel(provider) { selected ->
+                                        provider = selected
+                                        uiPreferences.edit().putString("chat_provider", selected.name).apply()
+                                    }
+                                })
+                                else -> null
+                            },
                             avatarName = if (conversation) contact?.title else null,
                             avatarPhoto = if (conversation) contact?.photo else null,
                             avatarId = if (conversation) contact?.let { it.userId ?: it.id } ?: 0 else 0,
@@ -353,16 +392,10 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                 val chatsRoot = !internalBack && !conversation && displayedModule == AppModule.Chats
                                 if (chatsRoot && !searchCoversScreen &&
                                     !settingsOpen && !profileOpen) {
-                                    val privacy by preferences.ghostState.collectAsStateWithLifecycle()
-                                    if (privacy.authenticated) {
-                                        val active = privacy.globalEnabled == true
-                                        GhostShortcut(
-                                            active = active,
-                                            editable = privacy.initialized && !privacy.busy,
-                                            toggle = { preferences.ghostEnabled(!active) },
-                                            settings = { openSettings(SettingsRoutes.category("tg_ghost"), fromMenu = false) },
-                                        )
-                                    }
+                                    if (activeStories.isNotEmpty() || canPublish)
+                                        DefaultStoriesButton(activeStories.isNotEmpty()) {
+                                            if (activeStories.isNotEmpty()) storyHub = true else newStory()
+                                        }
                                 }
                                 if (profileOpen) {
                                     val editor = profileModule
@@ -404,6 +437,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                             },
                             titleModifier = Modifier.moduleGestureSurface(gesture, ModuleGestureSurface.Header).testTag("header_gesture_surface"),
                         )
+
                         com.vector.messenger.feature.audio.FloatingAudioPlayer { chatId ->
                             leaveProfileEditor {
                                 closeSearch()
@@ -453,7 +487,7 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                                     if (destination.first) ProfileNavigationHost(profileNav) { profileBack() }
                                     else VectorNavigationHost(module, controllers.getValue(module), chats, preferences,
                                         soundHost, listInset = if (chatHost && !overlayHeader) listTop else null, searchPull = searchPull, onDirectory = if (chatStatus.live) ({ id -> directoryProfile = id }) else null,
-                                        onNewChat = { openSearch(newChat = true) }, onSearch = { openSearch(searchPull.tracking) })
+                                        onSearch = { openSearch(searchPull.tracking) })
                                 }
                             }
                         }
@@ -510,6 +544,13 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
         }
     }
     }
+        if (storyHub) DefaultStoriesHub(activeStories, { storyHub = false },
+            if (canPublish) ({ storyHub = false; newStory() }) else null)
+        if (storyAccountPicker) DefaultDialog("Publish story from", { storyAccountPicker = false }) {
+            DefaultAction("Telegram", { storyAccountPicker = false; openStoryEditor() })
+            DefaultAction("Signal", { storyAccountPicker = false; composeSignalStory = true })
+        }
+        if (composeSignalStory) SignalStoryComposer { composeSignalStory = false }
         SearchOverlay(searchVisible, searchVisible && !menu && !floatingInterface,
             search, searchScope, { searchScopeName = it.name }, ::closeSearch,
             onOpen = ::startConversation,
@@ -523,7 +564,8 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                 startConversation(chat.id)
                 if (notice != null) scope.launch { snackbar.showSnackbar(notice) }
             },
-            modifier = Modifier.zIndex(-1f), spatial = searchMotion, pull = searchPull, newSignalChat = newSignalChat,
+            modifier = Modifier.zIndex(-1f), spatial = searchMotion, pull = searchPull,
+            onNewStory = if (canPublish) ::newStory else null,
             onMusic = {
                 closeSearch()
                 transientChats = false
@@ -578,7 +620,6 @@ private fun VectorNavigationHost(
     listInset: androidx.compose.ui.unit.Dp? = null,
     searchPull: PullSearchState? = null,
     onDirectory: ((Long) -> Unit)? = null,
-    onNewChat: (() -> Unit)? = null,
     onSearch: () -> Unit,
 ) {
     val appearance = LocalAppearance.current
@@ -602,7 +643,7 @@ private fun VectorNavigationHost(
                     SideEffect { lastTop = top }
                     Box(Modifier.fillMaxSize().padding(top = top)) {
                         val open: (Long) -> Unit = { id -> chats.open(id); nav.navigate(Routes.conversation(id)) { launchSingleTop = true } }
-                        if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch, spatialPull = searchPull, onNewChat = onNewChat)
+                        if (module == AppModule.Chats) ChatsScreen(chats, onSelect = open, onSearch = onSearch, spatialPull = searchPull)
                         else {
                             val allChats by chats.chats.collectAsStateWithLifecycle()
                             ContactsScreen(allChats.filter { it.isContact }, unified = true, onSelect = onDirectory ?: open)
