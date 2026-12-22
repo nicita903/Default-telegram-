@@ -99,23 +99,18 @@ internal fun DirectoryViewer(chat: Long, entries: List<ContactStoryRef>, selecte
                 catch (_: Exception) { unavailable = true }
             }
             val current = post
-            Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false,
-                decorFitsSystemWindows = false, securePolicy = capturePolicy(current?.protected != false))) {
-                Box(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding(), contentAlignment = Alignment.Center) {
-                    val file = current?.file
-                    if (current != null && file != null) {
-                        val loaded by remember(file) { stories.observeFile(file, requestPreview = true) }
-                            .collectAsStateWithLifecycle(file)
-                        PersonalStoryMedia(current, loaded.localPath, current.thumbnail?.localPath, controls,
-                            PaddingValues(12.dp), { controls = !controls }, close) { delta ->
-                            if (index + delta in entries.indices) select(index + delta) else close()
-                        }
-                        if (controls && current.caption.isNotBlank()) Text(current.caption, Modifier.align(Alignment.BottomCenter)
-                            .background(Color.Black.copy(alpha = .65f)).padding(16.dp), color = Color.White, maxLines = 4)
-                    } else Text(if (unavailable) "Unavailable or blocked by privacy settings" else "Loading…", color = Color.White)
-                    if (controls) DefaultIconControl(MaterialSymbols.Close, "Close viewer", close,
-                        Modifier.align(Alignment.TopEnd).padding(10.dp))
-                }
+            StoryViewerWindow(close, capturePolicy(current?.protected != false), controls, page = index, count = entries.size) {
+                val file = current?.file
+                if (current != null && file != null) {
+                    val loaded by remember(file) { stories.observeFile(file, requestPreview = true) }
+                        .collectAsStateWithLifecycle(file)
+                    PersonalStoryMedia(current, loaded.localPath, current.thumbnail?.localPath, controls,
+                        PaddingValues(12.dp), { controls = !controls }, close) { delta ->
+                        if (index + delta in entries.indices) select(index + delta) else close()
+                    }
+                    if (controls && current.caption.isNotBlank()) Text(current.caption, Modifier.align(Alignment.BottomCenter)
+                        .background(Color.Black.copy(alpha = .65f)).padding(16.dp), color = Color.White, maxLines = 4)
+                } else Text(if (unavailable) "Unavailable or blocked by privacy settings" else "Loading…", color = Color.White)
             }
         }
     }

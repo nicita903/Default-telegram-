@@ -37,33 +37,29 @@ internal fun SearchWorkspace(
     viewModel: SearchViewModel, term: String, category: GlobalCategory, listState: LazyListState,
     enabled: Boolean, onOpen: (Long) -> Unit, onMusic: () -> Unit, onDiscovered: (Chat) -> Unit,
     onMessage: (Chat, Long) -> Unit,
-    provider: AccountFilter, entries: List<SignalListing>, dismiss: () -> Unit,
+    provider: AccountFilter, entries: List<SignalListing>, dismiss: () -> Unit, newConversation: Boolean = false, signalAvailable: Boolean = false,
 ) {
     val signal = remember(entries, provider, category, term) {
         if (provider == AccountFilter.Telegram || !category.accepts(ChatKind.Contact)) emptyList()
         else entries.filter { it.matchesSignal(term) }
     }
-    if (provider == AccountFilter.Signal) {
+    if (newConversation && term.isBlank()) {
+        val telegram by viewModel.chats.collectAsStateWithLifecycle()
         val contacts = remember(signal) { signal.signalContacts() }
-        LaunchedEffect(term) { listState.scrollToItem(0) }
         LazyColumn(Modifier.fillMaxSize().testTag("search_results"), state = listState,
             contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp)) {
-            if (term.isBlank()) item {
-                Text("New conversation", style = MaterialTheme.typography.titleLarge, color = DefaultDesign.colors.text)
-            }
-            item { key(term) { SignalSearchAction(term, enabled, dismiss) } }
-            if (contacts.isNotEmpty()) item { SearchCaption("Signal contacts · ${contacts.size}") }
-            items(contacts, key = { "person/" + it.key }) { entry ->
+            if (signalAvailable) item { SignalSearchAction("", enabled, dismiss) }
+            if (contacts.isNotEmpty()) item { SearchCaption("Signal contacts") }
+            items(contacts, key = { it.key }) { entry ->
                 com.vector.messenger.feature.SignalContactRow(entry, Modifier.animateItem()) {
-                    if (enabled) {
-                        dismiss()
-                        openSignal(entry)
-                    }
+                    if (enabled) { dismiss(); openSignal(entry) }
                 }
             }
-            if (term.isNotBlank()) signalRows(signal.filterNot { it.contact }, dismiss)
-            if (contacts.isEmpty() && term.isBlank()) item { SearchCaption("No Signal contacts saved yet") }
-            else if (signal.isEmpty()) item { SearchCaption("No local Signal matches") }
+            val telegramContacts = telegram.filter { it.isContact }
+            if (telegramContacts.isNotEmpty()) item { SearchCaption("Telegram contacts") }
+            items(telegramContacts, key = { "contact/${it.id}" }) { contact ->
+                Text(contact.title, Modifier.fillMaxWidth().clickable(enabled = enabled) { onOpen(contact.id) }.padding(14.dp), color = DefaultDesign.colors.text)
+            }
         }
         return
     }
@@ -100,7 +96,7 @@ internal fun SearchWorkspace(
         return
     }
     key(status.session, term, category) {
-        GlobalResults(viewModel, term, category, listState, enabled, onOpen, onMusic, onDiscovered, onMessage, signal, dismiss)
+        GlobalResults(viewModel, term, category, listState, enabled, onOpen, onMusic, onDiscovered, onMessage, signal, dismiss, signalAvailable)
     }
 }
 
@@ -109,7 +105,7 @@ private fun GlobalResults(
     vm: SearchViewModel, term: String, category: GlobalCategory, listState: LazyListState,
     enabled: Boolean, onOpen: (Long) -> Unit, onMusic: () -> Unit, onDiscovered: (Chat) -> Unit,
     onMessage: (Chat, Long) -> Unit,
-    signal: List<SignalListing>, dismiss: () -> Unit,
+    signal: List<SignalListing>, dismiss: () -> Unit, signalAvailable: Boolean,
 ) {
     val chats by vm.chats.collectAsStateWithLifecycle()
     val messages by vm.messages.collectAsStateWithLifecycle()
@@ -239,6 +235,9 @@ private fun GlobalResults(
     LazyColumn(Modifier.fillMaxSize().testTag("search_results"), state = listState,
         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (signalAvailable && category.accepts(ChatKind.Contact)) item(key = "signal_lookup") {
+            key(term) { SignalSearchAction(term, enabled, dismiss) }
+        }
         signalRows(signal, dismiss)
         if (matchingChats.isNotEmpty() || extraPeople.isNotEmpty()) item { SearchCaption(if (category == GlobalCategory.All) "People, groups and channels" else category.name) }
         items(matchingChats, key = { "chat:${it.id}" }) { chat ->

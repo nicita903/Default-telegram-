@@ -95,6 +95,20 @@ internal class SignalCrypto(val db: SignalJournal, val keys: SignalSessions) {
         }
     }
 
+    fun storyPackets(peer: String, body: ByteArray,
+        certificate: org.signal.libsignal.metadata.certificate.SenderCertificate): List<SingleOutboundSealedSenderMessage> = db.atomic {
+        check(keys.pending(peer) == null && peer != keys.self)
+        check(certificate.senderUuid == keys.self && certificate.senderDeviceId == keys.local.deviceId &&
+            certificate.senderE164.isEmpty)
+        validator.validate(certificate, System.currentTimeMillis())
+        val sealed = SealedSessionCipher(keys, UUID.fromString(keys.self), null, keys.local.deviceId)
+        devices(peer).map { id ->
+            val address = SignalProtocolAddress(peer, id)
+            val session = SessionCipher(keys, keys.local, address)
+            SingleOutboundMessage(id, session.remoteRegistrationId, sealed.encrypt(address, certificate, body))
+        }.also { check(it.isNotEmpty()) }
+    }
+
     fun packets(peer: String, plaintext: ByteArray, outbox: String?): List<Packet> = db.atomic {
         check(keys.pending(peer) == null)
         val saved = outbox?.let { db.json(it) }

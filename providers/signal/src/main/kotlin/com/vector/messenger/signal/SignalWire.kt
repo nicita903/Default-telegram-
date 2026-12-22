@@ -73,6 +73,40 @@ internal object SignalWire {
         return Fields(bytes.copyOf(end))
     }
 
+    fun privateStory(text: String, file: SignalFile?, profileKey: ByteArray, replies: Boolean) = content(9) {
+        require(profileKey.size == 32)
+        writeByteArray(1, profileKey)
+        if (file != null) {
+            require(!file.local && (file.photo || file.video))
+            writeByteArray(3, file.pointer)
+        } else {
+            require(text.isNotBlank())
+            writeByteArray(4, encode {
+                writeString(1, text)
+                writeUInt32(2, 1)
+                writeUInt32(3, 0xFFFFFFFF.toInt())
+                writeUInt32(7, 0xFF30354D.toInt())
+            })
+        }
+        writeBool(5, replies)
+    }
+
+    fun privateStoryReaction(at: Long, story: SignalRow, emoji: String) = content(1) {
+        val author = ServiceId.Aci.parseFromString(story.peer).toServiceIdBinary()
+        writeUInt64(7, at)
+        writeByteArray(21, encode {
+            writeString(1, story.peer)
+            writeUInt64(2, story.timestamp)
+            writeByteArray(3, author)
+        })
+        writeByteArray(16, encode {
+            writeString(1, emoji)
+            writeString(4, story.peer)
+            writeUInt64(5, story.timestamp)
+            writeByteArray(6, author)
+        })
+    }
+
     fun syncRequest(type: Int) = content(2) {
         require(type == 1 || type == 3)
         writeByteArray(4, encode { writeUInt32(1, type) })
@@ -113,7 +147,7 @@ internal object SignalWire {
 
     fun message(timestamp: Long, text: String, reply: SignalRow?, self: String,
                 seconds: Int = 0, version: Int = 0, files: List<SignalFile> = emptyList(),
-                once: Boolean = false) = content(1) {
+                once: Boolean = false, story: SignalRow? = null) = content(1) {
         for (file in files) {
             require(!file.local)
             writeByteArray(2, file.pointer)
@@ -127,6 +161,11 @@ internal object SignalWire {
         if (version > 0) writeUInt32(23, version)
         writeString(1, text)
         writeUInt64(7, timestamp)
+        if (story != null) writeByteArray(21, encode {
+            writeString(1, story.peer)
+            writeUInt64(2, story.timestamp)
+            writeByteArray(3, ServiceId.Aci.parseFromString(story.peer).toServiceIdBinary())
+        })
         if (reply != null) writeByteArray(8, encode {
             val author = if (reply.outgoing) self else reply.peer
             writeUInt64(1, reply.revision)

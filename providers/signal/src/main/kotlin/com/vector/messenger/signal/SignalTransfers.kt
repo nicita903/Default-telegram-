@@ -97,6 +97,21 @@ class SignalTransfers internal constructor(
         }
     }
 
+    internal suspend fun uploadStory(source: SignalSource): SignalFile {
+        val root = checkNotNull(db.mediaRoot)
+        val connection = checkNotNull(socket())
+        return withContext(io) {
+            val job = currentCoroutineContext().job
+            val temp = File.createTempFile("stage-", ".enc", root)
+            try {
+                val file = SignalFile.stage(source, temp) { job.ensureActive() }
+                require(file.photo || file.video)
+                val form = AuthMessagesService(connection).getUploadForm(temp.length()).get(30, TimeUnit.SECONDS).value()
+                cdn.upload(form, temp, file) { job.ensureActive() }
+            } finally { temp.delete() }
+        }
+    }
+
     internal fun upload(row: SignalRow) {
         val key = row.files.first { it.local }.id
         transfer(key, row.key, { cancelled ->
@@ -131,14 +146,21 @@ class SignalTransfers internal constructor(
 
     private fun find(id: CoreMessageId, key: String): Pair<SignalRow, SignalFile>? {
         if (!scope.isActive || id.chatId.accountId != owner.account || db.blocked(id.chatId.remoteId)) return null
-        val row = db.row(id.chatId.remoteId, id.remoteId) ?: return null
+        val row = if (id.remoteId.startsWith("story/")) {
+            if (db.restricted(id.chatId.remoteId)) return null
+            db.story(id.chatId.remoteId, id.remoteId)
+        } else db.row(id.chatId.remoteId, id.remoteId)
+        if (row == null) return null
         if (row.opened || row.data.optLong("deadline", Long.MAX_VALUE) <= System.currentTimeMillis()) return null
         return row to (row.files.firstOrNull { it.id == key } ?: return null)
     }
 
+    private fun localFile(id: CoreMessageId, row: SignalRow, item: SignalFile) =
+        if (id.remoteId.startsWith("story/")) db.storyMedia(row, item) else db.mediaFile(row, item)
+
     suspend fun available(id: CoreMessageId, key: String): Boolean = withContext(queue) {
         val (row, item) = find(id, key) ?: return@withContext false
-        db.mediaFile(row, item).isFile
+        localFile(id, row, item).isFile
     }
 
     private val failures = MutableStateFlow<Set<String>>(emptySet())
@@ -146,7 +168,7 @@ class SignalTransfers internal constructor(
     fun download(id: CoreMessageId, key: String) {
         scope.launch {
             val (row, item) = find(id, key) ?: return@launch
-            val file = db.mediaFile(row, item)
+            val file = localFile(id, row, item)
             if (item.local || file.exists() || owner.cached) return@launch
             failures.update { it - key }
             transfer(key, onFailure = { cancelled ->
@@ -169,7 +191,7 @@ class SignalTransfers internal constructor(
     suspend fun open(id: CoreMessageId, key: String, consumeOnce: Boolean = false): SignalContent? = withContext(queue) {
         val (row, item) = find(id, key) ?: return@withContext null
         if (row.once != consumeOnce || (row.once && (row.outgoing || owner.cached))) return@withContext null
-        var file = db.mediaFile(row, item)
+        var file = localFile(id, row, item)
         if (!file.isFile) return@withContext null
         if (row.once) {
             val held = File(file.parentFile, "once-" + file.name)

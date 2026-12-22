@@ -86,6 +86,9 @@ internal class TdlibStoryClient @Inject constructor(private val manager: TdlibCl
         if (me.optLong("id") != account) throw StoryFailure("The active Telegram account changed.")
         return call(request("createPrivateChat", "user_id" to account, "force" to false)).getLong("id")
     }
+    suspend fun loadActiveStories() = call(request("loadActiveStories",
+        "story_list" to request("storyListMain")))
+
     suspend fun list(chat: Long, from: Int) = call(request("getChatPostedToChatPageStories", "chat_id" to chat, "from_story_id" to from, "limit" to 30))
     suspend fun get(chat: Long, id: Int) = call(request("getStory", "story_poster_chat_id" to chat, "story_id" to id, "only_local" to false))
     suspend fun download(id: Int) = call(request("downloadFile", "file_id" to id, "priority" to 1, "offset" to 0, "limit" to 0, "synchronous" to false))
