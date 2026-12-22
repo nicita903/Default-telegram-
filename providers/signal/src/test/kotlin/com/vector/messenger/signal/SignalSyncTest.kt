@@ -81,6 +81,20 @@ class SignalSyncTest {
         assertNull(db[peerKey(peer)])
     }
 
+    @Test fun sharedLinksRequireAcceptedPersistentContentInTheSameConversation() {
+        fun message() = SignalRow(peer, 100L, false, "See HTTPS://example.org/test", null)
+        assertTrue(message().canListLink(peer))
+        assertFalse(message().canListLink(self))
+        assertFalse(SignalRow(peer, 101L, true, "https://example.org", null).canListLink(peer))
+        assertFalse(SignalRow(peer, 102L, false, "http information", null).canListLink(peer))
+        for ((key, value) in listOf("once" to true, "seconds" to 30, "deadline" to Long.MAX_VALUE,
+            "status" to SignalStatus.Failed.name)) {
+            val row = message()
+            row.data.put(key, value)
+            assertFalse(key, SignalRow(row.data).canListLink(peer))
+        }
+    }
+
     @Test fun localBlockAndRequestRestrictSending() {
         db.put(peerKey(peer), db.info(peer).put("request", true))
         assertTrue(db.restricted(peer))

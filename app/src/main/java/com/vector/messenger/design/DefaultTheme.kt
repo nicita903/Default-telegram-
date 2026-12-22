@@ -254,17 +254,7 @@ fun DefaultTheme(content: @Composable () -> Unit) {
         MaterialTheme(colorScheme = scheme, typography = typography, shapes = AuroraShapes) {
             GraphicsBudgetHost(enableSampling = appearance.glassBlur > 0) {
             FloatingBackdropHost {
-            val auroraActivity = remember { AuroraActivity() }
-            val background = appearance.canvasBackground(effectiveTheme)
-            val showAurora = !colors.isWhite || background == AppBackground.Aurora
-            val interactiveAurora = showAurora && background == AppBackground.Default &&
-                !appearance.reducedMotion && appearance.intensity > 0 && !useLightweightEffects()
-            Box(Modifier.fillMaxSize().designCanvas().then(if (interactiveAurora) Modifier.trackAuroraInput(auroraActivity) else Modifier)) {
-                if (showAurora && background in listOf(AppBackground.Default, AppBackground.Aurora)) {
-                    AuroraField(Modifier.matchParentSize(), static = background == AppBackground.Aurora, activity = auroraActivity)
-                }
-                content()
-            }
+                DefaultCanvas(content)
             }
             }
         }
@@ -331,3 +321,21 @@ private fun appTypography(face: TypefaceChoice): Typography {
 }
 private val AuroraShapes = Shapes(extraSmall = RoundedCornerShape(10.dp), small = RoundedCornerShape(16.dp),
     medium = RoundedCornerShape(20.dp), large = RoundedCornerShape(24.dp), extraLarge = RoundedCornerShape(28.dp))
+
+@Composable
+internal fun DefaultCanvas(content: @Composable () -> Unit) {
+    val appearance = LocalAppearance.current
+    val effectiveTheme = appearance.theme.resolve(isSystemInDarkTheme())
+    val colors = DefaultDesign.colors
+    val auroraActivity = remember { AuroraActivity() }
+    val background = appearance.canvasBackground(effectiveTheme)
+    val showAurora = !colors.isWhite || background == AppBackground.Aurora
+    val interactiveAurora = showAurora && background == AppBackground.Default &&
+        !appearance.reducedMotion && appearance.intensity > 0 && !useLightweightEffects()
+    Box(Modifier.fillMaxSize().designCanvas().then(if (interactiveAurora) Modifier.trackAuroraInput(auroraActivity) else Modifier)) {
+        if (showAurora && background in listOf(AppBackground.Default, AppBackground.Aurora)) {
+            AuroraField(Modifier.matchParentSize(), static = background == AppBackground.Aurora, activity = auroraActivity)
+        }
+        content()
+    }
+}

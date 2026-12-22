@@ -1,6 +1,8 @@
 package com.vector.messenger.signal
 
 import android.graphics.Bitmap
+import com.vector.messenger.feature.audio.AudioControls
+import com.vector.messenger.feature.audio.AudioPhase
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.drawable.AnimatedImageDrawable
@@ -77,7 +79,8 @@ private fun SignalContent.image(limit: Int): Bitmap? {
 }
 
 @Composable
-internal fun SignalAttachments(inbox: SignalInbox, id: CoreMessageId, currentFiles: List<SignalFile>, once: Boolean, timed: Boolean) {
+internal fun SignalAttachments(inbox: SignalInbox, id: CoreMessageId, currentFiles: List<SignalFile>, once: Boolean, timed: Boolean,
+    statusOverlay: (@Composable () -> Unit)? = null) {
     val transfers = inbox.transfers
     val revision by transfers.updates.collectAsStateWithLifecycle()
     val progress by transfers.progress.collectAsStateWithLifecycle()
@@ -117,31 +120,37 @@ internal fun SignalAttachments(inbox: SignalInbox, id: CoreMessageId, currentFil
                     runCatching { transfers.open(id, file.id)?.use { it.image(512) } }.getOrNull()
                 }
             }
-            Surface(Modifier.padding(horizontal = 10.dp, vertical = 2.dp).widthIn(max = 288.dp),
-                shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-                Column(Modifier.padding(8.dp)) {
-                    preview?.let { bitmap ->
-                        Image(bitmap.asImageBitmap(), file.name, Modifier.fillMaxWidth().heightIn(max = 340.dp)
-                            .aspectRatio(bitmap.width.toFloat() / bitmap.height).clip(MaterialTheme.shapes.medium)
-                            .clickable { viewer = index }, contentScale = ContentScale.Fit)
-                    }
-                    Text(if (once) "View once" else file.name, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                    Text(fileSize(file.size), style = MaterialTheme.typography.labelSmall)
-                    if (percent != null) {
-                        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-                        TextButton(onClick = { transfers.cancel(file.id) }) { Text("Cancel · $percent%") }
-                    } else Row {
-                        if (!ready && !inbox.cached) TextButton(onClick = { transfers.download(id, file.id) }) {
-                            Text(if (file.id in failed) "Retry download" else "Download")
-                        }
-                        if (ready && visual && !(once && inbox.cached)) TextButton(onClick = { if (once) held = files; viewer = index }) {
-                            Text(if (once) "Open once" else if (file.video) "Play" else "View")
-                        }
-                        if (ready && !once && !timed) TextButton(onClick = { exporting = file; save.launch(file.name) }) {
-                            Text("Save a copy")
-                        }
-                    }
-                    if (file.id in failed) Text("Transfer or verification failed", color = MaterialTheme.colorScheme.error)
+            val audio = file.mime.startsWith("audio/") && !once
+            val playable = visual || audio
+            val canSave = ready && !once && !timed
+            val failure = file.id in failed
+            val label = when {
+                percent != null -> "Cancel · $percent%"
+                !ready && inbox.cached -> "Unavailable offline"
+                !ready -> if (failure) "Download failed · Retry" else "Download"
+                once && inbox.cached -> "Unavailable offline"
+                once -> "Open once"
+                playable -> if (file.photo) "View" else "Play"
+                canSave -> "Save a copy"
+                else -> "Downloaded · Restricted"
+            }
+            val tap: (() -> Unit)? = when {
+                percent != null -> ({ transfers.cancel(file.id) })
+                !ready && !inbox.cached -> ({ transfers.download(id, file.id) })
+                ready && playable && !(once && inbox.cached) -> ({ if (once) held = files; viewer = index })
+                canSave -> ({ exporting = file; save.launch(file.name) })
+                else -> null
+            }
+            val bitmap = preview.takeIf { ready && !once }
+            if (bitmap != null) {
+                ConversationMediaTile(bitmap.width, bitmap.height, bitmap, file.name, file.video, null,
+                    { viewer = index }, statusOverlay)
+            } else {
+                Column(Modifier.widthIn(min = 175.dp, max = 260.dp).padding(if (visual) 8.dp else 0.dp)) {
+                    val format = remember(file.id) { DocumentFormat.of(file.name, file.mime) }
+                    DocumentRow(if (once) "View once" else file.name, format.label, file.size, label, percent,
+                        true, failure, tap) { DocumentBadge(format) }
+                    statusOverlay?.invoke()
                 }
             }
         }
@@ -149,7 +158,7 @@ internal fun SignalAttachments(inbox: SignalInbox, id: CoreMessageId, currentFil
     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
     if (viewer in files.indices) {
         val close = { viewer = -1; held = emptyList<SignalFile>() }
-        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        MediaViewerWindow(close, SecureFlagPolicy.SecureOn) {
             LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_STOP) { close() }
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 key(viewer) {
@@ -173,11 +182,26 @@ internal fun SignalAttachments(inbox: SignalInbox, id: CoreMessageId, currentFil
                                 if (next in files.indices && files[next].id in available && (files[next].photo || files[next].video)) viewer = next
                             }
                         }
-                        if (file.video) SignalVideo(source, close, once, navigate)
-                        else SignalPhoto(source, close, navigate)
+                        when {
+                            file.mime.startsWith("audio/") && !once -> SignalAudio(source)
+                            file.video -> SignalVideo(source, close, once, navigate)
+                            else -> SignalPhoto(source, close, navigate)
+                        }
                     } ?: CircularProgressIndicator()
                 }
-                TextButton(onClick = close, modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding()) { Text("Close", color = Color.White) }
+            }
+            val active = files[viewer]
+            val allowSave = !once && !timed
+            var menu by remember(active.id) { mutableStateOf(false) }
+            MediaViewerHeader(if (once) "View once" else active.name,
+                "${viewer + 1} / ${files.size} · ${fileSize(active.size)}", 1f, close,
+                if (allowSave) ({ menu = true }) else null)
+            if (allowSave) DefaultActionOverlay(menu, "Media actions", { menu = false }) {
+                com.vector.messenger.feature.MenuAction("Save a copy", VectorIcons.Download) {
+                    menu = false
+                    exporting = active
+                    save.launch(active.name)
+                }
             }
         }
     }
@@ -271,5 +295,51 @@ internal fun SignalMediaLibrary(chat: CoreChatId?) {
                 TextButton(onClick = { show = false }) { Text("Close") }
             }
         }
+    }
+}
+
+@Composable
+private fun SignalAudio(content: SignalContent) {
+    val player = remember(content) { MediaPlayer() }
+    var phase by remember { mutableStateOf(AudioPhase.Loading) }
+    var position by remember { mutableLongStateOf(0L) }
+    var duration by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(player) {
+        val source = VideoSource(content)
+        try {
+            player.setOnPreparedListener {
+                duration = it.duration.toLong().coerceAtLeast(0L)
+                it.start()
+                phase = AudioPhase.Playing
+            }
+            player.setOnCompletionListener { phase = AudioPhase.Complete; position = duration }
+            player.setOnErrorListener { _, _, _ -> phase = AudioPhase.Failed; true }
+            try {
+                withContext(Dispatchers.IO) { player.setDataSource(source) }
+                player.prepareAsync()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) { phase = AudioPhase.Failed }
+            while (isActive) {
+                if (phase == AudioPhase.Playing) position = player.currentPosition.toLong()
+                delay(250)
+            }
+        } finally {
+            player.release()
+            source.close()
+        }
+    }
+    Box(Modifier.padding(24.dp)) {
+        AudioControls(phase, phase != AudioPhase.Loading && phase != AudioPhase.Failed, {
+            if (phase == AudioPhase.Playing) {
+                player.pause()
+                phase = AudioPhase.Paused
+            } else {
+                player.start()
+                phase = AudioPhase.Playing
+            }
+        }, emptyList(), position, duration, if (duration > 0 && phase != AudioPhase.Failed) ({ fraction ->
+            position = (duration * fraction).toLong()
+            player.seekTo(position.toInt())
+        }) else null, error = if (phase == AudioPhase.Failed) "Audio playback unavailable" else null)
     }
 }

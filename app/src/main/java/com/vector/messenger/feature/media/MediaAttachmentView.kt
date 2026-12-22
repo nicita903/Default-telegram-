@@ -53,24 +53,10 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
         value = preview?.path?.let { MediaImages.load(it, if (albumTile == null) 512 else 320, state.session) }
     }
     if (item.media.kind in listOf(MediaKind.Photo, MediaKind.Video)) {
-        val maxHeight = (LocalConfiguration.current.screenHeightDp * .55f).coerceIn(160f, 400f)
-        val corners = when (LocalAppearance.current.bubbleCorners) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }
         val transfer = file ?: item.media.file.copy(path = null)
         Column {
-        BoxWithConstraints(Modifier.widthIn(max = MessageBubbleMetrics.mediaMaxWidth)) {
-            val fitted = fitConversationMedia(item.media.width, item.media.height, maxWidth.value, maxHeight)
-            Box((albumTile ?: Modifier.size(fitted.width.dp, fitted.height.dp)).clip(RoundedCornerShape(corners)).background(DefaultDesign.colors.raised)
-                .then(if (albumTile != null) Modifier else Modifier.clickable(
-                    onClickLabel = if (item.media.kind == MediaKind.Video) "Play video" else "View photo", onClick = onOpen)),
-                contentAlignment = Alignment.Center) {
-                image?.let { Image(it.bitmap.asImageBitmap(), item.media.name, Modifier.fillMaxSize(), contentScale = if (albumTile == null) ContentScale.Fit else ContentScale.Crop) }
-                if (item.media.kind == MediaKind.Video) {
-                    DesignIcon(VectorIcons.Play, "Play video", Modifier.size(40.dp).background(Color.Black.copy(alpha = .4f), androidx.compose.foundation.shape.CircleShape).padding(10.dp), tint = Color.White)
-                    Text("${item.media.duration / 60}:${(item.media.duration % 60).toString().padStart(2, '0')}", Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = .5f), RoundedCornerShape(4.dp)).padding(4.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
-                } else if (image == null) Text("Photo · tap to view", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall)
-                if (statusOverlay != null) Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 2.dp)) {
-                    MediaOverlayPalette { statusOverlay() }
-                }
+            ConversationMediaTile(item.media.width, item.media.height, image?.bitmap, item.media.name,
+                item.media.kind == MediaKind.Video, item.media.duration.toInt(), onOpen, statusOverlay, albumTile) {
                 if (delivery == Delivery.Sending || delivery == Delivery.Failed) {
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Color.Black.copy(alpha = .72f)).padding(6.dp)) {
                         if (delivery == Delivery.Sending) {
@@ -95,7 +81,6 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
                     LinearProgressIndicator(progress = { file.progress }, Modifier.align(Alignment.BottomCenter).fillMaxWidth(), color = DefaultDesign.colors.accent)
                 }
             }
-        }
         }
         return
     }
@@ -124,3 +109,28 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
 }
 
 
+
+@Composable
+internal fun ConversationMediaTile(width: Int, height: Int, bitmap: android.graphics.Bitmap?, name: String,
+    video: Boolean, duration: Int?, onOpen: () -> Unit, statusOverlay: (@Composable () -> Unit)? = null,
+    albumTile: Modifier? = null, controls: @Composable BoxScope.() -> Unit = {}) {
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * .55f).coerceIn(160f, 400f)
+    val corners = when (LocalAppearance.current.bubbleCorners) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }
+    BoxWithConstraints(Modifier.widthIn(max = MessageBubbleMetrics.mediaMaxWidth)) {
+        val fitted = fitConversationMedia(width, height, maxWidth.value, maxHeight)
+        Box((albumTile ?: Modifier.size(fitted.width.dp, fitted.height.dp)).clip(RoundedCornerShape(corners)).background(DefaultDesign.colors.raised)
+            .then(if (albumTile != null) Modifier else Modifier.clickable(
+                onClickLabel = if (video) "Play video" else "View photo", onClick = onOpen)),
+            contentAlignment = Alignment.Center) {
+            bitmap?.let { Image(it.asImageBitmap(), name, Modifier.fillMaxSize(), contentScale = if (albumTile == null) ContentScale.Fit else ContentScale.Crop) }
+            if (video) {
+                DesignIcon(VectorIcons.Play, "Play video", Modifier.size(40.dp).background(Color.Black.copy(alpha = .4f), androidx.compose.foundation.shape.CircleShape).padding(10.dp), tint = Color.White)
+                if (duration != null) Text("${duration / 60}:${(duration % 60).toString().padStart(2, '0')}", Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = .5f), RoundedCornerShape(4.dp)).padding(4.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+            } else if (bitmap == null) Text("Photo · tap to view", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall)
+            if (statusOverlay != null) Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 2.dp)) {
+                MediaOverlayPalette { statusOverlay() }
+            }
+            controls()
+        }
+    }
+}

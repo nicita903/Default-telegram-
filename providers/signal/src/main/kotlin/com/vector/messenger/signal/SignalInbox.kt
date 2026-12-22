@@ -778,15 +778,23 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
         CoreResult.Success(CommandReceipt.Accepted)
     }
 
-    suspend fun search(id: CoreChatId, query: String): List<SignalRow> = withContext(queue) {
-        if (closed || id.accountId != account || selected != id.remoteId || query.isBlank()) return@withContext emptyList()
+    suspend fun search(id: CoreChatId, query: String): List<SignalRow> = matchingRows(id, query, sharedLinks = false)
+
+    /** Project only persistent link messages for this profile, without selecting or reading the chat. */
+    suspend fun sharedLinkText(id: CoreChatId): List<String> =
+        matchingRows(id, "http", sharedLinks = true).map { it.body }
+
+    private suspend fun matchingRows(id: CoreChatId, query: String, sharedLinks: Boolean): List<SignalRow> = withContext(queue) {
+        if (closed || id.accountId != account || query.isBlank()) return@withContext emptyList()
+        val peer = id.remoteId
         val results = ArrayList<SignalRow>()
         var before: String? = null
-        while (!closed && selected == id.remoteId) {
-            val batch = db.page(messagePrefix(selected), before, 64)
+        while (!closed && (if (sharedLinks) !db.restricted(peer) else selected == peer)) {
+            val batch = db.page(messagePrefix(peer), before, 64)
             for (bytes in batch) {
                 val row = try { SignalRow(JSONObject(bytes.decodeToString())) } finally { bytes.fill(0) }
                 before = row.key
+                if (sharedLinks && !row.canListLink(peer)) continue
                 if (row.body.contains(query, ignoreCase = true) && row.data.optLong("deadline", Long.MAX_VALUE) > System.currentTimeMillis())
                     results.add(row)
                 if (results.size >= 100) return@withContext results
@@ -794,7 +802,7 @@ class SignalInbox internal constructor(private val db: SignalJournal, private va
             if (batch.size < 64) break
             yield()
         }
-        results
+        if (closed || (sharedLinks && db.restricted(peer))) emptyList() else results
     }
 
     internal suspend fun react(id: CoreMessageId, emoji: String): Boolean = withContext(queue) {

@@ -45,6 +45,10 @@ class SignalRow internal constructor(internal val data: JSONObject) {
     val revision = data.optLong("revision", timestamp)
     val mine = data.optString("mine")
     val theirs = data.optString("theirs")
+    internal fun canListLink(expectedPeer: String): Boolean =
+        peer == expectedPeer && accepted && !once && seconds == 0 && !data.has("deadline") &&
+            (body.contains("https://", ignoreCase = true) || body.contains("http://", ignoreCase = true))
+
     val accepted get() = status != SignalStatus.Sending && status != SignalStatus.Failed
     fun canDelete(now: Long) = outgoing && accepted && now - timestamp in 0 until DAY
     fun canEdit(now: Long, self: Boolean) = !once && !data.has("files") && outgoing && accepted && (self || (canDelete(now) && data.optInt("edits") < 10))

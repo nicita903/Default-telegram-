@@ -1,5 +1,6 @@
 package com.vector.messenger.feature
 
+import com.vector.messenger.feature.profile.nameScreenBounds
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
@@ -226,15 +227,17 @@ internal fun SignalChatRow(entry: SignalListing, modifier: Modifier, onOpen: () 
             if (enabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             menu = true
         }, Modifier, true, avatar = {
-            Box { SignalAvatar(entry); Box(Modifier.align(Alignment.BottomEnd).background(
+            SignalAvatarOrigin(entry) { SignalAvatar(entry); Box(Modifier.align(Alignment.BottomEnd).background(
                 MaterialTheme.colorScheme.surface, DefaultDesign.avatarShape)) { ProviderMark() } }
         }, preview = {
             Text(entry.preview, it, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodyMedium, color = DefaultDesign.colors.secondary)
         })
-        androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
-            androidx.compose.material3.DropdownMenuItem({ Text(if (entry.pinned) "Unpin" else "Pin") },
-                { pinSignal(entry); menu = false })
+        DefaultActionOverlay(menu, entry.title, { menu = false }) {
+            MenuAction(if (entry.pinned) "Unpin" else "Pin", VectorIcons.Pin) {
+                pinSignal(entry)
+                menu = false
+            }
         }
     }
 }
@@ -386,7 +389,7 @@ fun ContactsScreen(contacts: List<Chat>, unified: Boolean = false, onSelect: (Lo
 @Composable
 internal fun SignalContactRow(entry: SignalListing, modifier: Modifier, onClick: () -> Unit) {
     ContactDirectoryRow(entry.title, null, 0, false, status = entry.phone.ifBlank { "Signal" },
-        modifier = modifier, avatar = { SignalContactPortrait(entry) }, trailing = { ProviderMark() }, onClick = onClick)
+        modifier = modifier, avatar = { SignalAvatarOrigin(entry) { SignalContactPortrait(entry) } }, trailing = { ProviderMark() }, onClick = onClick)
 }
 
 @Composable
@@ -416,5 +419,20 @@ fun EmptyState(title: String, description: String) {
     Column(Modifier.fillMaxWidth().padding(DefaultDesign.horizontalPadding), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium, color = DefaultDesign.colors.text)
         Text(description, style = MaterialTheme.typography.bodyMedium, color = DefaultDesign.colors.secondary)
+    }
+}
+
+// Keep dialog flights separate from Telegram's numeric navigation IDs.
+internal val signalAvatarOrigins = mutableMapOf<com.vector.core.identity.CoreChatId, AvatarAnchor>()
+
+@Composable
+private fun SignalAvatarOrigin(entry: SignalListing, content: @Composable BoxScope.() -> Unit) {
+    val anchor = remember(entry.id) { AvatarAnchor() }
+    DisposableEffect(entry.id, anchor) {
+        signalAvatarOrigins[entry.id] = anchor
+        onDispose { if (signalAvatarOrigins[entry.id] === anchor) signalAvatarOrigins.remove(entry.id) }
+    }
+    CompositionLocalProvider(LocalAvatarAnchor provides anchor) {
+        Box(Modifier.onGloballyPositioned { anchor.bounds = it.nameScreenBounds() }, content = content)
     }
 }

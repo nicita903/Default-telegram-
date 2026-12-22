@@ -36,6 +36,7 @@ fun DefaultHeader(
     selectionCount: Int = 0, onExitSelection: () -> Unit = {},
     compactModuleSpacing: Boolean = false,
     conversationNameModifier: Modifier = Modifier,
+    conversationAvatar: (@Composable () -> Unit)? = null,
 ) {
     if (compactConversation) {
         val colors = DefaultDesign.colors
@@ -49,7 +50,7 @@ fun DefaultHeader(
             Text("${if(selectionCount>0)selectionCount else lastSelectionCount} selected",Modifier.align(Alignment.Center),color=DefaultDesign.colors.text,style=MaterialTheme.typography.titleMedium)
         } else {
         CompactConversationHeader(title, subtitle, chrome.then(titleModifier), leading, trailing,
-            avatarName, avatarPhoto, avatarId, avatarUser, subtitleContent, onContact, conversationNameModifier)
+            avatarName, avatarPhoto, avatarId, avatarUser, subtitleContent, onContact, conversationNameModifier, conversationAvatar)
         }
         }
         return
@@ -100,7 +101,7 @@ private fun CompactConversationHeader(
     title: String, subtitle: String, modifier: Modifier,
     leading: @Composable RowScope.() -> Unit, trailing: @Composable RowScope.() -> Unit,
     avatarName: String?, avatarPhoto: com.vector.core.profile.ProfilePhoto?, avatarId: Long, avatarUser: Boolean,
-    subtitleContent: (@Composable () -> Unit)?, onContact: (() -> Unit)?, nameModifier: Modifier,
+    subtitleContent: (@Composable () -> Unit)?, onContact: (() -> Unit)?, nameModifier: Modifier, conversationAvatar: (@Composable () -> Unit)?,
 ) {
     val colors = DefaultDesign.colors
     val density = LocalDensity.current
@@ -117,7 +118,8 @@ private fun CompactConversationHeader(
             leading()
             if (avatarName != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 MovingAvatar(LocalHeaderAvatar.current, null, header = true) {
-                    TelegramAvatar(avatarName, avatarPhoto, 34.dp, avatarId, avatarUser, onClick = onContact)
+                    if (conversationAvatar != null) conversationAvatar()
+                    else TelegramAvatar(avatarName, avatarPhoto, 34.dp, avatarId, avatarUser, onClick = onContact)
                 }
             }
         }

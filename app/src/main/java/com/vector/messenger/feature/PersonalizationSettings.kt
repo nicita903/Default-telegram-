@@ -69,7 +69,7 @@ private fun hex(color: Long) = "#%06X".format(color and 0xFFFFFF)
 private val WallpaperSaver = listSaver<ChatWallpaper, Any>(save = { listOf(it.kind.name, it.color, it.secondColor, it.image.orEmpty(), it.dim, it.blur) },
     restore = { ChatWallpaper(WallpaperKind.valueOf(it[0] as String), it[1] as Long, it[2] as Long, (it[3] as String).takeIf(String::isNotEmpty), it[4] as Int, it[5] as Int) })
 
-@Composable internal fun WallpaperEditor(viewModel: PreferencesViewModel, key: String?, onDismiss: () -> Unit) {
+@Composable internal fun WallpaperEditor(viewModel: PreferencesViewModel, key: String?, allowTelegram: Boolean = true, onDismiss: () -> Unit) {
     val appearance = LocalAppearance.current
     var draft by rememberSaveable(key, stateSaver = WallpaperSaver) { mutableStateOf(appearance.wallpaperFor(key)) }
     var busy by remember { mutableStateOf(false) }
@@ -95,7 +95,7 @@ private val WallpaperSaver = listSaver<ChatWallpaper, Any>(save = { listOf(it.ki
             CompactSettingsRow("Primary color", hex(draft.color), icon = SettingsIcons.Palette) { color = 0 }
             if (draft.kind == WallpaperKind.Gradient) CompactSettingsRow("Second color", hex(draft.secondColor), icon = SettingsIcons.Palette) { color = 1 }
             CompactSettingsRow("Choose photo", icon = SettingsIcons.User, enabled = !busy) { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-            CompactSettingsRow("Use Telegram Background", icon = SettingsIcons.Palette, enabled = !busy) { telegramBackground = true }
+            if (allowTelegram) CompactSettingsRow("Use Telegram Background", icon = SettingsIcons.Palette, enabled = !busy) { telegramBackground = true }
             SettingsValueSlider("Brightness", "${100 - draft.dim}%", (90 - draft.dim) / 5, 19) { draft = draft.copy(dim = 90 - it * 5) }
             SettingsValueSlider("Blur", "${draft.blur}", draft.blur / 4, 5) { draft = draft.copy(blur = it * 4) }
             if (draft.kind != WallpaperKind.Image) SettingsNote("Blur softens built-in pattern contrast; solid colors stay flat.")

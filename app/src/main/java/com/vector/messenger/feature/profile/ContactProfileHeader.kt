@@ -132,15 +132,19 @@ internal fun ContactInfoRow(icon: ImageVector, value: String, copyLabel: String?
 
 @Composable
 internal fun ContactCategories(pager: PagerState, canvas: Color, select: (SharedCategory) -> Unit) {
+    ProfileCategories(pager, canvas, SharedCategory.entries.map { it.label }) { select(SharedCategory.entries[it]) }
+}
+
+@Composable
+internal fun ProfileCategories(pager: PagerState, canvas: Color, tabs: List<String>, select: (Int) -> Unit) {
     val settings = LocalAppearance.current
     val colors = DefaultDesign.colors
-    val tabs = SharedCategory.entries
     val chosen = pager.targetPage
     val scroll = rememberScrollState()
     val density = LocalDensity.current
     val gap = with(density) { 20.dp.roundToPx() }
     val underline = with(density) { 24.dp.roundToPx() }
-    val widths = remember { mutableStateMapOf<SharedCategory, Int>() }
+    val widths = remember { mutableStateMapOf<String, Int>() }
     var viewport by remember { mutableIntStateOf(0) }
     val left = (0 until chosen).sumOf { (widths[tabs[it]] ?: 0) + gap }
     val width = widths[tabs[chosen]] ?: 0
@@ -167,9 +171,9 @@ internal fun ContactCategories(pager: PagerState, canvas: Color, select: (Shared
                     val color by animateColorAsState(if (selected) colors.accent else colors.secondary,
                         VectorMotionSpec.feedback(settings), label = "Shared category")
                     Column(Modifier.onSizeChanged { widths[option] = it.width }
-                        .selectable(selected, role = Role.Tab) { select(option) }.padding(top = 12.dp),
+                        .selectable(selected, role = Role.Tab) { select(index) }.padding(top = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(option.label, color = color, style = MaterialTheme.typography.bodyMedium)
+                        Text(option, color = color, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(9.dp))
                     }
                 }

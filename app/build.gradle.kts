@@ -13,6 +13,7 @@ val signalEnabled = providers.gradleProperty("default.enableSignal").orNull == "
 android {
     sourceSets["main"].java.srcDir(if (signalEnabled) "src/signal/java" else "src/noSignal/java")
     if (signalEnabled) {
+        sourceSets["debug"].java.srcDir("src/signalDebug/java")
         for (variant in listOf("debug", "release")) {
             sourceSets[variant].manifest.srcFile("src/signal/AndroidManifest.xml")
         }
@@ -111,6 +112,7 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+    if (signalEnabled) debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
 val generateTelegramConfiguration by tasks.registering {

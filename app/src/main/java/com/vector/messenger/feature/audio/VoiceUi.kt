@@ -76,17 +76,11 @@ fun VoiceAttachment(item: MediaItem, media: MediaViewModel) {
     val playback by remember(audio, item.chatId, item.messageId) { audio?.observe(item) ?: kotlinx.coroutines.flow.flowOf(AudioPlaybackState()) }
         .collectAsStateWithLifecycle(initialValue = AudioPlaybackState())
     val duration = playback.duration.takeIf { it > 0 } ?: item.media.duration * 1000L
-    val progress = if (duration > 0) playback.position.toFloat() / duration else 0f
-    Column(Modifier.fillMaxWidth().excludeModuleGestures().testTag("voice_attachment")) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PlaybackButton(playback.phase, audio != null) { audio?.toggle(item) }
-            Waveform(item.media.waveform, { progress }, Modifier.weight(1f),
-                onSeek = if (playback.item != null && duration > 0) ({ value -> audio?.seek(value) }) else null)
+    AudioControls(playback.phase, audio != null, { audio?.toggle(item) }, item.media.waveform,
+        playback.position, duration, if (playback.item != null && duration > 0) ({ value -> audio?.seek(value) }) else null,
+        speed = {
             DefaultAction("${playback.speed}×", { audio?.speed() }, enabled = playback.item != null, compact = true)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("${durationText(playback.position)} / ${durationText(duration)}", color = DefaultDesign.colors.secondary,
-                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }, transferStatus = {
             val file = transfer.file
             if (file?.active == true || file?.uploading == true) {
                 val fraction = if (file.uploading && file.size > 0) (file.uploaded.toDouble() / file.size).coerceIn(0.0, 1.0).toFloat() else file.progress
@@ -94,9 +88,7 @@ fun VoiceAttachment(item: MediaItem, media: MediaViewModel) {
                     style = MaterialTheme.typography.labelSmall, maxLines = 1)
                 LinearProgressIndicator(progress = { fraction }, Modifier.weight(1f), color = DefaultDesign.colors.accent)
             }
-        }
-        playback.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-    }
+        }, error = playback.error)
     LaunchedEffect(item.media.file.id, transfer.session) { if (item.media.file.complete) media.preview(item) }
 }
 
@@ -273,5 +265,25 @@ fun AudioLifecycle() {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_STOP) { voice?.cancel(); audio?.background() } }
         lifecycle.addObserver(observer)
         onDispose { lifecycle.removeObserver(observer); voice?.cancel(); audio?.background() }
+    }
+}
+
+@Composable
+internal fun AudioControls(phase: AudioPhase, enabled: Boolean, toggle: () -> Unit, samples: List<Int>,
+    position: Long, duration: Long, seek: ((Float) -> Unit)?, speed: @Composable () -> Unit = {},
+    transferStatus: @Composable RowScope.() -> Unit = {}, error: String? = null) {
+    val progress = if (duration > 0) position.toFloat() / duration else 0f
+    Column(Modifier.fillMaxWidth().excludeModuleGestures().testTag("voice_attachment")) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlaybackButton(phase, enabled, toggle)
+            Waveform(samples, { progress }, Modifier.weight(1f), onSeek = seek)
+            speed()
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("${durationText(position)} / ${durationText(duration)}", color = DefaultDesign.colors.secondary,
+                style = MaterialTheme.typography.labelSmall, maxLines = 1)
+            transferStatus()
+        }
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
     }
 }

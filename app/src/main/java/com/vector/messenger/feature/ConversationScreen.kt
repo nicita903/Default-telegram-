@@ -438,41 +438,15 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             }
         }
     }
-    val chatPadding = remember(chatId, status.session, headerInset, density) {
-        object : PaddingValues {
-            override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = MessageBubbleMetrics.conversationMargin
-            override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = MessageBubbleMetrics.conversationMargin
-            override fun calculateTopPadding() = headerInset + 20.dp + if (pinnedPost != null) 42.dp else 0.dp
-            override fun calculateBottomPadding() = with(density) { composerHeight.toDp() } + 20.dp
-        }
-    }
     Box(Modifier.fillMaxSize()) {
-    val ime = WindowInsets.ime
-    val navigationBars = WindowInsets.navigationBars
-    Box(Modifier.fillMaxSize().conversationComposerBlur(
-        totalHeight = { composerHeight.toFloat() },
-        blurHeight = {
-            val keyboardHeight = (ime.getBottom(density) - navigationBars.getBottom(density)).coerceAtLeast(0)
-            (composerChromeHeight + keyboardHeight).coerceAtMost(composerHeight).toFloat()
-        },
-    )) {
-    ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize().layout { measurable, constraints ->
-        val dockHeight = (composerHeight - composerChromeHeight).coerceIn(0, constraints.maxHeight)
-        val wallpaper = measurable.measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight - dockHeight))
-        layout(constraints.maxWidth, constraints.maxHeight) { wallpaper.place(0, 0) }
-    })
-        Box(Modifier.fillMaxSize().designCanvas(colors.canvas).pointerInput(chatId) {
-            awaitEachGesture {
-                awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
-                pickerDismiss++
-            }
-        }) {
-        LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer {
-            val reveal = flightPhase(entranceProgress(), .04f, .86f)
-            alpha = historyAlpha.value * reveal
-            translationY = 13.dp.toPx() * entranceStrength * (1f - reveal)
-        }.conversationMessageDissolve().testTag("message_list"),
-            contentPadding = chatPadding) {
+        ConversationTimeline(listState, wallpaperKey, { composerHeight }, { composerChromeHeight }, ::entranceProgress,
+            extraTop = if (pinnedPost != null) 42.dp else 0.dp, historyAlpha = { historyAlpha.value },
+            gestures = Modifier.pointerInput(chatId) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                    pickerDismiss++
+                }
+            }) {
             itemsIndexed(rows, key = { _, row -> row.newest.id }, contentType = { _, row ->
                 val message = row.newest
                 when {
@@ -530,15 +504,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                     } else MessageGrouping.position(previous, message, next)
                 }
                 val grouped = position == MessageGroupPosition.MIDDLE || position == MessageGroupPosition.LAST
-                Column(if (lightweightEffects) Modifier else Modifier.animateItem(
-                    fadeInSpec = if (autoScroll.restoring) null else ChatMotion.fade(appearance),
-                    placementSpec = null, fadeOutSpec = ChatMotion.fade(appearance))) {
-                MessageDateSeparator(message.date, previous?.date)
-                if (history.chatId == chatId && history.unreadMessageId == message.id) {
-                    Text("${history.initialUnreadCount} unread messages", Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                        color = colors.accent, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                }
-                Row(Modifier.fillMaxWidth().padding(top = if (grouped) (if (appearance.chatDensity == 2) 4.dp else 2.dp) else when (appearance.chatDensity) { 0 -> 5.dp; 2 -> 12.dp; else -> 8.dp }).excludeModuleGestures(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom) {
+                ConversationMessageRow(message, previous, grouped,
+                    if (history.chatId == chatId && history.unreadMessageId == message.id) history.initialUnreadCount else 0,
+                    if (lightweightEffects) Modifier else Modifier.animateItem(
+                        fadeInSpec = if (autoScroll.restoring) null else ChatMotion.fade(appearance),
+                        placementSpec = null, fadeOutSpec = ChatMotion.fade(appearance))) {
                     if (!outgoing && chat?.kind == ChatKind.Group) { TelegramAvatar(message.senderName ?: chat.title, if (message.senderId != 0L) null else chat.photo, 28.dp, if (message.senderId != 0L) message.senderId else chat.id, user = message.senderId != 0L && !message.senderIsChat); Spacer(Modifier.width(8.dp)) }
                     Column {
                     if (!outgoing && !grouped && chat?.kind == ChatKind.Group) message.senderName?.let { Text(it, color = colors.accent, style = MaterialTheme.typography.labelSmall) }
@@ -604,7 +574,6 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                     }
                     }
                     }
-                    }
                 }
                 }
             }
@@ -615,21 +584,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 }
             }
         }
-        }
-    }
-        androidx.compose.animation.AnimatedVisibility(visible = autoScroll.away || autoScroll.pending > 0 || !history.atLatest,
-            modifier = Modifier.align(Alignment.BottomCenter).layout { measurable, constraints ->
-                val bottom = (composerHeight + 10.dp.roundToPx()).coerceAtMost(constraints.maxHeight)
-                val button = measurable.measure(constraints.copy(minHeight = 0, maxHeight = constraints.maxHeight - bottom))
-                layout(button.width, constraints.constrainHeight(button.height + bottom)) { button.place(0, 0) }
-            },
-            enter = androidx.compose.animation.fadeIn(ChatMotion.fade(appearance)),
-            exit = androidx.compose.animation.fadeOut(ChatMotion.fade(appearance))) {
-            Box(Modifier.clip(RoundedCornerShape(16.dp)).background(colors.raised.copy(alpha = .94f)).excludeModuleGestures()
-                .clickable(role = Role.Button, onClickLabel = "Go to latest messages") { autoScroll.latest() }.padding(horizontal = 14.dp, vertical = 9.dp)) {
-                Text(if (autoScroll.pending > 0) "↓ ${autoScroll.pending} new messages" else "↓ Latest messages", color = colors.accent, style = MaterialTheme.typography.labelLarge)
-            }
-        }
+        ConversationLatestButton(autoScroll.away || autoScroll.pending > 0 || !history.atLatest,
+            autoScroll.pending, { composerHeight }) { autoScroll.latest() }
         pinnedPost?.let { post ->
             Box(Modifier.align(Alignment.TopCenter).padding(top = headerInset).height(42.dp)
                 .fillMaxWidth().padding(horizontal = 12.dp).excludeModuleGestures().testTag("channel_pinned_post")) {
@@ -639,11 +595,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         }
         val reply = byId[replyTo]
         val editingMessage = editId
-        Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { composerHeight = it.height }.graphicsLayer {
-            val reveal = flightPhase(entranceProgress(), .18f, .98f)
-            alpha = reveal
-            translationY = 16.dp.toPx() * entranceStrength * (1f - reveal)
-        }) {
+        ConversationComposerDock({ composerHeight = it }, ::entranceProgress) {
         SelectionBottomHost(selection.active,toolbar={ready ->
             val count=selection.count
             SelectionToolbar(ready,status.live && viewModel.expressions!=null && count>0 && selection.ids().all {byId[it]?.localCopy==false},
@@ -985,14 +937,16 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
     onDocument: ((MediaItem, DocumentTransfer) -> Unit)? = null,
     onVote: ((List<Int>) -> Unit)? = null,
     reactionsEnabled: Boolean = true,
+    visualAttachment: Boolean = false,
+    attachmentContent: (@Composable ((@Composable () -> Unit)?) -> Unit)? = null,
 ) {
     val outgoing = message.outgoing
     val videoCircle = message.media?.kind == MediaKind.VideoNote
     val standalone = videoCircle || message.media?.kind in listOf(MediaKind.Sticker, MediaKind.AnimatedEmoji, MediaKind.Animation)
-    val visualMedia = message.media?.kind in listOf(MediaKind.Photo, MediaKind.Video) && mediaItem != null && mediaViewModel != null
+    val visualMedia = visualAttachment || (message.media?.kind in listOf(MediaKind.Photo, MediaKind.Video) && mediaItem != null && mediaViewModel != null)
     val captionAbove = visualMedia && message.channelPost != null && message.captionAboveMedia && message.text.isNotEmpty()
     val overlayStatus = visualMedia && (message.text.isEmpty() || captionAbove)
-    val bubbleMaxWidth = if (visualMedia) fitConversationMedia(message.media?.width ?: 0, message.media?.height ?: 0,
+    val bubbleMaxWidth = if (visualAttachment) MessageBubbleMetrics.mediaMaxWidth else if (visualMedia) fitConversationMedia(message.media?.width ?: 0, message.media?.height ?: 0,
         MessageBubbleMetrics.mediaMaxWidth.value, (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .55f).coerceIn(160f, 400f)).width.dp else MessageBubbleMetrics.maxWidth
     val colors = DefaultDesign.colors
     var drag by remember { mutableFloatStateOf(0f) }
@@ -1090,6 +1044,7 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
                     onCancelUpload, onRetryUpload, message.canRetry, message.retryAt,
                     statusOverlay = if (overlayStatus) ({ MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession) }) else null)
             }
+            attachmentContent?.invoke(if (overlayStatus) ({ MessageTimestamp(message, statusVisible, statusTransitions, statusSession) }) else null)
             message.attachment?.let { attachment -> DefaultAction(attachment.name, { onOpenAttachment(attachment) }, Modifier.padding(bottom = 8.dp), MaterialSymbols.Description) }
             // Both directions share a bottom-aligned, measured text/time line. Media and
             // reply previews above retain their width and existing interactive controls.
@@ -1152,3 +1107,100 @@ private fun CompactMessageContent(
 }
 
 
+
+/** Only presentation data crosses this boundary. Each provider owns its list keys and actions. */
+@Composable
+internal fun ConversationTimeline(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    wallpaperKey: String?, composerHeight: () -> Int, chromeHeight: () -> Int,
+    entranceProgress: () -> Float, extraTop: androidx.compose.ui.unit.Dp = 0.dp,
+    historyAlpha: () -> Float = { 1f }, gestures: Modifier = Modifier,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
+    val appearance = LocalAppearance.current
+    val colors = DefaultDesign.colors
+    val density = LocalDensity.current
+    val headerInset = LocalConversationHeaderInset.current
+    val entranceStrength = VectorMotionSpec.strength(appearance)
+    val height by rememberUpdatedState(composerHeight)
+    val chatPadding = remember(headerInset, density, extraTop) {
+        object : PaddingValues {
+            override fun calculateLeftPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = MessageBubbleMetrics.conversationMargin
+            override fun calculateRightPadding(layoutDirection: androidx.compose.ui.unit.LayoutDirection) = MessageBubbleMetrics.conversationMargin
+            override fun calculateTopPadding() = headerInset + 20.dp + extraTop
+            override fun calculateBottomPadding() = with(density) { height().toDp() } + 20.dp
+        }
+    }
+    val ime = WindowInsets.ime
+    val navigationBars = WindowInsets.navigationBars
+    Box(Modifier.fillMaxSize().conversationComposerBlur(
+        totalHeight = { composerHeight().toFloat() },
+        blurHeight = {
+            val keyboardHeight = (ime.getBottom(density) - navigationBars.getBottom(density)).coerceAtLeast(0)
+            (chromeHeight() + keyboardHeight).coerceAtMost(composerHeight()).toFloat()
+        },
+    )) {
+    ChatWallpaperSurface(appearance.wallpaperFor(wallpaperKey), Modifier.matchParentSize().layout { measurable, constraints ->
+        val dockHeight = (composerHeight() - chromeHeight()).coerceIn(0, constraints.maxHeight)
+        val wallpaper = measurable.measure(Constraints.fixed(constraints.maxWidth, constraints.maxHeight - dockHeight))
+        layout(constraints.maxWidth, constraints.maxHeight) { wallpaper.place(0, 0) }
+    })
+        Box(Modifier.fillMaxSize().designCanvas(colors.canvas).then(gestures)) {
+        LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer {
+            val reveal = flightPhase(entranceProgress(), .04f, .86f)
+            alpha = historyAlpha() * reveal
+            translationY = 13.dp.toPx() * entranceStrength * (1f - reveal)
+        }.conversationMessageDissolve().testTag("message_list"),
+            contentPadding = chatPadding, content = content)
+        }
+    }
+}
+
+@Composable
+internal fun ConversationMessageRow(
+    message: Message, previous: Message?, grouped: Boolean, unread: Int,
+    modifier: Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
+) {
+    val appearance = LocalAppearance.current
+    val colors = DefaultDesign.colors
+    val outgoing = message.outgoing
+    Column(modifier) {
+                MessageDateSeparator(message.date, previous?.date)
+                if (unread > 0) {
+                    Text("${unread} unread messages", Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                        color = colors.accent, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                }
+                Row(Modifier.fillMaxWidth().padding(top = if (grouped) (if (appearance.chatDensity == 2) 4.dp else 2.dp) else when (appearance.chatDensity) { 0 -> 5.dp; 2 -> 12.dp; else -> 8.dp }).excludeModuleGestures(), horizontalArrangement = if (outgoing) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Bottom, content = content)
+    }
+}
+
+@Composable
+internal fun BoxScope.ConversationComposerDock(
+    onHeight: (Int) -> Unit, entranceProgress: () -> Float, content: @Composable BoxScope.() -> Unit,
+) {
+    val entranceStrength = VectorMotionSpec.strength(LocalAppearance.current)
+        Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { onHeight(it.height) }.graphicsLayer {
+            val reveal = flightPhase(entranceProgress(), .18f, .98f)
+            alpha = reveal
+            translationY = 16.dp.toPx() * entranceStrength * (1f - reveal)
+        }, content = content)
+}
+
+@Composable
+internal fun BoxScope.ConversationLatestButton(visible: Boolean, pending: Int, height: () -> Int, latest: () -> Unit) {
+    val appearance = LocalAppearance.current
+    val colors = DefaultDesign.colors
+        androidx.compose.animation.AnimatedVisibility(visible = visible,
+            modifier = Modifier.align(Alignment.BottomCenter).layout { measurable, constraints ->
+                val bottom = (height() + 10.dp.roundToPx()).coerceAtMost(constraints.maxHeight)
+                val button = measurable.measure(constraints.copy(minHeight = 0, maxHeight = constraints.maxHeight - bottom))
+                layout(button.width, constraints.constrainHeight(button.height + bottom)) { button.place(0, 0) }
+            },
+            enter = androidx.compose.animation.fadeIn(ChatMotion.fade(appearance)),
+            exit = androidx.compose.animation.fadeOut(ChatMotion.fade(appearance))) {
+            Box(Modifier.clip(RoundedCornerShape(16.dp)).background(colors.raised.copy(alpha = .94f)).excludeModuleGestures()
+                .clickable(role = Role.Button, onClickLabel = "Go to latest messages") { latest() }.padding(horizontal = 14.dp, vertical = 9.dp)) {
+                Text(if (pending > 0) "↓ ${pending} new messages" else "↓ Latest messages", color = colors.accent, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+}

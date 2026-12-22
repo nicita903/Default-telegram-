@@ -123,38 +123,8 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
         }
     }
     val available=if(selected.localCopy) emptyList() else if (!live) listOf("😀","❤","👍","🔥","👎").map {ContextReaction(it)} else reactions.choices
-    DefaultFloatingOverlay(onDismiss={if(!working)closeMenu()},transitionProgress=progress) {
-        var viewport by remember { mutableStateOf(Rect.Zero) }
-        var travel by remember(selected.chatId,selected.id) {mutableStateOf(Offset.Zero)}
-        val lastTranslation=remember(selected.chatId,selected.id) {FloatArray(2)}
-        val interaction=remember {MutableInteractionSource()}
-        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().onGloballyPositioned { viewport=it.boundsInWindow() }) {
-            Box(Modifier.matchParentSize().clickable(interactionSource=interaction,indication=null) {if(!working)closeMenu()}
-                .pointerInput(working) {
-                    if(!working) {
-                        var distance=0f
-                        detectVerticalDragGestures(onDragStart={distance=0f},onDragCancel={distance=0f},onDragEnd={if(distance>56.dp.toPx())closeMenu()}) {change,amount ->
-                            distance=(distance+amount).coerceAtLeast(0f);change.consume()
-                        }
-                    }
-                })
-            Layout(content={
-                Box(Modifier.verticalScroll(rememberScrollState()).graphicsLayer {
-                    val moving=original!=null && (visibility.targetState || returnToSource && sourceValid)
-                    if(moving) {lastTranslation[0]=travel.x*(1f-progress);lastTranslation[1]=travel.y*(1f-progress)}
-                    alpha=if(moving)1f else progress
-                    translationX=lastTranslation[0];translationY=lastTranslation[1]
-                }) {
-                    preview(selected)
-                    // This hit shield prevents media playback, reaction and reply gestures in the lifted copy.
-                    Box(Modifier.matchParentSize().clickable(interactionSource=remember {MutableInteractionSource()},indication=null) {})
-                }
-                Column(Modifier.graphicsLayer {
-                    val reveal=((progress-.15f)/.85f).coerceIn(0f,1f)
-                    alpha=reveal
-                    translationY=8.dp.toPx()*VectorMotionSpec.strength(appearance)*(1f-reveal)
-                }.clickable(interactionSource=remember {MutableInteractionSource()},indication=null) {if(!working)closeMenu()}
-                    .verticalScroll(rememberScrollState()).padding(vertical=4.dp).semantics {paneTitle="Message Control"}) {
+    MessageLiftSurface(selected, activeAnchor, progress, visibility.targetState || returnToSource && sourceValid,
+        working, closeMenu, preview) {
                     if(page=="main") {
                         if(live && !selected.localCopy && actions==null) {
                             Text(if(loading)"Loading message actions…" else "Message actions could not be loaded.",Modifier.padding(16.dp),color=colors.secondary,style=MaterialTheme.typography.bodyMedium)
@@ -256,6 +226,49 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                     }
                     if(working)Text("Applying…",Modifier.padding(horizontal=16.dp,vertical=6.dp),color=colors.secondary,style=MaterialTheme.typography.labelSmall)
                     error?.let {Text(it,Modifier.padding(horizontal=16.dp,vertical=8.dp),color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
+    }
+}
+
+@Composable
+internal fun MessageLiftSurface(
+    selected: Message, activeAnchor: Rect?, progress: Float, followSource: Boolean, working: Boolean,
+    closeMenu: () -> Unit, preview: @Composable (Message) -> Unit, panel: @Composable ColumnScope.() -> Unit,
+) {
+    val appearance = LocalAppearance.current
+    val original = activeAnchor
+    DefaultFloatingOverlay(onDismiss={if(!working)closeMenu()},transitionProgress=progress) {
+        var viewport by remember { mutableStateOf(Rect.Zero) }
+        var travel by remember(selected.chatId,selected.id) {mutableStateOf(Offset.Zero)}
+        val lastTranslation=remember(selected.chatId,selected.id) {FloatArray(2)}
+        val interaction=remember {MutableInteractionSource()}
+        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().onGloballyPositioned { viewport=it.boundsInWindow() }) {
+            Box(Modifier.matchParentSize().clickable(interactionSource=interaction,indication=null) {if(!working)closeMenu()}
+                .pointerInput(working) {
+                    if(!working) {
+                        var distance=0f
+                        detectVerticalDragGestures(onDragStart={distance=0f},onDragCancel={distance=0f},onDragEnd={if(distance>56.dp.toPx())closeMenu()}) {change,amount ->
+                            distance=(distance+amount).coerceAtLeast(0f);change.consume()
+                        }
+                    }
+                })
+            Layout(content={
+                Box(Modifier.verticalScroll(rememberScrollState()).graphicsLayer {
+                    val moving=original!=null && followSource
+                    if(moving) {lastTranslation[0]=travel.x*(1f-progress);lastTranslation[1]=travel.y*(1f-progress)}
+                    alpha=if(moving)1f else progress
+                    translationX=lastTranslation[0];translationY=lastTranslation[1]
+                }) {
+                    preview(selected)
+                    // This hit shield prevents media playback, reaction and reply gestures in the lifted copy.
+                    Box(Modifier.matchParentSize().clickable(interactionSource=remember {MutableInteractionSource()},indication=null) {})
+                }
+                Column(Modifier.graphicsLayer {
+                    val reveal=((progress-.15f)/.85f).coerceIn(0f,1f)
+                    alpha=reveal
+                    translationY=8.dp.toPx()*VectorMotionSpec.strength(appearance)*(1f-reveal)
+                }.clickable(interactionSource=remember {MutableInteractionSource()},indication=null) {if(!working)closeMenu()}
+                    .verticalScroll(rememberScrollState()).padding(vertical=4.dp).semantics {paneTitle="Message Control"}) {
+                    panel()
                 }
             },modifier=Modifier.fillMaxSize()) {measurables,constraints ->
                 val margin=20.dp.roundToPx();val gap=12.dp.roundToPx()
