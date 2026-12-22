@@ -611,18 +611,8 @@ private fun VectorNavigationHost(
                 }
                 composable(Routes.Conversation,
                     arguments = listOf(navArgument("chatId") { type = NavType.LongType }),
-                    enterTransition = {
-                        fadeIn(tween(fadeTiming, easing = FlightEase)) +
-                            scaleIn(tween(timing, easing = FlightEase),
-                                initialScale = 1f - .018f * amount,
-                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.18f, .08f))
-                    },
-                    popExitTransition = {
-                        fadeOut(tween(exitTiming, easing = FlightEase)) +
-                            scaleOut(tween(exitTiming, easing = FlightEase),
-                                targetScale = 1f - .018f * amount,
-                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.18f, .08f))
-                    },
+                    enterTransition = { conversationEnter(timing, fadeTiming, amount) },
+                    popExitTransition = { conversationExit(exitTiming, amount) },
                     popEnterTransition = { VectorMotionSpec.screenEnter(appearance, backwards = true) }
                 ) { entry ->
                     ConversationScreen(entry.arguments!!.getLong("chatId"), chats, openLinkedChat = { id ->
@@ -682,3 +672,13 @@ private fun ProfileNavigationHost(nav: androidx.navigation.NavHostController, on
         }
     }
 }
+
+internal fun conversationEnter(timing: Int, fadeTiming: Int, amount: Float) =
+    fadeIn(tween(fadeTiming, easing = FlightEase)) +
+        scaleIn(tween(timing, easing = FlightEase), initialScale = 1f - .018f * amount,
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.18f, .08f))
+
+internal fun conversationExit(exitTiming: Int, amount: Float) =
+    fadeOut(tween(exitTiming, easing = FlightEase)) +
+        scaleOut(tween(exitTiming, easing = FlightEase), targetScale = 1f - .018f * amount,
+            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(.18f, .08f))

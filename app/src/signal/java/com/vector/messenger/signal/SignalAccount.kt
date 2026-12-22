@@ -2,6 +2,11 @@ package com.vector.messenger.signal
 
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.MutableTransitionState
+import com.vector.messenger.feature.LocalAppearance
+import com.vector.messenger.navigation.conversationEnter
+import com.vector.messenger.navigation.conversationExit
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -89,13 +94,9 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
             }
         }
         if (page.peer == target.remoteId || page.previousAddress == target.remoteId) {
-            Dialog(onDismissRequest = ::dismiss, properties = DialogProperties(
-                usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn
-            )) {
-                FloatingBackdropHost {
-                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        SignalConversation(inbox, messaging, link, ::dismiss)
-                    }
+            key(inbox, target) {
+                CompositionLocalProvider(com.vector.messenger.feature.LocalPersonalization provides preferences) {
+                    SignalConversationWindow(inbox, messaging, link, target, ::dismiss)
                 }
             }
         }
@@ -220,5 +221,57 @@ internal fun SignalAccount(onClose: () -> Unit) {
             else "Remove this device from Signal and erase its local keys? Your Telegram session stays active.")
         DefaultAction(label, { confirm = false; engine.unlink(local || engine.primary) }, destructive = true)
         DefaultAction("Cancel", { confirm = false })
+    }
+}
+
+@Composable
+private fun SignalConversationWindow(
+    inbox: SignalInbox, messaging: com.vector.core.messaging.MessagingEngine, link: SignalLink,
+    target: com.vector.core.identity.CoreChatId, dismiss: () -> Unit,
+) {
+    val appearance = LocalAppearance.current
+    val amount = VectorMotionSpec.strength(appearance)
+    val header = remember { AvatarAnchor() }
+    val motion = remember {
+        AvatarMotion().apply {
+            if (amount > 0f) com.vector.messenger.feature.signalAvatarOrigins[target]?.frame()?.let {
+                flight = AvatarFlight(1L, it)
+            }
+        }
+    }
+    val visible = remember { MutableTransitionState(false).apply { targetState = true } }
+    fun close() {
+        if (!visible.targetState) return
+        if (amount > 0f) {
+            com.vector.messenger.feature.signalAvatarOrigins[target]?.let { origin ->
+                motion.visibleRows[1L] = origin
+                motion.flight = motion.flight?.reverse() ?: header.frame()?.let { AvatarFlight(1L, it, returning = true) }
+            }
+        }
+        visible.targetState = false
+    }
+    LaunchedEffect(visible.isIdle, visible.targetState) {
+        if (visible.isIdle && !visible.targetState && Session.target == target) dismiss()
+    }
+    Dialog(onDismissRequest = ::close, properties = DialogProperties(
+        usePlatformDefaultWidth = false, decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn
+    )) {
+        val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        DisposableEffect(window) {
+            window?.setWindowAnimations(0)
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT))
+            onDispose { }
+        }
+        CompositionLocalProvider(LocalAvatarMotion provides motion, LocalHeaderAvatar provides header) {
+            Box(Modifier.fillMaxSize()) {
+                AnimatedVisibility(visibleState = visible,
+                    enter = conversationEnter(VectorMotionSpec.duration(365, appearance), VectorMotionSpec.duration(235, appearance), amount),
+                    exit = conversationExit(VectorMotionSpec.duration(290, appearance), amount)) {
+                    FloatingBackdropHost { DefaultCanvas { SignalConversation(inbox, messaging, link, ::close) } }
+                }
+                AvatarOverlay(motion, header, if (visible.targetState) 1L else null)
+            }
+        }
     }
 }

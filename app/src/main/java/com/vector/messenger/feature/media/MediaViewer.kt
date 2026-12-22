@@ -77,11 +77,7 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
             adjacent.media.thumbnail?.let { thumbnail -> viewModel.preview(adjacent.copy(media = adjacent.media.copy(file = thumbnail, thumbnail = null))) }
         }
     }
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false,
-        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy(!canExport))) {
-        MediaOverlayPalette {
-        FloatingBackdropHost {
-        Box(Modifier.fillMaxSize().designCanvas(DefaultDesign.colors.mediaCanvas).testTag("media_viewer")) {
+    MediaViewerWindow(onClose, com.vector.messenger.feature.capturePolicy(!canExport)) {
             key(state.session, item.messageId, item.media.file.id) {
                 Box(Modifier.fillMaxSize().graphicsLayer {alpha=pageAlpha.value}) {
                 when (item.media.kind) {
@@ -113,20 +109,8 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
             val visibleChrome = controls || item.media.kind !in listOf(MediaKind.Photo,MediaKind.Video)
             val chrome by animateFloatAsState(if(visibleChrome)1f else 0f,tween(VectorMotionSpec.duration(180,LocalAppearance.current)),label="Viewer controls")
             if (chrome > .001f) {
-                Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).graphicsLayer {alpha=chrome}
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .8f), Color.Transparent)))
-                    .safeDrawingPadding().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    DefaultIconControl(MaterialSymbols.Close, "Close media", onClose, quiet = true)
-                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
-                        Text(actions?.title?.takeIf { it.isNotBlank() } ?: item.media.name, color = Color.White, maxLines = 1)
-                        Text(actions?.detail?.takeIf { it.isNotBlank() } ?: "${items.indexOf(item) + 1} / ${items.size} · ${fileSize(file?.size ?: item.media.file.size)}",
-                            color = Color(0xFFD8DDE8), style = MaterialTheme.typography.labelSmall, maxLines = 1)
-                    }
-                    Box {
-                        DefaultIconControl(MaterialSymbols.MoreVert, "Media options", { menu = true }, quiet = true)
-
-                    }
-                }
+                MediaViewerHeader(actions?.title?.takeIf { it.isNotBlank() } ?: item.media.name,
+                    actions?.detail?.takeIf { it.isNotBlank() } ?: "${items.indexOf(item) + 1} / ${items.size} · ${fileSize(file?.size ?: item.media.file.size)}", chrome, onClose) { menu = true }
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer {alpha=chrome}
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .8f))))
                     .navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -157,10 +141,40 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
                 else if(file?.complete!=true)MenuAction(if(failed)"Retry download" else "Download",VectorIcons.Download){choose {viewModel.download(item)}}
             }
             MediaShareOverlay(sharing,item,viewModel,canExport,file?.complete==true,{viewModel.external(context,item,true)},{sharing=false})
+    }
+}
+
+@Composable
+internal fun MediaViewerWindow(onClose: () -> Unit, policy: SecureFlagPolicy, content: @Composable BoxScope.() -> Unit) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false, securePolicy = policy)) {
+        MediaOverlayPalette {
+        FloatingBackdropHost {
+        Box(Modifier.fillMaxSize().designCanvas(DefaultDesign.colors.mediaCanvas).testTag("media_viewer")) {
+            content()
         }
         }
         }
     }
+}
+
+@Composable
+internal fun BoxScope.MediaViewerHeader(title: String, detail: String, chrome: Float,
+    onClose: () -> Unit, more: (() -> Unit)? = null) {
+                Row(Modifier.fillMaxWidth().align(Alignment.TopCenter).graphicsLayer {alpha=chrome}
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = .8f), Color.Transparent)))
+                    .safeDrawingPadding().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    DefaultIconControl(MaterialSymbols.Close, "Close media", onClose, quiet = true)
+                    Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                        Text(title, color = Color.White, maxLines = 1)
+                        Text(detail,
+                            color = Color(0xFFD8DDE8), style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
+                    if (more != null) Box {
+                        DefaultIconControl(MaterialSymbols.MoreVert, "Media options", more, quiet = true)
+
+                    }
+                }
 }
 
 @Composable

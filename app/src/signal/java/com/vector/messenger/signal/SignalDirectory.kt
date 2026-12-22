@@ -1,5 +1,17 @@
 package com.vector.messenger.signal
 
+import com.vector.messenger.feature.profile.*
+import com.vector.messenger.design.*
+import com.vector.messenger.feature.LocalAppearance
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
+import com.vector.messenger.R
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import kotlinx.coroutines.launch
 import android.graphics.BitmapFactory
 import androidx.compose.animation.Crossfade
@@ -52,24 +64,97 @@ internal fun pinSignal(entry: SignalListing) {
 internal fun SignalContactPortrait(entry: SignalListing) {
     var show by remember(entry.userId) { mutableStateOf(false) }
     Box(Modifier.clickable(onClickLabel = "Signal contact profile") { show = true }) { SignalAvatar(entry) }
-    if (show) Dialog(onDismissRequest = { show = false }, properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)) {
-        Box(Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp))) {
-            ProfileCard(entry.title, false, { 1f }, subtitle = {
-                Text("Signal", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
-            }, actions = {
-                ProfileTile(VectorIcons.Chat, "Message", { show = false; openSignal(entry) }, Modifier.fillMaxWidth(), primary = true)
-            }, avatar = { SignalAvatar(entry, 60) }, details = { SignalMediaLibrary(entry.id) })
+    if (show) SignalContactProfile(entry, null, { show = false }, { show = false; openSignal(entry) })
+}
+
+@Composable
+internal fun SignalContactProfile(entry: SignalListing, nameOrigin: Rect?, onClose: () -> Unit,
+    message: () -> Unit, search: (() -> Unit)? = null) {
+    val inbox = Session.instance?.inbox?.collectAsStateWithLifecycle()?.value ?: return
+    if (inbox.account != entry.id.accountId) return
+    val settings = LocalAppearance.current
+    val canvas = profileCanvas()
+    var closing by remember(entry.id) { mutableStateOf(false) }
+    val shared = nameOrigin != null && VectorMotionSpec.strength(settings) > 0f
+    val dismiss: () -> Unit = { if (shared) closing = true else onClose() }
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false, securePolicy = SecureFlagPolicy.SecureOn)) {
+        val window = (LocalView.current.parent as? DialogWindowProvider)?.window
+        DisposableEffect(window, canvas, settings.reducedMotion, settings.intensity, nameOrigin) {
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(if (shared) android.graphics.Color.TRANSPARENT else canvas.toArgb()))
+            window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+            window?.setWindowAnimations(if (nameOrigin != null || VectorMotionSpec.strength(settings) == 0f) 0 else R.style.DefaultFloatingWindowAnimation)
+            onDispose { }
+        }
+        ContactNameTransition(nameOrigin, closing, onClose) {
+            val photo = signalPhoto(entry)
+            val tabs = remember { listOf("Media", "Files", "Audio", "Links") }
+            val pager = rememberPagerState { tabs.size }
+            val scope = rememberCoroutineScope()
+            ProfilePortraitLayout(Portrait(entry.title, null, null, photo),
+                Modifier.then(LocalProfileEntrance.current?.backdrop(canvas) ?: Modifier.background(canvas)).safeDrawingPadding(),
+                back = dismiss, onPullDismiss = dismiss,
+                header = { height, rounding ->
+                    Column {
+                        if (photo != null) Spacer(Modifier.fillMaxWidth().height(height))
+                        ProfileCard(entry.title, photo != null, rounding, subtitle = {
+                            Text("Signal", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
+                        }, actions = {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                ProfileTile(VectorIcons.Chat, "Message", if (search == null) message else dismiss, Modifier.weight(1f), primary = true)
+                                if (search != null) ProfileTile(MaterialSymbols.Search, "Search", search, Modifier.weight(1f))
+                            }
+                        }, avatar = { SignalAvatar(entry, 60) }, details = {})
+                    }
+                }, categories = {
+                    ProfileCategories(pager, canvas, tabs) { tab ->
+                        scope.launch {
+                            if (VectorMotionSpec.strength(settings) == 0f) pager.scrollToPage(tab)
+                            else pager.animateScrollToPage(tab)
+                        }
+                    }
+                }, pages = {
+                    val revision by inbox.transfers.updates.collectAsStateWithLifecycle()
+                    val files by produceState<List<SignalMediaEntry>?>(null, inbox, entry.id, revision) {
+                        value = inbox.transfers.library(entry.id)
+                    }
+                    HorizontalPager(pager, modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.Top) { tab ->
+                        if (tab == 3) SignalLinks(inbox, entry)
+                        else {
+                            val entries = remember(files, tab) {
+                                files?.filter { file ->
+                                    val category = when {
+                                        file.item.photo || file.item.video -> 0
+                                        file.item.mime.startsWith("audio/") -> 2
+                                        else -> 1
+                                    }
+                                    category == tab
+                                }
+                            }
+                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (entries == null) item { androidx.compose.material3.CircularProgressIndicator() }
+                                else if (entries.isEmpty()) item { Text("Nothing shared yet", color = DefaultDesign.colors.secondary) }
+                                else items(entries, key = { it.message.remoteId + "/" + it.item.id }) { file ->
+                                    SignalAttachments(inbox, file.message, listOf(file.item), false, file.timed)
+                                }
+                            }
+                        }
+                    }
+                })
+
         }
     }
 }
 
 @Composable
-internal fun SignalAvatar(entry: SignalListing, size: Int = 42) {
+private fun signalPhoto(entry: SignalListing): androidx.compose.ui.graphics.ImageBitmap? {
     val inbox = Session.instance?.inbox?.value
+    if (inbox?.account != entry.id.accountId) return null
     val key = entry.key + "/" + entry.photo
-    key(key) {
+    return key(inbox, key) {
         val bitmap by produceState(Session.avatars.get(key), key) {
-            if (inbox == null || value != null || entry.photo.isEmpty()) return@produceState
+            if (value != null || entry.photo.isEmpty()) return@produceState
             val bytes = inbox.avatar(entry.id) ?: return@produceState
             val decoded = withContext(Dispatchers.Default) {
                 try {
@@ -87,12 +172,19 @@ internal fun SignalAvatar(entry: SignalListing, size: Int = 42) {
                 value = decoded
             }
         }
-        val colors = DefaultDesign.colors
-        Box(Modifier.size(size.dp).clip(DefaultDesign.avatarShape).background(colors.accent), contentAlignment = Alignment.Center) {
-            Crossfade(bitmap, label = "Contact photo") { photo ->
-                if (photo != null) Image(photo.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-                else Text(entry.title.take(1).uppercase(), color = colors.onAccent)
-            }
+        remember(bitmap) { bitmap?.asImageBitmap() }
+    }
+}
+
+@Composable
+internal fun SignalAvatar(entry: SignalListing, size: Int = 42) {
+    val image = signalPhoto(entry)
+    val anchor = LocalAvatarAnchor.current
+    SideEffect { anchor?.apply { name = entry.title; this.image = image; owner = 0L } }
+    Box(Modifier.size(size.dp).clip(DefaultDesign.avatarShape), contentAlignment = Alignment.Center) {
+        Crossfade(image, label = "Contact photo") { photo ->
+            if (photo != null) Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            else ChatAvatar(entry.title, size.dp)
         }
     }
 }
@@ -177,5 +269,33 @@ internal fun SignalSearchAction(term: String, enabled: Boolean, dismiss: () -> U
             Text(if (busy) "Looking up…" else if (term.startsWith("+")) "Look up phone number" else "Look up exact username")
         }
         Text(notice ?: "Use username.123 or a number starting with + and country code.", color = colors.secondary)
+    }
+}
+
+private val httpLink = Regex("""https?://[^\s<>"']+""", RegexOption.IGNORE_CASE)
+
+@Composable
+private fun SignalLinks(inbox: SignalInbox, entry: SignalListing) {
+    val page by inbox.page.collectAsStateWithLifecycle()
+    val links by produceState<List<String>?>(null, inbox, entry.id, page, entry.time) {
+        value = null
+        val bodies = inbox.sharedLinkText(entry.id)
+        value = withContext(Dispatchers.Default) {
+            bodies.asSequence().flatMap { httpLink.findAll(it) }.map { it.value.trimEnd('.', ',', ')') }
+                .distinct().take(100).toList()
+        }
+    }
+    val urls = links
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    var failed by remember { mutableStateOf(false) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
+        if (failed) item { Text("Could not open link", color = MaterialTheme.colorScheme.error) }
+        if (urls == null) item { androidx.compose.material3.CircularProgressIndicator() }
+        else if (urls.isEmpty()) item { Text("No shared links", color = DefaultDesign.colors.secondary) }
+        else items(urls) { url ->
+            Text(url, Modifier.fillMaxWidth().clickable {
+                failed = runCatching { uri.openUri(url) }.isFailure
+            }.padding(vertical = 12.dp), color = DefaultDesign.colors.accent, style = MaterialTheme.typography.bodyMedium)
+        }
     }
 }
