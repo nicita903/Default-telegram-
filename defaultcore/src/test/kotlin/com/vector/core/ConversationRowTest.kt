@@ -29,4 +29,17 @@ class ConversationRowTest {
         assertTrue(conversationRows(messages, groupChannelAlbums = true).all { it.messages.size == 1 })
         assertTrue(conversationRows(listOf(post(10), post(12)), groupChannelAlbums = false).albumAnchors().isEmpty())
     }
+
+    @Test fun directAndGroupAlbumsRespectSenderAndAlbumBoundaries() {
+        val first = post(1).copy(channelPost = null, senderId = 55)
+        val second = first.copy(id = 2)
+        val rows = conversationRows(listOf(first, second), true)
+        check(rows.single().messages == listOf(first, second))
+        check(rows.albumAnchors()[1L] == 2L)
+        for (other in listOf(second.copy(chatId = 9), second.copy(senderId = 56),
+            second.copy(outgoing = true), second.copy(mediaAlbumId = 0), second.copy(mediaAlbumId = 22),
+            second.copy(restricted = true), second.copy(delivery = Delivery.Failed), second.copy(localCopy = true))) {
+            check(conversationRows(listOf(first, other), true).size == 2)
+        }
+    }
 }

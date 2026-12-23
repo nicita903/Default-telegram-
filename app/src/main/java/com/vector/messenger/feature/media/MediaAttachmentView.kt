@@ -1,6 +1,9 @@
 package com.vector.messenger.feature.media
 
 import androidx.compose.foundation.*
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -35,22 +38,36 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
 @Composable
 fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -> Unit,
     delivery: Delivery?, onCancelUpload: () -> Unit, onRetryUpload: () -> Unit, canRetryUpload: Boolean, retryAt: Long = 0,
-    statusOverlay: (@Composable () -> Unit)? = null, albumTile: Modifier? = null) {
+    statusOverlay: (@Composable () -> Unit)? = null, albumTile: Modifier? = null, stripPreview: Boolean = false) {
     val state by remember(viewModel, item.media.file.id, item.media.thumbnail?.id) { viewModel.observe(item) }
         .collectAsStateWithLifecycle(initialValue = MediaPresentation())
     val file = state.file
     val thumb = item.media.thumbnail
-    val preview = file?.takeIf { item.media.kind == MediaKind.Photo && it.complete && it.path != null }
-        ?: state.thumbnail?.takeIf { it.complete && it.path != null }
+    val thumbnail = state.thumbnail?.takeIf { it.complete && it.path != null }
+    val original = file?.takeIf { item.media.kind == MediaKind.Photo && it.complete && it.path != null }
+    val preview = if (stripPreview) thumbnail ?: original else original ?: thumbnail
     LaunchedEffect(state.session, item.media.file.id, thumb?.id, item.media.file.complete) {
         if (thumb != null) viewModel.preview(item.copy(media = item.media.copy(file = thumb, thumbnail = null)))
         // Completed originals are validated/reused without triggering full-size auto-downloads.
         if (item.media.file.complete) viewModel.preview(item)
-        else if ((albumTile == null || thumb == null && item.media.kind == MediaKind.Photo) &&
+        else if (!stripPreview && (albumTile == null || thumb == null && item.media.kind == MediaKind.Photo) &&
             delivery !in listOf(Delivery.Sending, Delivery.Failed)) viewModel.automatic(item)
     }
     val image by produceState<DecodedMediaImage?>(null, preview?.path, state.session) {
-        value = preview?.path?.let { MediaImages.load(it, if (albumTile == null) 512 else 320, state.session) }
+        value = preview?.path?.let { MediaImages.load(it, if (stripPreview) 144 else if (albumTile == null) 512 else 640, state.session) }
+    }
+    if (stripPreview) {
+        image?.bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        if (item.media.kind == MediaKind.Video) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                DesignIcon(VectorIcons.Play, "Video", Modifier.size(18.dp)
+                    .background(Color.Black.copy(alpha = .42f), androidx.compose.foundation.shape.CircleShape)
+                    .padding(4.dp), tint = Color.White)
+            }
+        } else if (image == null) {
+            DesignIcon(MaterialSymbols.PhotoLibrary, "Photo", Modifier.fillMaxSize().padding(9.dp), tint = DefaultDesign.colors.secondary)
+        }
+        return
     }
     if (item.media.kind in listOf(MediaKind.Photo, MediaKind.Video)) {
         val transfer = file ?: item.media.file.copy(path = null)
@@ -118,14 +135,28 @@ internal fun ConversationMediaTile(width: Int, height: Int, bitmap: android.grap
     val corners = when (LocalAppearance.current.bubbleCorners) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }
     BoxWithConstraints(Modifier.widthIn(max = MessageBubbleMetrics.mediaMaxWidth)) {
         val fitted = fitConversationMedia(width, height, maxWidth.value, maxHeight)
-        Box((albumTile ?: Modifier.size(fitted.width.dp, fitted.height.dp)).clip(RoundedCornerShape(corners)).background(DefaultDesign.colors.raised)
+        Box((albumTile ?: Modifier.size(fitted.width.dp, fitted.height.dp)).clip(if (albumTile == null) RoundedCornerShape(corners) else RectangleShape).background(DefaultDesign.colors.raised)
             .then(if (albumTile != null) Modifier else Modifier.clickable(
                 onClickLabel = if (video) "Play video" else "View photo", onClick = onOpen)),
             contentAlignment = Alignment.Center) {
-            bitmap?.let { Image(it.asImageBitmap(), name, Modifier.fillMaxSize(), contentScale = if (albumTile == null) ContentScale.Fit else ContentScale.Crop) }
+            if (albumTile == null) {
+                bitmap?.let { Image(it.asImageBitmap(), name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+            } else {
+                val appearance = LocalAppearance.current
+                val strength = VectorMotionSpec.strength(appearance)
+                val reveal = animateFloatAsState(if (bitmap == null) 0f else 1f,
+                    VectorMotionSpec.transition(appearance), label = "Album preview")
+                if (bitmap != null) Image(bitmap.asImageBitmap(), name, Modifier.fillMaxSize().graphicsLayer {
+                    alpha = reveal.value
+                    scaleX = 1f + .035f * strength * (1f - reveal.value)
+                    scaleY = scaleX
+                }, contentScale = ContentScale.Crop)
+            }
             if (video) {
                 DesignIcon(VectorIcons.Play, "Play video", Modifier.size(40.dp).background(Color.Black.copy(alpha = .4f), androidx.compose.foundation.shape.CircleShape).padding(10.dp), tint = Color.White)
                 if (duration != null) Text("${duration / 60}:${(duration % 60).toString().padStart(2, '0')}", Modifier.align(Alignment.TopStart).padding(6.dp).background(Color.Black.copy(alpha = .5f), RoundedCornerShape(4.dp)).padding(4.dp), color = Color.White, style = MaterialTheme.typography.labelSmall)
+            } else if (bitmap == null && albumTile != null) {
+                DesignIcon(MaterialSymbols.PhotoLibrary, "Photo", Modifier.size(20.dp), tint = DefaultDesign.colors.secondary)
             } else if (bitmap == null) Text("Photo · tap to view", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodySmall)
             if (statusOverlay != null) Box(Modifier.align(Alignment.BottomEnd).padding(5.dp).background(Color.Black.copy(alpha = .55f), RoundedCornerShape(5.dp)).padding(horizontal = 5.dp, vertical = 2.dp)) {
                 MediaOverlayPalette { statusOverlay() }

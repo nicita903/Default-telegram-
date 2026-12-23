@@ -7,11 +7,11 @@ data class ConversationRow(val messages: List<Message>) {
     val oldest: Message get() = messages.first()
 }
 
-/** Group only contiguous visible channel photos and videos. Keep each message addressable. */
+/** Group only contiguous visible album photos and videos. Keep each message addressable. */
 fun conversationRows(messages: List<Message>, groupChannelAlbums: Boolean): List<ConversationRow> {
     if (!groupChannelAlbums) return messages.asReversed().map { ConversationRow(listOf(it)) }
     fun Message.albumId(): Long? = mediaAlbumId.takeIf {
-        it != 0L && channelPost != null && !restricted && !localCopy && !isService &&
+        it != 0L && !restricted && !localCopy && !isService &&
             delivery != Delivery.Sending && delivery != Delivery.Failed &&
             (media?.kind == MediaKind.Photo || media?.kind == MediaKind.Video)
     }
@@ -23,7 +23,9 @@ fun conversationRows(messages: List<Message>, groupChannelAlbums: Boolean): List
             var start = i
             while (album != null && start > 0) {
                 val previous = messages[start - 1]
-                if (previous.chatId != newest.chatId || previous.albumId() != album) break
+                if (previous.chatId != newest.chatId || previous.albumId() != album ||
+                    previous.outgoing != newest.outgoing || previous.senderId != newest.senderId ||
+                    previous.senderIsChat != newest.senderIsChat || (previous.channelPost == null) != (newest.channelPost == null)) break
                 start--
             }
             add(ConversationRow(messages.subList(start, i + 1)))

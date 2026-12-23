@@ -97,7 +97,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     if (chat?.protectedContent == true) SecureSettingsWindow()
     val isChannel = status.live && chat?.kind == ChatKind.Channel
     val mediaViewModel = LocalMediaViewModel.current
-    val rows = remember(messages, isChannel, mediaViewModel) { conversationRows(messages, isChannel && mediaViewModel != null) }
+    val rows = remember(messages, mediaViewModel) { conversationRows(messages, mediaViewModel != null) }
     val rowIds = remember(rows) { rows.map { it.newest.id } }
     val albumAnchors = remember(rows) { rows.albumAnchors() }
     val currentChannel by viewModel.currentChannel.collectAsStateWithLifecycle()
@@ -459,35 +459,49 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 val message = row.newest
                 val previous = rows.getOrNull(index + 1)?.newest
                 if (row.messages.size > 1 && mediaViewModel != null) {
-                    Column(Modifier.fillMaxWidth().excludeModuleGestures().then(if (lightweightEffects) Modifier else Modifier.animateItem(
-                        fadeInSpec = if (autoScroll.restoring) null else ChatMotion.fade(appearance),
-                        placementSpec = null, fadeOutSpec = ChatMotion.fade(appearance)))) {
-                        MessageDateSeparator(row.oldest.date, previous?.date)
-                        if (history.chatId == chatId && row.messages.any { it.id == history.unreadMessageId }) {
-                            Text("${history.initialUnreadCount} unread messages", Modifier.fillMaxWidth().padding(vertical = 6.dp),
-                                color = colors.accent, style = MaterialTheme.typography.labelSmall,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    val unread = if (history.chatId == chatId && row.messages.any { it.id == history.unreadMessageId })
+                        history.initialUnreadCount else 0
+                    val groupedAlbum = message.channelPost == null && unread == 0 &&
+                        MessageGrouping.position(previous, row.oldest, null) == MessageGroupPosition.LAST
+                    ConversationMessageRow(row.oldest, previous, groupedAlbum, unread,
+                        if (lightweightEffects) Modifier else Modifier.animateItem(
+                            fadeInSpec = if (autoScroll.restoring) null else ChatMotion.fade(appearance),
+                            placementSpec = null, fadeOutSpec = ChatMotion.fade(appearance))) {
+                        if (!message.outgoing && chat?.kind == ChatKind.Group) {
+                            TelegramAvatar(message.senderName ?: chat.title, if (message.senderId != 0L) null else chat.photo,
+                                28.dp, if (message.senderId != 0L) message.senderId else chat.id,
+                                user = message.senderId != 0L && !message.senderIsChat)
+                            Spacer(Modifier.width(8.dp))
                         }
-                        ChannelAlbum(row, mediaByMessage, mediaViewModel, selection, liftedMessage,
-                            onOpen = { mediaSelection = it }, onSelect = { enterSelection(it, feedback = false) },
-                            onControl = { id, source ->
-                                actionSource = source
-                                actionAnchor = source()
-                                liftedMessage = id
-                                actionsFor = id
-                            }) { post ->
-                            MessageBubble(post.copy(media = null), byId[post.replyTo], MessageGroupPosition.SINGLE,
-                                onActions = {}, onReply = {}, onReaction = { viewModel.react(chatId, post.id, it) },
-                                onCancelUpload = {}, onRetryUpload = {}, onOpenAttachment = {}, onMedia = {},
-                                mediaViewModel = null, mediaItem = null, statusVisible = message.id in visibleStatusIds,
-                                statusTransitions = viewModel.messageStatusTransitions, statusSession = status.session,
-                                preview = true, selectionMode = selection.active,
-                                onLink = if (selection.active) null else { link -> openLink(link, post.canSave && chat?.protectedContent != true) })
-                        }
-                        if (!selection.active && channelClient != null) row.messages.firstOrNull { it.channelPost?.comments != null }?.let { post ->
-                            val count = post.channelPost?.comments ?: 0
-                            DefaultAction(channelCommentLabel(count), { threadPost = post.id }, icon = VectorIcons.Chat,
-                                compact = true, modifier = Modifier.align(if (message.outgoing) Alignment.End else Alignment.Start))
+                        Column {
+                            if (!message.outgoing && !groupedAlbum && chat?.kind == ChatKind.Group) message.senderName?.let {
+                                Text(it, color = colors.accent, style = MaterialTheme.typography.labelSmall)
+                            }
+                            ChannelAlbum(row, mediaByMessage, mediaViewModel, selection, liftedMessage,
+                                onOpen = { mediaSelection = it }, onSelect = { enterSelection(it, feedback = false) },
+                                onControl = { id, source ->
+                                    actionSource = source
+                                    actionAnchor = source()
+                                    liftedMessage = id
+                                    actionsFor = id
+                                }) { post, albumContent ->
+                                MessageBubble(post.copy(media = null), byId[post.replyTo], MessageGroupPosition.SINGLE,
+                                    onActions = {}, onReply = {
+                                        if (canCompose && !selection.active && !busy && !recording) { editId = null; replyTo = post.id }
+                                    }, onReaction = { viewModel.react(chatId, post.id, it) },
+                                    onCancelUpload = {}, onRetryUpload = {}, onOpenAttachment = {}, onMedia = {},
+                                    mediaViewModel = null, mediaItem = null, statusVisible = message.id in visibleStatusIds,
+                                    statusTransitions = viewModel.messageStatusTransitions, statusSession = status.session,
+                                    pressHandled = true, selectionMode = selection.active,
+                                    visualAttachment = albumContent != null, attachmentContent = albumContent,
+                                    reactionsEnabled = false,
+                                    onLink = if (selection.active) null else { link -> openLink(link, post.canSave && chat?.protectedContent != true) })
+                            }
+                            if (!selection.active && channelClient != null) row.messages.firstOrNull { it.channelPost?.comments != null }?.let { post ->
+                                val count = post.channelPost?.comments ?: 0
+                                DefaultAction(channelCommentLabel(count), { threadPost = post.id }, icon = VectorIcons.Chat,
+                                    compact = true, modifier = Modifier.align(if (message.outgoing) Alignment.End else Alignment.Start))
+                            }
                         }
                     }
                     return@itemsIndexed
@@ -944,7 +958,7 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
     val videoCircle = message.media?.kind == MediaKind.VideoNote
     val standalone = videoCircle || message.media?.kind in listOf(MediaKind.Sticker, MediaKind.AnimatedEmoji, MediaKind.Animation)
     val visualMedia = visualAttachment || (message.media?.kind in listOf(MediaKind.Photo, MediaKind.Video) && mediaItem != null && mediaViewModel != null)
-    val captionAbove = visualMedia && message.channelPost != null && message.captionAboveMedia && message.text.isNotEmpty()
+    val captionAbove = visualMedia && (message.channelPost != null || visualAttachment) && message.captionAboveMedia && message.text.isNotEmpty()
     val overlayStatus = visualMedia && (message.text.isEmpty() || captionAbove)
     val bubbleMaxWidth = if (visualAttachment) MessageBubbleMetrics.mediaMaxWidth else if (visualMedia) fitConversationMedia(message.media?.width ?: 0, message.media?.height ?: 0,
         MessageBubbleMetrics.mediaMaxWidth.value, (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .55f).coerceIn(160f, 400f)).width.dp else MessageBubbleMetrics.maxWidth
@@ -953,7 +967,8 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
     val translation = animateFloatAsState(drag, VectorMotionSpec.replyFollow(LocalAppearance.current), label = "Swipe to reply")
     val replyDistance = with(LocalDensity.current) { 48.dp.toPx() }
     val currentReply by rememberUpdatedState(onReply)
-    val shape = if (visualMedia) RoundedCornerShape(when (LocalAppearance.current.messageCorners(outgoing)) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }) else DefaultDesign.messageShape(position, outgoing)
+    val shape = if (visualAttachment && message.mediaAlbumId != 0L) RoundedCornerShape(18.dp)
+        else if (visualMedia) RoundedCornerShape(when (LocalAppearance.current.messageCorners(outgoing)) { 0 -> 6.dp; 3 -> 8.dp; 4 -> 12.dp; else -> 10.dp }) else DefaultDesign.messageShape(position, outgoing)
     val appearance = LocalAppearance.current
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
@@ -1054,8 +1069,8 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
                     color = colors.secondary, style = MaterialTheme.typography.labelSmall)
             }
             message.poll?.let { ChannelPollContent(it, onVote.takeUnless { preview || selectionMode }) }
-            if (!videoCircle && !overlayStatus) Row(Modifier.align(Alignment.End).then(if (visualMedia) Modifier.padding(horizontal = 12.dp, vertical = 8.dp) else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                if (message.text.isNotEmpty() && message.poll == null) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = false),
+            if (!videoCircle && !overlayStatus) Row(Modifier.align(Alignment.End).then(if (visualMedia) Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp) else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                if (message.text.isNotEmpty() && message.poll == null) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = visualMedia),
                     active = statusVisible, color = if (message.localCopy && message.localHighlight) colors.text else messageForeground(outgoing),
                     style = messageTypography(outgoing), formatted = message.formattedText,
                     onLink = onLink.takeUnless { preview || selectionMode }, onLinkHitTest = onLinkHitTest)
