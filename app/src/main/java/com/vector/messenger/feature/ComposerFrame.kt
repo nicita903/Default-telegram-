@@ -18,6 +18,12 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Size
 
+// Use the same rounded slot sizes for line wrapping and actual placement.
+internal fun Density.composerSideSlot(buttonSize: Int) = (if (buttonSize == 2) 52.dp else 48.dp).roundToPx()
+
+internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
+    (width - 2 * 4.dp.roundToPx() - 2 * composerSideSlot(buttonSize) - 48.dp.roundToPx()).coerceAtLeast(1)
+
 /** Shared measure/placement path for real input and the isolated appearance editor. */
 @Composable internal fun ComposerFrame(compactHeight: Int, expandedTextHeight: Int, progress: () -> Float,
     modifier: Modifier = Modifier, draftWidth: Int? = null, messageEditorVisible: Boolean = true,
@@ -82,25 +88,29 @@ import androidx.compose.ui.geometry.Size
                 parts.forEachIndexed { i, part -> buttons[i].placeRelative(positions.getValue(part), rowY) }
             }
         }
-        val legacy = c.style == ComposerStyle.Adaptive && c.adaptiveOrder == DefaultComposerOrder && c.buttonSize == 1 && width >= 240.dp.roundToPx()
-        val compactButton = if (legacy) 42.dp.roundToPx() else when (c.buttonSize) { 2 -> 52.dp.roundToPx(); else -> action }
+        val compactButton = composerSideSlot(c.buttonSize)
         val pill = ((width - edge * 2 - action - gap * 2) / 2).coerceAtLeast(1)
         val expandedHeight = maxOf(52.dp.roundToPx(), textHeight.value.roundToInt() + 24.dp.roundToPx()) + action
         val height = constraints.constrainHeight(blend(compactSize.value.roundToInt(), expandedHeight))
         val editorHeight = (height - (action * p).roundToInt()).coerceAtLeast(1)
         val order = c.order
-        val compactTextWidth = (width - edge * 2 - compactButton * 3).coerceAtLeast(1)
+        val compactTextWidth = composerEditorWidth(width, c.buttonSize)
         val compactPositions = mutableMapOf<ComposerPart, Int>()
         var cursor = edge
-        order.forEach { part -> compactPositions[part] = cursor; cursor += if (part == ComposerPart.Text) compactTextWidth else compactButton }
+        order.forEach { part ->
+            compactPositions[part] = cursor
+            cursor += when (part) {
+                ComposerPart.Text -> compactTextWidth
+                ComposerPart.Action -> action
+                else -> compactButton
+            }
+        }
         val actionOrder = order.filter { it != ComposerPart.Text }
         val expandedPositions = mutableMapOf<ComposerPart, Int>()
         cursor = edge
         actionOrder.forEach { part -> expandedPositions[part] = cursor; cursor += if (part == ComposerPart.Action) action + gap else pill + gap }
-        val maxMessageWidth = minOf((width * .88f).roundToInt(), 310.dp.roundToPx()).coerceAtLeast(1)
-        val messageWidth = (draftWidth ?: maxMessageWidth).coerceIn(minOf(180.dp.roundToPx(), maxMessageWidth), maxMessageWidth)
-        val left = if (legacy) blend(92.dp.roundToPx(), 12.dp.roundToPx()) else if (c.style == ComposerStyle.Message) width - messageWidth - edge else blend(compactPositions.getValue(ComposerPart.Text), 12.dp.roundToPx())
-        val textWidth = if (legacy) width - left - blend(56.dp.roundToPx(), 12.dp.roundToPx()) else if (c.style == ComposerStyle.Message) messageWidth else blend(compactTextWidth, width - 24.dp.roundToPx())
+        val left = blend(compactPositions.getValue(ComposerPart.Text), 12.dp.roundToPx())
+        val textWidth = blend(compactTextWidth, width - 24.dp.roundToPx())
         val editor = children[0].measure(Constraints.fixed(textWidth.coerceAtLeast(1), editorHeight))
         val parts = listOf(ComposerPart.Attachment, ComposerPart.Emoji, ComposerPart.Action)
         val buttons = parts.mapIndexed { index, part ->
@@ -114,11 +124,7 @@ import androidx.compose.ui.geometry.Size
             val below = c.style == ComposerStyle.Message && c.draftBelow
             editor.placeRelative(left, if (below) action else 0)
             parts.forEachIndexed { index, part ->
-                val x = if (legacy) when (part) {
-                    ComposerPart.Attachment -> edge
-                    ComposerPart.Emoji -> blend(edge + compactButton, edge + pill + gap)
-                    else -> width - edge - action
-                } else blend(compactPositions.getValue(part), expandedPositions.getValue(part))
+                val x = blend(compactPositions.getValue(part), expandedPositions.getValue(part))
                 buttons[index].placeRelative(x, if (below) 0 else y)
                 geometry?.set(part, Rect(x.toFloat(), y.toFloat(), (x + buttons[index].width).toFloat(), (y + action).toFloat()))
             }

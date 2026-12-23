@@ -177,9 +177,9 @@ private fun ComposerPart.target() = when (this) {
                     Box(Modifier.slot(part).then(if (visible) Modifier.testTag("appearance_composer_${part.name}") else Modifier.clearAndSetSemantics {})) {
                         ComposerControl(icon, "Customize ${target.label.lowercase()}", { onSelect(target) },
                             enabled = visible, emphasized = part == ComposerPart.Action && showSend,
-                            customColor = color, shape = shape,
-                            inset = { if (part == ComposerPart.Keyboard) 0.dp else 3.dp })
-                        if (chosen) Box(Modifier.matchParentSize().padding(horizontal = 2.dp, vertical = 5.dp)
+                            customColor = color, shape = shape, composerButton = true,
+                            inset = { if (message && part != ComposerPart.Action) 0.dp else 3.dp })
+                        if (chosen) Box(Modifier.matchParentSize().padding(horizontal = 2.dp, vertical = 2.dp)
                             .border(1.dp, DefaultDesign.colors.accent, shape))
                     }
                 }

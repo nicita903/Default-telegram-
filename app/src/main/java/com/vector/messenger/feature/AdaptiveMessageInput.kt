@@ -190,7 +190,7 @@ fun AdaptiveMessageInput(
             val textStyle = composerTextStyle()
             val measurer = rememberTextMeasurer(cacheSize = 4)
             // Decide against the compact width even while expanded to avoid wrapping feedback.
-            val compactWidth = with(density) { (maxWidth - 148.dp).roundToPx().coerceAtLeast(1) }
+            val compactWidth = with(density) { composerEditorWidth(maxWidth.roundToPx(), settings.composer.buttonSize) }
             val expandedWidth = with(density) { (if (settings.composer.style == ComposerStyle.Message) minOf(maxWidth, MessageBubbleMetrics.maxWidth) - MessageBubbleMetrics.horizontalPadding * 2 else maxWidth - 24.dp).roundToPx().coerceAtLeast(1) }
             val compactText = remember(value.text, compactWidth, textStyle, measurer) {
                 measurer.measure(AnnotatedString(value.text), textStyle,
@@ -246,11 +246,11 @@ fun AdaptiveMessageInput(
                         }
                     })
                 if (!allowFiles) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
-                    enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.attachmentColor ?: settings.composer.buttons, inset = { 3.dp * (1f - morph.value) })
+                    composerButton = true, enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.attachmentColor ?: settings.composer.buttons, inset = { ComposerInset * (1f - morph.value) })
                 if (textOnly) Spacer(Modifier.size(0.dp)) else ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
                     if (emojiOpen) "Show keyboard" else "Choose emoji, stickers or GIFs", {
                         if (emojiOpen) openKeyboard() else openEmoji()
-                    }, enabled = enabled && !busy && !recording, customColor = settings.composer.emojiColor ?: settings.composer.buttons, animateIcon = true, inset = { 3.dp * (1f - morph.value) }, onLongClick = {
+                    }, composerButton = true, enabled = enabled && !busy && !recording, customColor = settings.composer.emojiColor ?: settings.composer.buttons, animateIcon = true, inset = { ComposerInset * (1f - morph.value) }, onLongClick = {
                         if (settings.haptics) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         openLibrary(1)
                     })
@@ -262,14 +262,20 @@ fun AdaptiveMessageInput(
                         else if (live && videoMode) com.vector.messenger.feature.video.VideoNoteButton(chatId, replyTo, enabled && showMic && !busy, composerStyle = true)
                         else if (live) VoiceMicrophone(chatId, replyTo, enabled && showMic && !busy,
                             onTap = { if (!recording) video?.mode(true) }, composerStyle = true)
-                        else ComposerControl(VectorIcons.Microphone, "Voice messages require Telegram", {}, enabled = false)
+                        else ComposerControl(VectorIcons.Microphone, "Voice messages require Telegram", {}, enabled = false, composerButton = true, inset = { ComposerInset })
                     }
-                    if (!showMic) Box(Modifier.fillMaxSize().graphicsLayer { alpha = actionAlpha.value }) {
+                    if (!showMic) Box(Modifier.fillMaxSize().graphicsLayer {
+                        alpha = actionAlpha.value
+                        val remaining = (1f - actionAlpha.value) * VectorMotionSpec.strength(settings)
+                        scaleX = 1f - .18f * remaining
+                        scaleY = scaleX
+                        rotationZ = -12f * remaining
+                    }) {
                         ComposerControl(if (editing) VectorIcons.Check else VectorIcons.Send,
                             if (editing) "Save message edit" else if (live) "Send message" else "Send demo message", {
                                 onSubmit()
                             },
-                            enabled = enabled && !busy && !recording && (value.text.isNotBlank() || (!editing && attachmentName != null)), emphasized = true, customColor = settings.composer.send)
+                            enabled = enabled && !busy && !recording && (value.text.isNotBlank() || (!editing && attachmentName != null)), composerButton = true, emphasized = true, customColor = settings.composer.send, inset = { ComposerInset })
                     }
                 }
                 Box(Modifier.graphicsLayer { alpha = 1f - keyboardHidden; scaleX = 1f - .08f * keyboardHidden; scaleY = scaleX }
@@ -277,7 +283,7 @@ fun AdaptiveMessageInput(
                     // Keep the layout slot for its smooth collapse, but remove the duplicate
                     // control as soon as the emoji toggle becomes the keyboard action.
                     if (!emojiOpen && !keyboardHandoff) ComposerControl(VectorIcons.Keyboard, "Show keyboard", ::openKeyboard,
-                        enabled = messageStyle && !imeVisible && enabled && !recording, customColor = settings.composer.keyboardColor ?: settings.composer.buttons, inset = { 0.dp })
+                        composerButton = true, enabled = messageStyle && !imeVisible && enabled && !recording, customColor = settings.composer.keyboardColor ?: settings.composer.buttons, inset = { 0.dp })
                 }
             })
         }
@@ -303,7 +309,7 @@ private fun InputContext(title: String, preview: String, onCancel: () -> Unit, e
     }
 }
 
-/** A 36dp material surface inside a taller hit area; the layout supplies the pill width. */
+/** Only message inputs opt in to the larger matte surface. */
 @Composable
 @OptIn(ExperimentalFoundationApi::class)
 internal fun ComposerControl(
@@ -312,25 +318,30 @@ internal fun ComposerControl(
     onLongClick: (() -> Unit)? = null, customColor: Long? = null, animateIcon: Boolean = false,
     label: String? = null, modifier: Modifier = Modifier, selectedSurface: Boolean = false, stackedLabel: Boolean = false,
     shape: androidx.compose.ui.graphics.Shape = composerControlShape(),
+    composerButton: Boolean = false,
 ) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.96f, settings) else 1f,
+    val matte = if (composerButton && customColor == null && !emphasized && !selectedSurface) matteComposerBrush() else null
+    val tick = if (composerButton) rememberLightTick() else null
+    val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(if (composerButton) .945f else .96f, settings) else 1f,
         VectorMotionSpec.press(pressed, settings), label = "Composer press")
     val fill = animateColorAsState(when {
         emphasized && enabled -> customColor?.let { androidx.compose.ui.graphics.Color(it) } ?: if (pressed) colors.pressedAccent else colors.accent
         selectedSurface -> colors.accent.copy(alpha = if (pressed) .27f else .18f)
+        matte != null -> colors.text.copy(alpha = if (pressed) .065f else 0f)
+        composerButton && customColor != null -> androidx.compose.ui.graphics.Color(customColor)
         pressed -> colors.text.copy(alpha = .14f)
         else -> customColor?.let { androidx.compose.ui.graphics.Color(it) } ?: composerControlSurface()
     }, VectorMotionSpec.feedback(settings), label = "Composer surface")
     Box(modifier.fillMaxSize().combinedClickable(interactionSource = interaction, indication = null,
-        enabled = enabled, role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
-        Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = 6.dp)
+        enabled = enabled, role = Role.Button, onClick = { tick?.invoke(); onClick() }, onLongClick = onLongClick, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxSize().padding(horizontal = inset(), vertical = if (composerButton) ComposerInset else 6.dp)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-            .clip(shape).background(fill.value), contentAlignment = Alignment.Center) {
-            val iconSize = when (settings.composer.buttonSize) { 0 -> DefaultDesign.secondaryIcon; 2 -> DefaultDesign.iconSize; else -> 20.dp }
+            .clip(shape).then(if (matte != null) Modifier.background(matte) else Modifier).background(fill.value), contentAlignment = Alignment.Center) {
+            val iconSize = if (composerButton) composerRecordingIconSize() else when (settings.composer.buttonSize) { 0 -> DefaultDesign.secondaryIcon; 2 -> DefaultDesign.iconSize; else -> 20.dp }
             val tint = when {
                 !enabled -> colors.secondary.copy(alpha = .5f)
                 emphasized -> if (customColor == null) colors.onAccent else accentForSurface(colors.onAccent, fill.value)
