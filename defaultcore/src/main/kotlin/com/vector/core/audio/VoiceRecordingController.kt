@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.*
 
 interface VoiceCapture {
     suspend fun start(interrupted: (String) -> Unit)
+    suspend fun setPaused(paused: Boolean) { error("Pause unavailable") }
+    suspend fun preview(progress: (Long) -> Unit) { error("Preview unavailable") }
     suspend fun meter(): Pair<Long, Int>
     suspend fun finish(amplitudes: List<Int>): VoiceClip
     suspend fun cancel()
@@ -18,7 +20,8 @@ interface VoiceCapture {
 enum class RecordingPhase { Idle, Starting, Recording, Locked, Finishing, Sending, Failed, Uncertain }
 data class RecordingState(val chatId: Long? = null, val phase: RecordingPhase = RecordingPhase.Idle,
     val duration: Long = 0, val amplitudes: List<Int> = emptyList(), val error: String? = null, val retryAvailable: Boolean = false,
-    val permissionRequired: Boolean = false)
+    val permissionRequired: Boolean = false, val paused: Boolean = false,
+    val changing: Boolean = false, val previewMs: Long? = null)
 data class VoiceAccepted(val chatId: Long, val replyTo: Long?)
 
 /** Recording ownership and send lifecycle, independent of Android for deterministic testing. */
@@ -30,6 +33,8 @@ class VoiceRecordingController(private val recorder: VoiceCapture, private val c
     private val acceptedEvents = MutableSharedFlow<VoiceAccepted>(extraBufferCapacity = 1)
     val accepted = acceptedEvents.asSharedFlow()
     private var job: Job? = null
+    private var previewJob: Job? = null
+    private var pauseJob: Job? = null
     private var cleanup: Job? = null
     private var clip: VoiceClip? = null
     private var reply: Long? = null
@@ -49,9 +54,12 @@ class VoiceRecordingController(private val recorder: VoiceCapture, private val c
                 recorder.start { reason -> if (epoch == generation) cancel(reason) }
                 ensureActive(); if (epoch != generation) return@launch
                 mutable.update { it.copy(phase = if (lockRequested) RecordingPhase.Locked else RecordingPhase.Recording) }
-                launch { while (isActive) { ghost.sendAction(chatId, GhostActivity.RecordingVoice); delay(4000) } }
+                launch { while (isActive) { if (!mutable.value.paused) ghost.sendAction(chatId, GhostActivity.RecordingVoice); delay(4000) } }
                 while (isActive) {
+                    if (mutable.value.paused || mutable.value.changing) { delay(80); continue }
                     val (elapsed, amplitude) = recorder.meter()
+                    ensureActive()
+                    if (mutable.value.paused || mutable.value.changing) continue
                     if (measured.size < 7500) measured += amplitude
                     mutable.update { it.copy(duration = elapsed, amplitudes = measured.takeLast(48)) }
                     delay(80)
@@ -61,11 +69,53 @@ class VoiceRecordingController(private val recorder: VoiceCapture, private val c
         }
     }
     fun lock() { lockRequested = true; if (mutable.value.phase == RecordingPhase.Recording) mutable.update { it.copy(phase = RecordingPhase.Locked) } }
+    fun togglePause() {
+        val state = mutable.value
+        if (state.phase != RecordingPhase.Locked || state.changing) return
+        val token = epoch
+        mutable.update { it.copy(changing = true, error = null) }
+        pauseJob = scope.launch {
+            try {
+                previewJob?.cancelAndJoin()
+                recorder.setPaused(!state.paused)
+                ensureActive()
+                if (token != epoch) return@launch
+                mutable.update { it.copy(paused = !state.paused, changing = false, previewMs = null,
+                    amplitudes = if (state.paused) measured.takeLast(48) else voiceWaveform(measured)) }
+                state.chatId?.let { ghost.sendAction(it, if (state.paused) GhostActivity.RecordingVoice else GhostActivity.Cancel) }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (token == epoch) mutable.update { it.copy(changing = false, error = "Could not change recording state.") }
+            }
+        }
+    }
+    fun togglePreview() {
+        val state = mutable.value
+        if (state.phase != RecordingPhase.Locked || !state.paused || state.changing) return
+        if (previewJob?.isCompleted == false) { previewJob?.cancel(); return }
+        val token = epoch
+        mutable.update { it.copy(previewMs = 0L, error = null) }
+        previewJob = scope.launch {
+            try {
+                recorder.preview { position ->
+                    if (token == epoch) mutable.update { it.copy(previewMs = position) }
+                }
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) {
+                if (token == epoch) mutable.update { it.copy(error = "Preview unavailable. Resume recording or send the note.") }
+            } finally {
+                if (token == epoch) mutable.update { it.copy(previewMs = null) }
+            }
+        }
+    }
     private fun stopJobs() {
+        previewJob?.cancel()
+        pauseJob?.cancel()
         job?.cancel(); job = null
         mutable.value.chatId?.let { ghost.sendAction(it, GhostActivity.Cancel) }
     }
     fun send() {
+        if (mutable.value.changing) return
         if (mutable.value.phase == RecordingPhase.Starting) { cancel("Hold until recording begins before releasing."); return }
         if (mutable.value.phase !in listOf(RecordingPhase.Recording, RecordingPhase.Locked, RecordingPhase.Failed)) return
         if (mutable.value.phase == RecordingPhase.Failed && clip == null) return

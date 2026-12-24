@@ -29,6 +29,8 @@ class VoiceRecorder @Inject constructor(@ApplicationContext private val context:
     private var recorder: MediaRecorder? = null
     private var file: File? = null
     private var started = 0L
+    private var pausedAt = 0L
+    private fun elapsed() = (pausedAt.takeIf { it != 0L } ?: SystemClock.elapsedRealtime()) - started
     private var focus: AudioFocusRequest? = null
     private var cleaned = false
     private var recordingCallback: AudioManager.AudioRecordingCallback? = null
@@ -69,7 +71,7 @@ class VoiceRecorder @Inject constructor(@ApplicationContext private val context:
                 }
             }
             next.registerAudioRecordingCallback(context.mainExecutor, callback); recordingCallback = callback
-            next.prepare(); next.start(); started = SystemClock.elapsedRealtime()
+            next.prepare(); next.start(); pausedAt = 0L; started = SystemClock.elapsedRealtime()
             var routeId = next.routedDevice?.id ?: 0
             val route = AudioRouting.OnRoutingChangedListener { router ->
                 val incoming = router.routedDevice?.id ?: 0
@@ -79,14 +81,55 @@ class VoiceRecorder @Inject constructor(@ApplicationContext private val context:
             next.addOnRoutingChangedListener(route, Handler(Looper.getMainLooper())); routingCallback = route
         } catch (failure: Exception) { release(); target.delete(); file = null; throw failure }
     } }
+    override suspend fun setPaused(paused: Boolean) = withContext(Dispatchers.IO) {
+        guard.withLock {
+            val current = checkNotNull(recorder)
+            if (paused && pausedAt == 0L) {
+                current.pause()
+                pausedAt = SystemClock.elapsedRealtime()
+            } else if (!paused && pausedAt != 0L) {
+                current.resume()
+                started += SystemClock.elapsedRealtime() - pausedAt
+                pausedAt = 0L
+            }
+            Unit
+        }
+    }
+
+    // Read only the bytes already emitted by the encoder. Never finalize or modify the draft.
+    override suspend fun preview(progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
+        guard.withLock {
+            check(pausedAt != 0L)
+            val source = checkNotNull(file)
+            val player = MediaPlayer()
+            try {
+                val end = CompletableDeferred<Unit>()
+                player.setOnCompletionListener { end.complete(Unit) }
+                player.setOnErrorListener { _, _, _ ->
+                    end.completeExceptionally(IllegalStateException("Unavailable audio"))
+                    true
+                }
+                source.inputStream().use { player.setDataSource(it.fd, 0L, source.length()) }
+                player.prepare()
+                ensureActive()
+                player.start()
+                while (!end.isCompleted) {
+                    progress(player.currentPosition.toLong())
+                    delay(60)
+                }
+                end.await()
+            } finally { player.release() }
+        }
+    }
+
     override suspend fun meter(): Pair<Long, Int> = withContext(Dispatchers.IO) { guard.withLock {
         val current = recorder ?: return@withLock 0L to 0
-        (SystemClock.elapsedRealtime() - started) to current.maxAmplitude.coerceIn(0, 32767)
+        elapsed() to current.maxAmplitude.coerceIn(0, 32767)
     } }
     override suspend fun finish(amplitudes: List<Int>): VoiceClip = withContext(Dispatchers.IO) { guard.withLock {
         val current = recorder ?: error("No recording")
         val target = file ?: error("No recording")
-        val duration = SystemClock.elapsedRealtime() - started
+        val duration = elapsed()
         try {
             current.stop()
             check(duration >= 800 && target.length() > 0)

@@ -19,6 +19,8 @@ class VoiceViewModel @Inject constructor(recorder: VoiceRecorder, chats: ChatRep
     fun start(chatId: Long, reply: Long?, locked: Boolean = false) = controller.start(chatId, reply, locked)
     fun send() = controller.send()
     fun lock() = controller.lock()
+    fun togglePause() = controller.togglePause()
+    fun togglePreview() = controller.togglePreview()
     fun cancel(error: String? = null) = controller.cancel(error)
     fun leave(chatId: Long) = controller.leave(chatId)
     fun permissionDenied() = controller.permissionDenied()

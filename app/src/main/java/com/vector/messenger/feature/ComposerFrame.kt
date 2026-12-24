@@ -9,6 +9,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.unit.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import com.vector.messenger.design.*
@@ -27,10 +28,18 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
 /** Shared measure/placement path for real input and the isolated appearance editor. */
 @Composable internal fun ComposerFrame(compactHeight: Int, expandedTextHeight: Int, progress: () -> Float,
     modifier: Modifier = Modifier, draftWidth: Int? = null, messageEditorVisible: Boolean = true,
-    keyboardHidden: Float = 0f, onGeometry: ((Map<ComposerPart, Rect>) -> Unit)? = null,
-    frameFill: Color? = null, frameRadius: Dp? = null, content: @Composable () -> Unit) {
+    handPull: Float? = null, onGeometry: ((Map<ComposerPart, Rect>) -> Unit)? = null,
+    frameFill: Color? = null, frameRadius: Dp? = null, mirrored: Boolean = false, content: @Composable () -> Unit) {
     val a = LocalAppearance.current
     val c = a.composer
+    val strength = VectorMotionSpec.strength(a)
+    val endpoint = if (mirrored) 1f else 0f
+    val hand = animateFloatAsState(
+        if (strength > 0f) handPull ?: endpoint else endpoint,
+        if (handPull != null && strength > 0f) VectorMotionSpec.feedback(a)
+        else androidx.compose.animation.core.tween(VectorMotionSpec.duration(370, a),
+            easing = androidx.compose.animation.core.CubicBezierEasing(.22f, .74f, .18f, 1f)),
+        label = "Composer hand switch")
     val surface = c.background?.let { Color(it) } ?: DefaultDesign.colors.panel
     val fill = frameFill ?: surface.copy(alpha = c.opacity?.div(100f) ?: if (!DefaultDesign.colors.isWhite && a.canvasBackground == AppBackground.Amoled) 1f else .88f)
     val draftReveal = animateFloatAsState(if (messageEditorVisible) 1f else 0f,
@@ -47,45 +56,70 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
         fun blend(from: Int, to: Int) = (from + (to - from) * p).roundToInt()
         val width = constraints.maxWidth
         val action = 48.dp.roundToPx()
+        // The primary action travels above the other controls. The editor stays readable.
+        fun Placeable.PlacementScope.moveButton(button: Placeable, x: Int, y: Int, part: ComposerPart): Int {
+            val t = hand.value.coerceIn(0f, 1f)
+            val primary = part == ComposerPart.Action
+            val lead = when (part) {
+                ComposerPart.Action -> .14f
+                ComposerPart.Emoji -> -.08f
+                ComposerPart.Keyboard -> -.16f
+                else -> .045f
+            }
+            val at = handPosition(x, button.width, width, t, lead)
+            val arc = (4f * t * (1f - t)).coerceIn(0f, 1f)
+            button.placeRelativeWithLayer(at, y, zIndex = if (primary) 2f else 1f) {
+                val travel = arc * strength.coerceAtMost(1f)
+                scaleX = 1f - (if (primary) .12f else .25f) * travel
+                scaleY = scaleX
+                translationY = (if (primary) -6.dp else 4.dp).toPx() * travel
+                alpha = if (primary) 1f else 1f - .84f * travel * travel
+            }
+            return at
+        }
         val edge = 4.dp.roundToPx(); val gap = 6.dp.roundToPx()
         if (c.style == ComposerStyle.Message) {
             val inset = 0 // The Message composer parent uses the same 6dp margin as messages.
             val maxBubble = minOf(width - inset * 2, MessageBubbleMetrics.maxWidth.roundToPx()).coerceAtLeast(1)
             val bubbleWidth = (draftWidth ?: maxBubble).coerceIn(1, maxBubble)
             val reveal = draftReveal.value
-            val editorHeight = ((textHeight.value + (MessageBubbleMetrics.verticalPadding * 2).roundToPx()) * reveal).roundToInt()
-            val spacing = (8.dp.toPx() * reveal).roundToInt()
+            val room = (constraints.maxHeight - action).coerceAtLeast(0)
+            val spacing = (8.dp.toPx() * reveal).roundToInt().coerceAtMost(room)
+            val editorHeight = ((textHeight.value + (MessageBubbleMetrics.verticalPadding * 2).roundToPx()) * reveal)
+                .roundToInt().coerceIn(0, room - spacing)
             val height = constraints.constrainHeight(editorHeight + spacing + action)
             // Keep a measured focus target for the IME without reserving draft space.
             val editor = children[0].measure(Constraints.fixed(bubbleWidth, editorHeight.coerceAtLeast(1)))
-            val visibility = (1f - keyboardHidden).coerceIn(0f, 1f)
-            val flexible = ((width - inset * 2 - action - gap * (2f + visibility)) / (2f + visibility)).coerceAtLeast(1f)
             val parts = listOf(ComposerPart.Attachment, ComposerPart.Emoji, ComposerPart.Action, ComposerPart.Keyboard)
+            val flexible = (width - action - gap * 3).coerceAtLeast(0)
             val sizes = parts.associateWith { part -> when (part) {
                 ComposerPart.Action -> action
-                ComposerPart.Keyboard -> (flexible * visibility).roundToInt()
-                else -> flexible.roundToInt()
+                ComposerPart.Keyboard -> flexible - 2 * (flexible / 3)
+                else -> flexible / 3
             } }
             val buttons = parts.mapIndexed { i, part -> children[i + 1].measure(Constraints.fixed(sizes.getValue(part), action)) }
             val positions = mutableMapOf<ComposerPart, Int>()
             var x = inset
             c.messageOrder.forEach { part ->
                 positions[part] = x
-                x += sizes.getValue(part) + (gap * if (part == ComposerPart.Keyboard) visibility else 1f).roundToInt()
+                x += sizes.getValue(part) + gap
             }
             val editorY = if (c.draftBelow) action + spacing else 0
             val rowY = if (c.draftBelow) 0 else editorHeight + spacing
             val editorX = width - inset - bubbleWidth
             return@Layout layout(width, height) {
+                val locations = parts.mapIndexed { i, part ->
+                    moveButton(buttons[i], positions.getValue(part), rowY, part)
+                }
                 onGeometry?.invoke(buildMap {
                     put(ComposerPart.Text, Rect(editorX.toFloat(), editorY.toFloat(), (editorX + bubbleWidth).toFloat(), (editorY + editorHeight).toFloat()))
-                    parts.forEach { part -> val left = positions.getValue(part); put(part, Rect(left.toFloat(), rowY.toFloat(), (left + sizes.getValue(part)).toFloat(), (rowY + action).toFloat())) }
+                    parts.forEachIndexed { i, part -> val left = locations[i]; put(part, Rect(left.toFloat(), rowY.toFloat(), (left + sizes.getValue(part)).toFloat(), (rowY + action).toFloat())) }
                 })
                 editor.placeRelativeWithLayer(editorX, editorY) {
                     alpha = reveal
                     translationY = 4.dp.toPx() * (1f - reveal)
                 }
-                parts.forEachIndexed { i, part -> buttons[i].placeRelative(positions.getValue(part), rowY) }
+
             }
         }
         val compactButton = composerSideSlot(c.buttonSize)
@@ -120,12 +154,13 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
         val keyboard = children[4].measure(Constraints.fixed(0, 0))
         val y = blend((height - action) / 2, height - action - 2.dp.roundToPx())
         layout(width, height) {
-            val geometry = if (onGeometry != null) mutableMapOf(ComposerPart.Text to Rect(left.toFloat(), 0f, (left + editor.width).toFloat(), editorHeight.toFloat())) else null
             val below = c.style == ComposerStyle.Message && c.draftBelow
-            editor.placeRelative(left, if (below) action else 0)
+            val editorLeft = handPosition(left, editor.width, width, hand.value)
+            val geometry = if (onGeometry != null) mutableMapOf(ComposerPart.Text to Rect(editorLeft.toFloat(), 0f, (editorLeft + editor.width).toFloat(), editorHeight.toFloat())) else null
+            editor.placeRelative(editorLeft, if (below) action else 0)
             parts.forEachIndexed { index, part ->
-                val x = blend(compactPositions.getValue(part), expandedPositions.getValue(part))
-                buttons[index].placeRelative(x, if (below) 0 else y)
+                val base = blend(compactPositions.getValue(part), expandedPositions.getValue(part))
+                val x = moveButton(buttons[index], base, if (below) 0 else y, part)
                 geometry?.set(part, Rect(x.toFloat(), y.toFloat(), (x + buttons[index].width).toFloat(), (y + action).toFloat()))
             }
             keyboard.place(0, 0)

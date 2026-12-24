@@ -132,11 +132,11 @@ internal fun MessageContextMenu(message: Message?, anchor: Rect?, chats: List<Ch
                         } else {
                         if(available.isNotEmpty() || reactions.custom && !selected.localCopy) {
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.SpaceBetween) {
-                                available.take(5).forEach { reaction -> key(reaction.key) {
+                                available.take(5).forEachIndexed { index, reaction -> key(reaction.key) {
                                     val chosen=selected.reactions.any {it.chosen && it.emoji.replace("\uFE0F","")==reaction.emoji.replace("\uFE0F","")}
-                                    ReactionControl(reaction,chosen,!working){react(reaction)}
+                                    ReactionControl(reaction,chosen,!working, progress, index){react(reaction)}
                                 } }
-                                ReactionControl(ContextReaction("+"),false,!working){page="reactions"}
+                                ReactionControl(ContextReaction("+"),false,!working, progress, 5){page="reactions"}
                             }
                             MenuSeparator()
                         }
@@ -309,13 +309,25 @@ internal fun MenuAction(label:String,icon:ImageVector,destructive:Boolean=false,
 }
 
 @Composable
-private fun ReactionControl(reaction:ContextReaction,chosen:Boolean,enabled:Boolean,onClick:()->Unit) {
+private fun ReactionControl(
+    reaction: ContextReaction, chosen: Boolean, enabled: Boolean,
+    progress: Float = 1f, index: Int = 0, onClick: () -> Unit,
+) {
     val interaction=remember {MutableInteractionSource()};val pressed by interaction.collectIsPressedAsState()
     val appearance=LocalAppearance.current
     val scale by animateFloatAsState(if(pressed)VectorMotionSpec.pressScale(.88f,appearance) else 1f,VectorMotionSpec.press(pressed,appearance),label="Reaction press")
-    Box(Modifier.size(48.dp).graphicsLayer {scaleX=scale;scaleY=scale}
+    val strength = VectorMotionSpec.strength(appearance)
+    val reveal = ((progress - index * .055f) / .72f).coerceIn(0f, 1f)
+    Box(Modifier.size(48.dp).graphicsLayer {
+            scaleX = scale * (1f - .18f * (1f - reveal) * strength)
+            scaleY = scaleX
+            translationY = 6.dp.toPx() * (1f - reveal) * strength
+            alpha = reveal
+        }
         .clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=onClick)
         .semantics {contentDescription=if(reaction.emoji=="+")"More reactions" else if(chosen)"Remove ${reaction.emoji} reaction" else "React ${reaction.emoji}";selected=chosen},contentAlignment=Alignment.Center) {
+        if (chosen) Box(Modifier.size(40.dp).background(DefaultDesign.colors.accent.copy(alpha = .22f),
+            androidx.compose.foundation.shape.CircleShape))
         CustomEmojiText(reaction.emoji,if(reaction.customId!=0L)listOf(CustomEmoji(0,reaction.emoji.length,reaction.customId)) else emptyList(),
             color=if(chosen)DefaultDesign.colors.accent else DefaultDesign.colors.text,style=MaterialTheme.typography.bodyLarge.copy(fontSize=23.sp))
     }

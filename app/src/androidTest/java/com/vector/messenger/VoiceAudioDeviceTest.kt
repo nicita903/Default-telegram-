@@ -71,7 +71,14 @@ class VoiceAudioDeviceTest {
             }
             compose.waitUntil(5000) { vm.state.value.phase == RecordingPhase.Locked }
             delay(1500)
-            compose.onNodeWithText("Send voice message").performClick()
+            compose.onNodeWithContentDescription("Pause").performClick()
+            compose.waitUntil(5000) { vm.state.value.paused }
+            val frozen = vm.state.value.duration
+            delay(300)
+            assertEquals(frozen, vm.state.value.duration)
+            compose.onNodeWithContentDescription("Resume").performClick()
+            compose.waitUntil(5000) { !vm.state.value.paused && vm.state.value.duration > frozen }
+            compose.onNodeWithContentDescription("Send voice message").performClick()
             compose.waitUntil(8000) { chats.sent == 1 && vm.state.value.phase == RecordingPhase.Idle }
             val clip = requireNotNull(chats.clip)
             val recorded = File(clip.path)

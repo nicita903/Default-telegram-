@@ -76,9 +76,10 @@ internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replac
         if (replacingEmoji) { delay(1200); ready() }
     }
     val reserved = if ((open && replacingKeyboard) || replacingEmoji || behindLibrary) target else height
-    val inset = max(ime.toFloat(), reserved).roundToInt()
+    // Resolve the system keyboard in the layout pass, including intermediate IME frames.
+    val inset = WindowInsets.ime.union(WindowInsets(bottom = reserved.roundToInt().coerceAtLeast(0)))
     val visibleHeight = with(density) { (reserved - max(ime, navigation)).coerceAtLeast(0f).toDp() }
-    Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets(bottom = inset)).clipToBounds().excludeModuleGestures()
+    Box(Modifier.fillMaxWidth().windowInsetsBottomHeight(inset).clipToBounds().excludeModuleGestures()
         .onGloballyPositioned { if (open && ime <= navigation && it.size.height > 0) onBounds(it.boundsInWindow()) }
         .testTag("composer_emoji_dock")) {
         if (keepPanel || height > 1f) {

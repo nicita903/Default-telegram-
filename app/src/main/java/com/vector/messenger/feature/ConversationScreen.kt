@@ -12,7 +12,6 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -28,14 +27,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -977,7 +974,16 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
     val currentReaction by rememberUpdatedState(onReaction)
     val canDoubleReact = reactionsEnabled && !selectionMode && !preview && !message.localCopy && !message.restricted && !message.isService && message.media == null && message.attachment == null &&
         message.delivery !in listOf(Delivery.Sending, Delivery.Failed)
-    Column(Modifier.widthIn(max = bubbleMaxWidth).graphicsLayer { translationX = translation.value; scaleX = pulse.value; scaleY = pulse.value }.clip(if (standalone) androidx.compose.ui.graphics.RectangleShape else shape)
+    Column(
+        Modifier.widthIn(max = bubbleMaxWidth).graphicsLayer {
+            translationX = translation.value
+            scaleX = pulse.value
+            scaleY = pulse.value
+        },
+        horizontalAlignment = if (outgoing) Alignment.End else Alignment.Start,
+        verticalArrangement = Arrangement.spacedBy((-4).dp),
+    ) {
+    Column(Modifier.clip(if (standalone) androidx.compose.ui.graphics.RectangleShape else shape)
         .pointerInput(message.id, replyDistance, message.localCopy, preview, selectionMode) {
             if (message.localCopy || preview || selectionMode) return@pointerInput
             detectHorizontalDragGestures(onDragEnd = { if (drag >= replyDistance) currentReply(); drag = 0f }, onDragCancel = { drag = 0f }) { change, amount ->
@@ -999,13 +1005,12 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
                 }
             }) else null)
         .padding(horizontal = if (standalone || visualMedia) 0.dp else MessageBubbleMetrics.horizontalPadding, vertical = if (standalone || visualMedia) 0.dp else MessageBubbleMetrics.verticalPadding)) {
-        val reactions = message.reactions.ifEmpty { message.reaction?.let { listOf(MessageReaction(it, 1, true)) }.orEmpty() }
         MessageBodyPalette(if (message.localCopy && message.localHighlight) androidx.compose.ui.graphics.Color(0xFF3A2025) else if (standalone) colors.base else messageBackground(outgoing).copy(alpha = 1f)) {
         val colors = DefaultDesign.colors
-        CompactMessageContent(outgoing, reactions, onReaction) {
+        Column body@{
             if(message.callEvent!=null) {
                 CallEventContent(message,if(preview)null else callUser) { MessageTimestamp(message,statusVisible=statusVisible,transitions=statusTransitions,session=statusSession) }
-                return@CompactMessageContent
+                return@body
             }
             if (message.localCopy) {
                 Column(Modifier.padding(horizontal = if (visualMedia) 12.dp else 0.dp, vertical = if (visualMedia) 8.dp else 0.dp)) {
@@ -1081,47 +1086,16 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
         }
         }
     }
-}
-
-/** Measure message content first; reactions can wrap within that width rather than stretching it.
- * Only a single indivisible emoji/count wider than the body may increase the bubble width. */
-@Composable
-private fun CompactMessageContent(
-    outgoing: Boolean, reactions: List<MessageReaction>, onReaction: (String) -> Unit,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val colors = DefaultDesign.colors
-    Layout(content = {
-        Column(content = content)
-        if (reactions.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp, if (outgoing) Alignment.End else Alignment.Start),
-            verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            reactions.forEach { reaction -> key(reaction.emoji) {
-                Row(Modifier.heightIn(min = 20.dp)
-                    .clickable(role = Role.Button, onClickLabel = if (reaction.chosen) "Remove ${reaction.emoji} reaction" else "React ${reaction.emoji}") { onReaction(reaction.emoji) }
-                    .semantics { selected = reaction.chosen },
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(reaction.emoji, fontSize = 13.sp, lineHeight = 16.sp)
-                    Text(reaction.count.toString(), color = if (reaction.chosen) colors.accent else colors.secondary,
-                        fontSize = 11.sp, lineHeight = 14.sp)
-                }
-            } }
-        }
-    }) { measurables, constraints ->
-        val body = measurables[0].measure(constraints.copy(minWidth = 0, minHeight = 0))
-        val reactionContent = measurables.getOrNull(1)
-        val reactionMinimum = reactionContent?.minIntrinsicWidth(Constraints.Infinity)?.coerceAtMost(constraints.maxWidth) ?: 0
-        val width = constraints.constrainWidth(maxOf(body.width, reactionMinimum))
-        val gap = if (reactionContent != null) 1.dp.roundToPx() else 0
-        val remainingHeight = if (constraints.hasBoundedHeight) (constraints.maxHeight - body.height - gap).coerceAtLeast(0) else Constraints.Infinity
-        val reactionRow = reactionContent?.measure(Constraints(minWidth = width, maxWidth = width, maxHeight = remainingHeight))
-        layout(width, constraints.constrainHeight(body.height + gap + (reactionRow?.height ?: 0))) {
-            body.placeRelative(width - body.width, 0)
-            reactionRow?.placeRelative(0, body.height + gap)
-        }
+    val reactions = message.reactions.ifEmpty {
+        message.reaction?.let { listOf(MessageReaction(it, 1, true)) }.orEmpty()
+    }
+    key(message.id) {
+        FloatingReactions(reactions, outgoing,
+            enabled = !preview && !selectionMode && !message.localCopy && !message.restricted,
+            onReaction = onReaction)
+    }
     }
 }
-
-
 
 /** Only presentation data crosses this boundary. Each provider owns its list keys and actions. */
 @Composable

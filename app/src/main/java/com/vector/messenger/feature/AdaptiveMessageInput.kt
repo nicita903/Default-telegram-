@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
@@ -162,9 +163,17 @@ fun AdaptiveMessageInput(
     }, ::closeLibrary, onInsert = { emoji, id ->
         if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id))
     }, onSend = onSendExpression, canSend = live && enabled && !busy && !recording && !editing, onEmoji = ::openEmoji, originBounds = libraryOrigin)
-    // Own the vertical ordering here: callers may host this composable inside a Box.
-    // The persistent editor must always be measured above its keyboard-sized emoji dock.
+    val hand = rememberComposerHand(chatId)
+    TickOnChange(hand.mirrored, hand)
+    val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val recordingNow = rememberUpdatedState(recording)
+    val returnProgress = animateFloatAsState(if (recording) 0f else 1f,
+        if (recording) androidx.compose.animation.core.snap() else VectorMotionSpec.settle(settings),
+        label = "Composer return")
+    val returnStrength = VectorMotionSpec.strength(settings)
+    // The dock reserves space below the controls even when the parent is a Box.
     Column(Modifier.fillMaxWidth()) {
+    CompositionLocalProvider(LocalComposerHand provides hand) {
     Column(Modifier.fillMaxWidth().onSizeChanged { onBackdropHeight(it.height) }.excludeModuleGestures().padding(horizontal = if (settings.composer.style == ComposerStyle.Message) MessageBubbleMetrics.conversationMargin else 8.dp, vertical = 6.dp)) {
         // Never put recording UI in an animated/disposable branch of the text editor.
         if (!textOnly) {
@@ -212,15 +221,37 @@ fun AdaptiveMessageInput(
             val messageStyle = settings.composer.style == ComposerStyle.Message
             val editorVisible = !messageStyle || value.text.isNotEmpty() ||
                 (textOnly && (editingRequested || imeVisible))
-            val keyboardHidden by animateFloatAsState(if (imeVisible || emojiOpen || keyboardHandoff) 1f else 0f, ChatMotion.geometry(settings), label = "Keyboard action")
+            val dismissKey = imeVisible || emojiOpen || keyboardHandoff
             val draftFill by animateColorAsState(if (value.text.isEmpty()) androidx.compose.ui.graphics.Color.Transparent else settings.composer.buttons?.let { androidx.compose.ui.graphics.Color(it) } ?: composerControlSurface(),
                 VectorMotionSpec.feedback(settings), label = "Draft reveal")
+            val frameMidpoint = with(density) { maxWidth.toPx() } / 2f
             ComposerFrame(
                 compactHeight = maxOf(with(density) { 52.dp.roundToPx() }, compactText.getLineBottom(minOf(compactText.lineCount, 2) - 1).roundToInt() + with(density) { 24.dp.roundToPx() }),
                 expandedTextHeight = expandedText.size.height, progress = { morph.value },
                 draftWidth = if (value.text.isEmpty()) with(density) { 48.dp.roundToPx() } else expandedText.size.width + with(density) { (MessageBubbleMetrics.horizontalPadding * 2).roundToPx() },
-                messageEditorVisible = editorVisible, keyboardHidden = keyboardHidden,
-                modifier = Modifier.fillMaxWidth().onSizeChanged { onCoreHeight(it.height) }, content = {
+                messageEditorVisible = editorVisible, handPull = hand.pull,
+                mirrored = hand.mirrored, onGeometry = { rects ->
+                    hand.bounds = rects
+                    rects[ComposerPart.Action]?.let { rect ->
+                        hand.actionOnLeft = (rect.center.x < frameMidpoint) !=
+                            (direction == androidx.compose.ui.unit.LayoutDirection.Rtl)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().onSizeChanged { onCoreHeight(it.height) }
+                    .handSwipe(hand, recordingNow, direction)
+                    .then(if (recording) Modifier.clearAndSetSemantics {} else Modifier)
+                    .graphicsLayer {
+                        val remaining = 1f - returnProgress.value
+                        alpha = returnProgress.value
+                        translationY = 12.dp.toPx() * remaining * returnStrength
+                        scaleX = 1f - .075f * remaining * returnStrength
+                        scaleY = scaleX
+                    }
+                    .clipToBounds().layout { child, constraints ->
+                        val editor = child.measure(constraints)
+                        val height = if (recording) 0 else editor.height
+                        layout(editor.width, height) { editor.place(0, height - editor.height) }
+                    }, content = {
                 // The editor and actions retain their composition identities throughout the morph.
                 BasicTextField(value, { onValueChange(reconcileEmojiEdit(value, it)) },
                     modifier = Modifier.then(if (messageStyle) Modifier.clip(draftShape)
@@ -278,15 +309,25 @@ fun AdaptiveMessageInput(
                             enabled = enabled && !busy && !recording && (value.text.isNotBlank() || (!editing && attachmentName != null)), composerButton = true, emphasized = true, customColor = settings.composer.send, inset = { ComposerInset })
                     }
                 }
-                Box(Modifier.graphicsLayer { alpha = 1f - keyboardHidden; scaleX = 1f - .08f * keyboardHidden; scaleY = scaleX }
-                    .then(if (!messageStyle || imeVisible || emojiOpen || keyboardHandoff) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    // Keep the layout slot for its smooth collapse, but remove the duplicate
-                    // control as soon as the emoji toggle becomes the keyboard action.
-                    if (!emojiOpen && !keyboardHandoff) ComposerControl(VectorIcons.Keyboard, "Show keyboard", ::openKeyboard,
-                        composerButton = true, enabled = messageStyle && !imeVisible && enabled && !recording, customColor = settings.composer.keyboardColor ?: settings.composer.buttons, inset = { 0.dp })
+                // Keep one stable slot across keyboard, emoji and hardware-keyboard handoffs.
+                Box(if (messageStyle) Modifier else Modifier.clearAndSetSemantics {}) {
+                    if (messageStyle) ComposerControl(
+                        if (dismissKey) MaterialSymbols.KeyboardArrowDown else VectorIcons.Keyboard,
+                        if (dismissKey) "Hide keyboard" else "Show keyboard",
+                        {
+                            if (dismissKey) {
+                                dismissAll()
+                                editingRequested = false
+                                keyboard?.hide()
+                                focusManager.clearFocus(force = true)
+                            } else openKeyboard()
+                        },
+                        composerButton = true, animateIcon = true, enabled = enabled && !recording,
+                        customColor = settings.composer.keyboardColor ?: settings.composer.buttons, inset = { 0.dp })
                 }
             })
         }
+    }
     }
     // This is the second child of the owning Column, below the persistent editor.
     if (!textOnly) ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, libraryOpen && returnToEmoji, { keyboardHandoff = false },

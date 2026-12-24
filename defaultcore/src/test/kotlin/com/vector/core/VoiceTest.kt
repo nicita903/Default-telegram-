@@ -17,6 +17,9 @@ class VoiceTest {
         var finishGate: CompletableDeferred<Unit>? = null
         val discarded = mutableListOf<String>()
         override suspend fun start(interrupted: (String) -> Unit) { starts++; startGate?.await(); active = true }
+        var capturePaused = false
+        override suspend fun setPaused(paused: Boolean) { capturePaused = paused }
+        override suspend fun preview(progress: (Long) -> Unit) { progress(350L); awaitCancellation() }
         override suspend fun meter() = 1200L to 10000
         override suspend fun finish(amplitudes: List<Int>): VoiceClip { finishes++; finishGate?.await(); active = false; return VoiceClip("/fixture/draft.ogg", 2, voiceWaveform(amplitudes)) }
         override suspend fun cancel() { active = false }
@@ -38,6 +41,42 @@ class VoiceTest {
             if (saved.contactOverride(42, action) != true) actions += action
         }
     }
+    @Test fun swipeDirectionAndReleaseAreIndependentOfHand() {
+        assertEquals(true, composerSwipeLeftHanded(-65f, 5f))
+        assertEquals(false, composerSwipeLeftHanded(90f, 20f))
+        assertNull(composerSwipeLeftHanded(50f, 0f))
+        assertNull(composerSwipeLeftHanded(-60f, 60f))
+        for (left in listOf(false, true)) {
+            val distance = if (left) 85f else -85f
+            val drag = RecorderDrag(1f, left)
+            assertEquals(VoiceGestureAction.None, drag.update(distance, 0f, false))
+            assertEquals(VoiceGestureAction.Send, drag.update(0f, 0f, true))
+            assertEquals(VoiceGestureAction.Cancel, RecorderDrag(1f, left).update(distance, 0f, true))
+            val lock = RecorderDrag(1f, left)
+            assertEquals(VoiceGestureAction.Lock, lock.update(0f, -80f, false))
+            assertEquals(VoiceGestureAction.None, lock.update(distance, 0f, true))
+        }
+    }
+
+    @Test fun previewDoesNotSubmitAndResumeKeepsTheOriginalRecording() = runTest {
+        val capture = Capture(); val chats = Chats()
+        val controller = VoiceRecordingController(capture, chats, Ghost(), {}, backgroundScope, backgroundScope)
+        runCurrent()
+        controller.start(-100, 77, true); runCurrent()
+        controller.togglePause(); runCurrent()
+        assertTrue(capture.capturePaused)
+        controller.togglePreview(); runCurrent()
+        assertEquals(350L, controller.state.value.previewMs)
+        assertEquals(0, chats.sent)
+        controller.togglePause(); runCurrent()
+        assertFalse(capture.capturePaused)
+        assertNull(controller.state.value.previewMs)
+        assertEquals(1, capture.starts)
+        controller.send(); runCurrent()
+        assertEquals(1, chats.sent)
+        assertEquals(77L, chats.reply)
+    }
+
     @Test fun waveformUsesKnownFiveBitPackingAndMeasuredSilence() {
         assertArrayEquals(byteArrayOf(-1, 127), packWaveform(listOf(31, 31, 31)))
         val samples = (0 until 100).map { it % 32 }

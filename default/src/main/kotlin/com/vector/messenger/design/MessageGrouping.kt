@@ -10,8 +10,8 @@ enum class MessageGroupPosition { SINGLE, FIRST, MIDDLE, LAST }
 
 object MessageGrouping {
     const val WindowSeconds = 300L
-    val NormalCorner = 18.dp
-    val ConnectedCorner = 5.dp
+    val NormalCorner = 22.dp
+    val ConnectedCorner = 8.dp
     fun connects(older: Message?, newer: Message?, thresholdSeconds: Long = WindowSeconds): Boolean {
         if (older == null || newer == null || older.isService || newer.isService ||
             older.chatId != newer.chatId || older.senderId == 0L || older.senderId != newer.senderId ||

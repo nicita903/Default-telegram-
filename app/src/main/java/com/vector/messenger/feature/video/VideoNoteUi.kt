@@ -2,6 +2,8 @@
 
 package com.vector.messenger.feature.video
 
+import com.vector.messenger.feature.LocalComposerHand
+import com.vector.messenger.feature.StudioRecorder
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -46,6 +48,7 @@ fun VideoNoteButton(chat: Long, reply: Long?, enabled: Boolean, composerStyle: B
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result -> if (!result.values.all { it }) vm.permissionDenied(chat) }
     fun allowed() = listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO).all { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }
     fun begin(locked: Boolean = false) { if (allowed()) vm.start(chat, currentReply, locked) else explanation = true }
+    val hand = LocalComposerHand.current
     val buttonColors = DefaultDesign.colors
     Box(Modifier.size(48.dp).excludeModuleGestures().then(if (composerStyle) Modifier.composerRecordingSurface(enabled)
         else Modifier.background(buttonColors.accent, DefaultDesign.controlShape))
@@ -65,19 +68,28 @@ fun VideoNoteButton(chat: Long, reply: Long?, enabled: Boolean, composerStyle: B
                 if (!eligible) return@awaitEachGesture
                 if (!allowed()) { explanation = true; return@awaitEachGesture }
                 begin(); var completed = false
-                val gesture = VoiceGesture(72 * density, 64 * density)
+
                 try {
-                    while (true) { val event = awaitPointerEvent(); if (event.changes.size != 1) break
-                        val change = event.changes.single(); if (change.isConsumed) break
-                        change.consume(); val delta = change.position - down.position
-                        when (gesture.move(delta.x, delta.y)) {
-                            VoiceGestureAction.Cancel -> { vm.cancel(); completed = true; break }
+                    val gesture = RecorderDrag(density, hand?.actionOnLeft == true)
+                    while (true) {
+                        val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                        if (change.id != down.id || change.isConsumed) break
+                        val delta = change.position - down.position
+                        change.consume()
+                        val action = gesture.update(delta.x, delta.y, !change.pressed)
+                        hand?.discard = gesture.delete
+                        hand?.lock = gesture.lock
+                        if (action == VoiceGestureAction.None) continue
+                        when (action) {
+                            VoiceGestureAction.Cancel -> vm.cancel()
                             VoiceGestureAction.Lock -> vm.lock()
+                            VoiceGestureAction.Send -> vm.release()
                             else -> Unit
                         }
-                        if (!change.pressed) { vm.release(); completed = true; break }
+                        completed = true
+                        break
                     }
-                } finally { if (!completed) vm.cancel() }
+                } finally { hand?.resetDrag(); if (!completed) vm.cancel() }
             }
         }, contentAlignment = Alignment.Center) { DesignIcon(VectorIcons.VideoCamera, null, Modifier.size(if (composerStyle) composerRecordingIconSize() else 20.dp), tint = if (composerStyle) composerRecordingTint() else buttonColors.onAccent) }
     if (explanation) AlertDialog(onDismissRequest = { explanation = false }, title = { Text("Record a video note") },
@@ -102,18 +114,9 @@ fun VideoNoteRecorderPanel(chat: Long) {
             val view = remember(context) { PreviewView(context).apply { implementationMode = PreviewView.ImplementationMode.COMPATIBLE; scaleType = PreviewView.ScaleType.FILL_CENTER } }
             AndroidView(factory = { view }, modifier = Modifier.size(220.dp).clip(CircleShape), onRelease = { vm.detach() })
             DisposableEffect(view, owner, state.front) { vm.attach(owner, view); onDispose { vm.detach() } }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Box(Modifier.size(6.dp).background(if (state.phase == VideoNotePhase.Paused) DefaultDesign.colors.secondary else androidx.compose.ui.graphics.Color.Red, CircleShape))
-                Text("${state.millis / 1000}s / 60s", style = MaterialTheme.typography.labelSmall)
-            }
-            Text(if (state.locked) "Recording locked" else "Slide left to cancel · slide up to lock", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DefaultAction("Switch camera", vm::switchCamera, compact = true)
-                if (state.locked) {
-                    DefaultAction(if (state.phase == VideoNotePhase.Paused) "Resume" else "Pause", vm::pause, compact = true)
-                    DefaultAction("Stop & preview", { vm.finish(false) }, compact = true)
-                }
-            }
+            StudioRecorder(state.millis, emptyList(), state.locked, state.phase == VideoNotePhase.Paused,
+                null, false, video = true, cancel = { vm.cancel() }, pause = vm::pause,
+                preview = { vm.finish(false) }, send = { vm.finish(true) }, flip = vm::switchCamera)
         } else if (state.path != null) {
             LocalVideoPreview(state.path!!, "draft:$chat")
         }
@@ -121,7 +124,7 @@ fun VideoNoteRecorderPanel(chat: Long) {
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.phase == VideoNotePhase.Preview || (state.phase == VideoNotePhase.Failed && state.path != null)) DefaultAction("Send video note", vm::send, compact = true)
-            if (state.phase != VideoNotePhase.Sending) DefaultAction("Discard video note", { vm.cancel() }, compact = true)
+            if (state.phase !in listOf(VideoNotePhase.Starting, VideoNotePhase.Recording, VideoNotePhase.Paused, VideoNotePhase.Sending)) DefaultAction("Discard video note", { vm.cancel() }, compact = true)
             if (state.phase == VideoNotePhase.Failed && vm.captureRetained) DefaultAction("Retry preparation", vm::retryPreparation, compact = true)
             if (state.phase == VideoNotePhase.Failed) DefaultAction("Camera access settings", { context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:${context.packageName}"))) }, compact = true)
         }

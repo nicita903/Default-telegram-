@@ -2,6 +2,8 @@ package com.vector.messenger.feature.audio
 
 import com.vector.messenger.design.DesignIcon as Icon
 
+import com.vector.messenger.feature.LocalComposerHand
+import com.vector.messenger.feature.StudioRecorder
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -165,6 +167,7 @@ fun VoiceMicrophone(chatId: Long, reply: Long?, enabled: Boolean, onTap: (() -> 
         pulse = started
     }
     fun allowed() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    val hand = LocalComposerHand.current
     val buttonColors = DefaultDesign.colors
     Box(Modifier.size(48.dp).excludeModuleGestures().then(if (composerStyle) Modifier.composerRecordingSurface(enabled)
         else Modifier.background(buttonColors.accent, DefaultDesign.controlShape))
@@ -179,7 +182,6 @@ fun VoiceMicrophone(chatId: Long, reply: Long?, enabled: Boolean, onTap: (() -> 
             if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
-                val machine = VoiceGesture(72 * density, 64 * density)
                 var activated = false
                 var completed = false
                 try {
@@ -200,24 +202,26 @@ fun VoiceMicrophone(chatId: Long, reply: Long?, enabled: Boolean, onTap: (() -> 
                     if (!allowed()) { permission.launch(Manifest.permission.RECORD_AUDIO); return@awaitEachGesture }
                     if (!currentEnabled) return@awaitEachGesture
                     vm.start(chatId, currentReply); activated = true
+                    val gesture = RecorderDrag(density, hand?.actionOnLeft == true)
                     while (true) {
-                        val event = awaitPointerEvent()
-                        if (event.changes.size != 1) break
-                        val change = event.changes.single()
-                        if (change.isConsumed) break
+                        val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                        if (change.id != down.id || change.isConsumed) break
                         val delta = change.position - down.position
                         change.consume()
-                        when (machine.move(delta.x, delta.y)) {
-                            VoiceGestureAction.Cancel -> { vm.cancel(); completed = true; break }
+                        val action = gesture.update(delta.x, delta.y, !change.pressed)
+                        hand?.discard = gesture.delete
+                        hand?.lock = gesture.lock
+                        if (action == VoiceGestureAction.None) continue
+                        when (action) {
+                            VoiceGestureAction.Cancel -> vm.cancel()
                             VoiceGestureAction.Lock -> vm.lock()
+                            VoiceGestureAction.Send -> vm.send()
                             else -> Unit
                         }
-                        if (!change.pressed) {
-                            if (machine.release() == VoiceGestureAction.Send) vm.send()
-                            completed = true; break
-                        }
+                        completed = true
+                        break
                     }
-                } finally { if (activated && !completed) vm.cancel() }
+                } finally { hand?.resetDrag(); if (activated && !completed) vm.cancel() }
             }
         }, contentAlignment = Alignment.Center) {
         Icon(VectorIcons.Microphone, null, Modifier.size(if (composerStyle) composerRecordingIconSize() else 22.dp), tint = if (composerStyle) composerRecordingTint() else buttonColors.onAccent)
@@ -234,9 +238,9 @@ fun VoiceRecordingPanel(chatId: Long) {
     if (state.phase == RecordingPhase.Idle && state.error == null) return
     Column(Modifier.fillMaxWidth().excludeModuleGestures().padding(horizontal = 16.dp, vertical = 6.dp)) {
         if (state.phase in listOf(RecordingPhase.Starting, RecordingPhase.Recording, RecordingPhase.Locked)) {
-            Text("${if (state.phase == RecordingPhase.Locked) "Recording locked" else "Recording"} · ${durationText(state.duration)}", color = DefaultDesign.colors.accent, style = MaterialTheme.typography.labelSmall)
-            Waveform(voiceWaveform(state.amplitudes), { 1f }, Modifier.fillMaxWidth())
-            Text(if (state.phase == RecordingPhase.Locked) "Send when ready" else "Slide left to cancel · slide up to lock", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelSmall)
+            StudioRecorder(state.duration, state.amplitudes, state.phase == RecordingPhase.Locked,
+                state.paused, state.previewMs, state.changing, video = false,
+                cancel = { vm.cancel() }, pause = vm::togglePause, preview = vm::togglePreview, send = vm::send)
         } else if (state.phase != RecordingPhase.Idle) Text(when (state.phase) {
             RecordingPhase.Sending -> "Submitting to Telegram…"
             RecordingPhase.Finishing -> "Preparing voice message…"
@@ -248,9 +252,9 @@ fun VoiceRecordingPanel(chatId: Long) {
                 android.net.Uri.parse("package:${context.packageName}")))
         }, compact = true)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.phase == RecordingPhase.Locked || (state.phase == RecordingPhase.Failed && state.retryAvailable))
+            if (state.phase == RecordingPhase.Failed && state.retryAvailable)
                 DefaultAction(if (state.phase == RecordingPhase.Failed) "Retry voice message" else "Send voice message", vm::send, compact = true)
-            if (state.phase !in listOf(RecordingPhase.Finishing, RecordingPhase.Sending))
+            if (state.phase in listOf(RecordingPhase.Idle, RecordingPhase.Failed, RecordingPhase.Uncertain))
                 DefaultAction(if (state.phase == RecordingPhase.Uncertain) "Close" else "Cancel recording", { vm.cancel() }, compact = true)
         }
     }

@@ -52,3 +52,26 @@ class VoiceGesture(private val cancelDistance: Float, private val lockDistance: 
         return if (cancelled || locked) VoiceGestureAction.None else VoiceGestureAction.Send
     }
 }
+
+// Dragging back before lift disarms deletion. A completed lock owns the recording.
+class RecorderDrag(private val unit: Float, private val left: Boolean) {
+    var delete = 0f
+        private set
+    var lock = 0f
+        private set
+    private var finished = false
+    fun update(x: Float, y: Float, released: Boolean): VoiceGestureAction {
+        if (finished) return VoiceGestureAction.None
+        val across = (if (left) x else -x).coerceAtLeast(0f)
+        val up = (-y).coerceAtLeast(0f)
+        delete = if (across > up) (across / (72f * unit)).coerceAtMost(1f) else 0f
+        lock = if (up > across) (up / (64f * unit)).coerceAtMost(1f) else 0f
+        if (lock == 1f) { finished = true; return VoiceGestureAction.Lock }
+        if (!released) return VoiceGestureAction.None
+        finished = true
+        return if (delete == 1f) VoiceGestureAction.Cancel else VoiceGestureAction.Send
+    }
+}
+
+fun composerSwipeLeftHanded(dxDp: Float, dyDp: Float): Boolean? =
+    if (kotlin.math.abs(dxDp) >= 58f && kotlin.math.abs(dxDp) > 2f * kotlin.math.abs(dyDp)) dxDp < 0 else null
