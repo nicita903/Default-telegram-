@@ -134,6 +134,7 @@ internal fun ContactProfileContent(chat: Long, state: ContactProfileState, prese
         ProfilePortraitLayout(portrait,
             Modifier.then(LocalProfileEntrance.current?.backdrop(canvas) ?: Modifier.background(canvas)).safeDrawingPadding().excludeModuleGestures().testTag("contact_profile"),
             back = onClose, onPullDismiss = onClose, menu = { menu = true },
+            fromConversation = !directory,
             compactSubtitle = {
                 if (detail?.user != null) ContactPresence(presence,
                     if (portrait.photo != null) Color.White else DefaultDesign.colors.secondary)

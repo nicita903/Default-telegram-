@@ -117,10 +117,23 @@ private fun Modifier.contactPullToClose(scroll: ContactHeaderScroll, dismiss: ()
 
 // Keep the pager, its lists and the name outside the portrait blur.
 @Composable
+private fun PortraitEdgeAction(icon: ImageVector, label: String, action: () -> Unit,
+    fromConversation: Boolean, photo: Boolean, entrance: ProfileEntrance?) {
+    if (!fromConversation || !photo) {
+        DefaultIconControl(icon, label, action, quiet = fromConversation)
+        return
+    }
+    DefaultIconControl(icon, label, action, quiet = true, iconContent = { tint ->
+        val reveal = flightPhase(entrance?.progress?.invoke() ?: 1f, .25f, .8f)
+        DesignIcon(icon, null, Modifier.fillMaxSize(), tint = lerp(tint, Color.White, reveal))
+    })
+}
+
+@Composable
 internal fun ProfilePortraitLayout(
     portrait: Portrait, modifier: Modifier = Modifier,
     back: (() -> Unit)? = null, menu: (() -> Unit)? = null, backLabel: String = "Back to conversation",
-    onPullDismiss: (() -> Unit)? = null,
+    onPullDismiss: (() -> Unit)? = null, fromConversation: Boolean = false,
     compactSubtitle: @Composable () -> Unit = {},
     hasPages: Boolean = true, header: @Composable (Dp, () -> Float) -> Unit, categories: @Composable () -> Unit = {},
     pages: @Composable () -> Unit,
@@ -135,7 +148,7 @@ internal fun ProfilePortraitLayout(
     val pullGesture = if (onPullDismiss == null) Modifier else Modifier.contactPullToClose(scroll) { dismiss?.invoke() }
     val selection = remember(portrait.owner, portrait.photo?.fileId) { mutableStateOf<SelectedPortrait?>(null) }
     BoxWithConstraints(modifier.then(pullGesture).fillMaxSize().clipToBounds().then(if (entrance == null) Modifier.background(canvas) else Modifier)) {
-        val bar = 64.dp
+        val bar = if (fromConversation) ConversationBarHeight else 64.dp
         // Only the visible banner and the sheet's curved corners need a bitmap.
         val banner = profileBannerHeight(maxHeight.value).dp
         val expanded = if (!portrait.hasPhoto) 0.dp else banner - bar
@@ -245,21 +258,26 @@ internal fun ProfilePortraitLayout(
         }
         if (portrait.hasPhoto) {
             Spacer(Modifier.fillMaxWidth().height(bar).then(entrance?.controls() ?: Modifier).background(Brush.verticalGradient(
-                listOf(Color.Black.copy(alpha = .32f), Color.Transparent))))
+                if (fromConversation) listOf(Color.Black.copy(alpha = .55f), Color.Black.copy(alpha = .42f), Color.Transparent)
+                else listOf(Color.Black.copy(alpha = .32f), Color.Transparent))))
         }
         val compact by remember(titleProgress) { derivedStateOf { titleProgress() > 0f } }
-        Row(Modifier.fillMaxWidth().height(bar).then(entrance?.controls() ?: Modifier).padding(horizontal = 12.dp),
+        // Keep the two edge actions anchored while the portrait and sheet move.
+        val barModifier = if (fromConversation) Modifier.conversationBar(safeAreaApplied = true)
+            else Modifier.height(bar).then(entrance?.controls() ?: Modifier).padding(horizontal = 12.dp)
+        Row(Modifier.fillMaxWidth().then(barModifier),
             verticalAlignment = Alignment.CenterVertically) {
-            if (back != null) DefaultIconControl(MaterialSymbols.ArrowBack, backLabel, back)
+            if (back != null) PortraitEdgeAction(MaterialSymbols.ArrowBack, backLabel, back, fromConversation, portrait.hasPhoto, entrance)
             if (compact) {
-                Row(Modifier.weight(1f).padding(horizontal = 10.dp).testTag("profile_compact")
+                Row(Modifier.weight(1f).padding(horizontal = if (fromConversation) 3.dp else 10.dp).testTag("profile_compact")
                     .graphicsLayer {
                         alpha = titleProgress()
-                        if (motion) translationY = (1f - alpha) * 10.dp.toPx()
+                        if (motion) translationY = (1f - alpha) * (if (fromConversation) 6.dp else 10.dp).toPx()
                     }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (portrait.owner != null) TelegramAvatar(portrait.name, portrait.photo, 40.dp, portrait.owner.id, portrait.owner.user)
-                    else if (portrait.image != null) Image(portrait.image, null, Modifier.size(40.dp).clip(DefaultDesign.avatarShape), contentScale = ContentScale.Crop)
-                    else com.vector.messenger.design.ChatAvatar(portrait.name, 40.dp)
+                    val avatarSize = if (fromConversation) ConversationAvatarSize else 40.dp
+                    if (portrait.owner != null) TelegramAvatar(portrait.name, portrait.photo, avatarSize, portrait.owner.id, portrait.owner.user)
+                    else if (portrait.image != null) Image(portrait.image, null, Modifier.size(avatarSize).clip(DefaultDesign.avatarShape), contentScale = ContentScale.Crop)
+                    else com.vector.messenger.design.ChatAvatar(portrait.name, avatarSize)
                     Column {
                         Text(portrait.name, color = if (!portrait.hasPhoto) DefaultDesign.colors.text else Color.White,
                             style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -267,7 +285,7 @@ internal fun ProfilePortraitLayout(
                     }
                 }
             } else Spacer(Modifier.weight(1f))
-            if (menu != null) DefaultIconControl(MaterialSymbols.MoreVert, "Contact actions", menu)
+            if (menu != null) PortraitEdgeAction(MaterialSymbols.MoreVert, "Contact actions", menu, fromConversation, portrait.hasPhoto, entrance)
         }
     }
 }

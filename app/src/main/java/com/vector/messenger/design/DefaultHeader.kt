@@ -95,6 +95,27 @@ fun DefaultHeader(
     }
 }
 
+internal val ConversationBarHeight = 60.dp
+internal val ConversationAvatarSize = 42.dp
+
+// The profile dialog already applied safeDrawingPadding. Compensate only for
+// asymmetric cutouts there so both windows use the same screen coordinates.
+@Composable
+internal fun Modifier.conversationBar(safeAreaApplied: Boolean): Modifier {
+    val density = LocalDensity.current
+    val direction = LocalLayoutDirection.current
+    val insets = WindowInsets.safeDrawing
+    val left = insets.getLeft(density, direction)
+    val right = insets.getRight(density, direction)
+    val edge = maxOf(left, right)
+    return with(density) {
+        this@conversationBar.height(ConversationBarHeight).absolutePadding(
+            left = 6.dp + (edge - if (safeAreaApplied) left else 0).toDp(),
+            right = 6.dp + (edge - if (safeAreaApplied) right else 0).toDp(),
+        )
+    }
+}
+
 /** Mirrored 96dp side sections keep Avatar/Call symmetric and the title at screen center. */
 @Composable
 private fun CompactConversationHeader(
@@ -105,21 +126,17 @@ private fun CompactConversationHeader(
 ) {
     val colors = DefaultDesign.colors
     val density = LocalDensity.current
-    val direction = LocalLayoutDirection.current
     val subtitleHeight = with(density) { 16.sp.toDp() } + 4.dp
-    val insets = WindowInsets.statusBars.union(WindowInsets.displayCutout)
-    // Symmetric cutout clearance keeps the title at the screen center even in landscape.
-    val sideInset = with(density) { maxOf(insets.getLeft(this, direction), insets.getRight(this, direction)).toDp() }
     Layout(modifier = modifier.fillMaxWidth()
-        .windowInsetsPadding(insets.only(WindowInsetsSides.Top))
-        .padding(horizontal = sideInset + 6.dp).height(60.dp), content = {
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top))
+        .conversationBar(safeAreaApplied = false), content = {
         Row(Modifier.width(96.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             leading()
             if (avatarName != null) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
                 MovingAvatar(LocalHeaderAvatar.current, null, header = true) {
                     if (conversationAvatar != null) conversationAvatar()
-                    else TelegramAvatar(avatarName, avatarPhoto, 34.dp, avatarId, avatarUser, onClick = onContact)
+                    else TelegramAvatar(avatarName, avatarPhoto, ConversationAvatarSize, avatarId, avatarUser, onClick = onContact)
                 }
             }
         }

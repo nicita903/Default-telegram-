@@ -92,9 +92,12 @@ internal fun Modifier.conversationTitleEntrance(): Modifier {
     val motion = LocalAvatarMotion.current ?: return this
     return graphicsLayer {
         val t = motion.flight?.takeUnless { it.returning }?.progress?.value ?: 1f
-        val show = flightPhase(t, .08f, .85f)
+        val show = flightPhase(t, .08f, .78f)
+        val settle = flightPhase(t, .08f, .98f)
         alpha = show
-        translationY = 4.dp.toPx() * (1f - show)
+        translationY = 5.dp.toPx() * (1f - settle)
+        scaleX = .97f + .03f * settle
+        scaleY = scaleX
     }
 }
 
