@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.LayoutDirection
@@ -62,6 +63,9 @@ internal fun StudioRecorder(
     val lift = animateFloatAsState(if (armed) 1f else 0f, VectorMotionSpec.settle(settings), label = "Discard tension")
     val shape = RoundedCornerShape(settings.composer.radius?.dp ?: 27.dp)
     val matte = matteComposerBrush()
+    val key = composerButtonBrush()
+    val buttonShape = composerControlShape()
+    val planeTint = composerPlaneTint()
     val backdrop = colors.panel.copy(alpha = if (colors.isWhite) .62f else .46f)
     val history = remember { arrayOf(bars, bars) }
     val waveformMix = remember { Animatable(1f) }
@@ -160,29 +164,34 @@ internal fun StudioRecorder(
                         translationY = -18.dp.toPx() * lock
                         scaleX = 1f + energy.value * .09f * strength
                         scaleY = scaleX
-                    }.background(tint, CircleShape), contentAlignment = Alignment.Center) {
+                    }.padding(3.dp).clip(buttonShape).background(key)
+                    .background(tint.copy(alpha = if (armed) .28f else .12f))
+                    .border(1.dp, tint.copy(alpha = .35f), buttonShape), contentAlignment = Alignment.Center) {
                     Crossfade(if (armed) MaterialSymbols.Delete else if (video) VectorIcons.VideoCamera else VectorIcons.Microphone,
                         animationSpec = VectorMotionSpec.feedback(settings), label = "Discard icon") {
-                        DesignIcon(it, null, Modifier.size(23.dp), tint = colors.onAccent)
+                        DesignIcon(it, null, Modifier.size(23.dp), tint = if (armed) red else colors.text)
                     }
                 }
             } else {
-                Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.SpaceBetween,
+                Row(Modifier.fillMaxWidth().height(56.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
+                    val keySlot = Modifier.weight(1f)
+                    val previewWeight by animateFloatAsState(if (video || paused) 1f else 0f,
+                        VectorMotionSpec.transition(settings), label = "Preview width")
                     @Composable fun control(icon: ImageVector, label: String, action: () -> Unit,
-                        background: Color = Color.Transparent, foreground: Color = colors.text) {
+                        foreground: Color = colors.text, slot: Modifier = keySlot, available: Boolean = true) {
                         val source = remember(icon) { MutableInteractionSource() }
                         val pressed by source.collectIsPressedAsState()
                         val push = animateFloatAsState(
                             if (pressed) VectorMotionSpec.pressScale(.91f, settings) else 1f,
                             VectorMotionSpec.press(pressed, settings), label = "Recorder control")
                         val delay = when (icon) {
-                            VectorIcons.Send -> 0f
+                            ComposerPlane -> 0f
                             MaterialSymbols.Delete -> .24f
                             else -> .12f
                         }
-                        Box(Modifier.size(48.dp)
-                            .clickable(interactionSource = source, indication = null, enabled = !changing,
+                        Box(slot.height(48.dp)
+                            .clickable(interactionSource = source, indication = null, enabled = available && !changing,
                                 role = Role.Button, onClickLabel = label) { tick(); action() }
                             .padding(ComposerInset)
                             .graphicsLayer {
@@ -191,23 +200,25 @@ internal fun StudioRecorder(
                                 translationY = (1f - shown) * 12.dp.toPx() * strength
                                 scaleX = push.value * (1f - .24f * (1f - shown) * strength)
                                 scaleY = scaleX
-                            }.clip(CircleShape).background(matte).background(background),
+                            }.clip(buttonShape).background(key)
+                            .border(1.dp, if (icon == ComposerPlane) planeTint.copy(alpha = .32f)
+                                else colors.text.copy(alpha = .095f), buttonShape),
                             contentAlignment = Alignment.Center) {
                             Crossfade(icon, animationSpec = VectorMotionSpec.feedback(settings), label = "Recorder icon") {
                                 DesignIcon(it, label, Modifier.size(22.dp), tint = foreground)
                             }
                         }
                     }
-                    @Composable fun submit() = control(VectorIcons.Send, if (video) "Send video note" else "Send voice message",
-                        send, colors.accent, colors.onAccent)
+                    @Composable fun submit() = control(ComposerPlane, if (video) "Send video note" else "Send voice message",
+                        send, foreground = planeTint)
                     @Composable fun remove() = control(MaterialSymbols.Delete, "Cancel recording", cancel, foreground = red)
                     if (start) submit() else remove()
                     if (flip != null) control(VectorIcons.Refresh, "Switch camera", flip)
-                    AnimatedVisibility(visible = video || paused,
-                        enter = expandHorizontally(VectorMotionSpec.transition(settings)) + fadeIn(VectorMotionSpec.transition(settings)),
-                        exit = shrinkHorizontally(VectorMotionSpec.exit(settings)) + fadeOut(VectorMotionSpec.exit(settings))) {
+                    if (previewWeight > 0f) {
                         control(if (previewMs == null) VectorIcons.Play else VectorIcons.Pause,
-                        if (video) "Stop and preview" else if (previewMs == null) "Preview recording" else "Stop preview", preview)
+                            if (video) "Stop and preview" else if (previewMs == null) "Preview recording" else "Stop preview",
+                            preview, slot = Modifier.weight(previewWeight).clipToBounds().graphicsLayer { alpha = previewWeight },
+                            available = (video || paused) && previewWeight >= .9f)
                     }
                     control(if (!paused) VectorIcons.Pause else if (video) VectorIcons.VideoCamera else VectorIcons.Microphone,
                         if (paused) "Resume" else "Pause", pause)

@@ -169,7 +169,7 @@ fun VoiceMicrophone(chatId: Long, reply: Long?, enabled: Boolean, onTap: (() -> 
     fun allowed() = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     val hand = LocalComposerHand.current
     val buttonColors = DefaultDesign.colors
-    Box(Modifier.size(48.dp).excludeModuleGestures().then(if (composerStyle) Modifier.composerRecordingSurface(enabled)
+    Box((if (composerStyle) Modifier.fillMaxSize() else Modifier.size(48.dp)).excludeModuleGestures().then(if (composerStyle) Modifier.composerRecordingSurface(enabled)
         else Modifier.background(buttonColors.accent, DefaultDesign.controlShape))
         .semantics {
             contentDescription = "Record voice message"
@@ -224,7 +224,7 @@ fun VoiceMicrophone(chatId: Long, reply: Long?, enabled: Boolean, onTap: (() -> 
                 } finally { hand?.resetDrag(); if (activated && !completed) vm.cancel() }
             }
         }, contentAlignment = Alignment.Center) {
-        Icon(VectorIcons.Microphone, null, Modifier.size(if (composerStyle) composerRecordingIconSize() else 22.dp), tint = if (composerStyle) composerRecordingTint() else buttonColors.onAccent)
+        Icon(VectorIcons.Microphone, null, Modifier.size(if (composerStyle) composerActionIconSize() else 22.dp), tint = if (composerStyle) composerRecordingTint() else buttonColors.onAccent)
     }
 }
 

@@ -50,7 +50,7 @@ fun VideoNoteButton(chat: Long, reply: Long?, enabled: Boolean, composerStyle: B
     fun begin(locked: Boolean = false) { if (allowed()) vm.start(chat, currentReply, locked) else explanation = true }
     val hand = LocalComposerHand.current
     val buttonColors = DefaultDesign.colors
-    Box(Modifier.size(48.dp).excludeModuleGestures().then(if (composerStyle) Modifier.composerRecordingSurface(enabled)
+    Box((if (composerStyle) Modifier.fillMaxSize() else Modifier.size(48.dp)).excludeModuleGestures().then(if (composerStyle) Modifier.composerRecordingSurface(enabled)
         else Modifier.background(buttonColors.accent, DefaultDesign.controlShape))
         .semantics { contentDescription = "Video note camera"; onClick("Switch to voice messages") { vm.mode(false); true }
             customActions = listOf(CustomAccessibilityAction("Record locked video note") { if (enabled) begin(true); true }) }
@@ -91,7 +91,7 @@ fun VideoNoteButton(chat: Long, reply: Long?, enabled: Boolean, composerStyle: B
                     }
                 } finally { hand?.resetDrag(); if (!completed) vm.cancel() }
             }
-        }, contentAlignment = Alignment.Center) { DesignIcon(VectorIcons.VideoCamera, null, Modifier.size(if (composerStyle) composerRecordingIconSize() else 20.dp), tint = if (composerStyle) composerRecordingTint() else buttonColors.onAccent) }
+        }, contentAlignment = Alignment.Center) { DesignIcon(VectorIcons.VideoCamera, null, Modifier.size(if (composerStyle) composerActionIconSize() else 20.dp), tint = if (composerStyle) composerRecordingTint() else buttonColors.onAccent) }
     if (explanation) AlertDialog(onDismissRequest = { explanation = false }, title = { Text("Record a video note") },
         text = { Text("Camera and microphone access are used only while you record. After allowing access, hold the camera button again.") },
         confirmButton = { TextButton({ explanation = false; permissions.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)) }) { Text("Allow access") } },
