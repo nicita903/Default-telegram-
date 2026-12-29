@@ -317,8 +317,7 @@ internal enum class AppearanceTarget(val label: String) {
                     AppearanceTarget.Keyboard -> colorRow("keyboard", "Keyboard color")
                     AppearanceTarget.Action -> {
                         SettingsSegments("Preview action", listOf("Record", "Send"), if (previewSend) 1 else 0) { previewSendOverride = it == 1 }
-                        colorRow("primary", "Recording action color")
-                        colorRow("send", "Send button color")
+                        colorRow("send", "Send and record color")
                     }
                     else -> Unit
                 }

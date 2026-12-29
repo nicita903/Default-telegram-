@@ -223,7 +223,7 @@ fun AdaptiveMessageInput(
         flight.progress.animateTo(1f, tween(flightDuration, easing = LinearEasing))
         if (departure === flight) departure = null
     }
-    val planeTint = settings.composer.send?.let { accentForSurface(colors.onAccent, Color(it)) } ?: composerPlaneTint()
+    val planeTint = composerSendTint()
     val cameraTurn = animateFloatAsState(if (videoMode) 1f else 0f,
         VectorMotionSpec.transition(settings), label = "Mic camera turn")
     val recorderScale = animateFloatAsState(
@@ -590,14 +590,13 @@ private fun ComposerRoll(before: ComposerPart, after: ComposerPart, phase: () ->
     val blue = composerPlaneTint()
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val strength = VectorMotionSpec.strength(settings).coerceIn(0f, 1f)
-    val actionTinted = actionIcon == ComposerPlane || actionIcon == VectorIcons.Check
     val contrast = colors.text
     val spec = settings.composer
     fun custom(part: ComposerPart) = when (part) {
         ComposerPart.Attachment -> spec.attachmentColor ?: spec.buttons
         ComposerPart.Emoji -> spec.emojiColor ?: spec.buttons
         ComposerPart.Keyboard -> spec.keyboardColor ?: spec.buttons
-        ComposerPart.Action -> if (actionTinted) spec.send else spec.primary
+        ComposerPart.Action -> spec.send
         else -> null
     }?.let { Color(it) }
     fun icon(part: ComposerPart) = when (part) {
@@ -613,8 +612,8 @@ private fun ComposerRoll(before: ComposerPart, after: ComposerPart, phase: () ->
     val last = custom(after)
     val rim = contrast.copy(alpha = .095f)
     val outline = blue.copy(alpha = .32f)
-    val startEdge = if (before == ComposerPart.Action && actionTinted && first == null) outline else rim
-    val endEdge = if (after == ComposerPart.Action && actionTinted && last == null) outline else rim
+    val startEdge = if (before == ComposerPart.Action &&  first == null) outline else rim
+    val endEdge = if (after == ComposerPart.Action &&  last == null) outline else rim
     val material = composerButtonBrush()
     Box(Modifier.fillMaxSize().clearAndSetSemantics {}.padding(composerVisualInset())
         .graphicsLayer {
@@ -645,8 +644,8 @@ private fun ComposerRoll(before: ComposerPart, after: ComposerPart, phase: () ->
             }
         }, contentAlignment = Alignment.Center) {
         @Composable fun glyph(part: ComposerPart, image: ImageVector, incoming: Boolean) {
-            val tint = custom(part)?.let { accentForSurface(contrast, it) }
-                ?: if (part == ComposerPart.Action && actionTinted) blue else contrast
+            val tint = if (part == ComposerPart.Action) composerSendTint()
+                else custom(part)?.let { accentForSurface(contrast, it) } ?: contrast
             DesignIcon(image, null, Modifier.size(if (part == ComposerPart.Action) composerActionIconSize() else composerRecordingIconSize())
                 .graphicsLayer {
                     val q = if (before == after) 0f else phase() - if (incoming) 1f else 0f

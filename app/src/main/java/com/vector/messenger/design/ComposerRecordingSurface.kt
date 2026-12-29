@@ -60,8 +60,9 @@ internal fun Modifier.composerRecordingSurface(enabled: Boolean): Modifier {
         VectorMotionSpec.press(pressed, settings), label = "Recorder press")
     val matte = composerButtonBrush()
     val padding = composerActionInset()
-    val custom = settings.composer.primary?.let { Color(it) }
-    val highlight = animateFloatAsState(if (pressed) .065f else 0f,
+    val custom = settings.composer.send?.let { Color(it) }
+    val edge = if (enabled && custom == null) composerPlaneTint().copy(alpha = .32f) else colors.text.copy(alpha = .095f)
+    val highlight = animateFloatAsState(if (pressed && custom == null) .065f else 0f,
         VectorMotionSpec.feedback(settings), label = "Recorder highlight")
     return this.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
         .drawBehind {
@@ -75,7 +76,7 @@ internal fun Modifier.composerRecordingSurface(enabled: Boolean): Modifier {
                 if (custom == null) drawRoundRect(matte, origin, surface, corners)
                 else drawRoundRect(custom, origin, surface, corners)
                 val half = .5.dp.toPx()
-                drawRoundRect(colors.text.copy(alpha = .095f),
+                drawRoundRect(edge,
                     androidx.compose.ui.geometry.Offset(inset + half, inset + half),
                     androidx.compose.ui.geometry.Size(surface.width - 2 * half, surface.height - 2 * half),
                     androidx.compose.ui.geometry.CornerRadius((radius - half).coerceAtLeast(0f)), style = Stroke(2 * half))
@@ -96,8 +97,10 @@ internal fun Modifier.composerRecordingSurface(enabled: Boolean): Modifier {
         }
 }
 
-@Composable internal fun composerRecordingTint() = LocalAppearance.current.composer.primary?.let {
-    accentForSurface(DefaultDesign.colors.text, Color(it))
-} ?: DefaultDesign.colors.text
+@Composable internal fun composerSendTint() = LocalAppearance.current.composer.send?.let {
+    accentForSurface(DefaultDesign.colors.onAccent, Color(it))
+} ?: composerPlaneTint()
 
 @Composable internal fun composerRecordingIconSize() = when (LocalAppearance.current.composer.buttonSize) { 0 -> 20.dp; 2 -> 25.dp; else -> 23.dp } - 2.dp * LocalPanelProgress.current
+
+@Composable internal fun composerRecordingTint() = composerSendTint()

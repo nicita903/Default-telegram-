@@ -167,7 +167,7 @@ private fun ComposerPart.target() = when (this) {
                     Triple(ComposerPart.Attachment, VectorIcons.Plus, stored.attachmentColor ?: stored.buttons),
                     Triple(ComposerPart.Emoji, VectorIcons.Emoji, stored.emojiColor ?: stored.buttons),
                     Triple(ComposerPart.Action, if (showSend) VectorIcons.Send else VectorIcons.Microphone,
-                        if (showSend) stored.send else stored.primary),
+                        stored.send),
                     Triple(ComposerPart.Keyboard, VectorIcons.Keyboard, stored.keyboardColor ?: stored.buttons),
                 )
                 buttonSpecs.forEach { (part, icon, color) ->
@@ -176,7 +176,7 @@ private fun ComposerPart.target() = when (this) {
                     val chosen = target == selected
                     Box(Modifier.slot(part).then(if (visible) Modifier.testTag("appearance_composer_${part.name}") else Modifier.clearAndSetSemantics {})) {
                         ComposerControl(icon, "Customize ${target.label.lowercase()}", { onSelect(target) },
-                            enabled = visible, emphasized = part == ComposerPart.Action && showSend,
+                            enabled = visible, emphasized = part == ComposerPart.Action,
                             customColor = color, shape = shape, composerButton = true,
                             inset = { if (message && part != ComposerPart.Action) 0.dp else 3.dp })
                         if (chosen) Box(Modifier.matchParentSize().padding(horizontal = 2.dp, vertical = 2.dp)

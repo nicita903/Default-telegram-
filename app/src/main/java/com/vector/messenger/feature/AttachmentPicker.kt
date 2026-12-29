@@ -45,6 +45,8 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -70,6 +72,7 @@ internal fun AttachmentPicker(
     busy: Boolean, uncertain: Boolean, error: String?, onSelect: (String) -> Unit,
     onFormat: (String, PhotoQuality) -> Unit, onCaption: (TextFieldValue) -> Unit,
     onAlbum: (Boolean) -> Unit, browse: (() -> Unit)?, send: () -> Unit,
+    sendPreview: (String, () -> Unit) -> Unit, restricted: Boolean,
     share: (SharedCard) -> Unit, dismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -196,7 +199,7 @@ internal fun AttachmentPicker(
             val trayAccent = composerPlaneTint()
             val detail = DefaultDesign.colors.secondary
             val surface = composerButtonBrush()
-            if (item == null) Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+            Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = selection.isNotEmpty() && !sharing && !expanded && height >= 285.dp,
                         modifier = Modifier.align(Alignment.End),
@@ -340,28 +343,47 @@ internal fun AttachmentPicker(
                         }
                     }
             }
-            androidx.compose.animation.AnimatedVisibility(item != null, Modifier.align(Alignment.BottomCenter),
-                enter = fadeIn(tween(150)) + scaleIn(tween(260, easing = TrayEase), initialScale = .945f) +
-                    slideInVertically(tween(260, easing = TrayEase)) { it / 12 },
-                exit = fadeOut(tween(145)) + scaleOut(tween(170), targetScale = .96f)) {
-                var held by remember { mutableStateOf<LocalPhoto?>(item) }
-                SideEffect { if (item != null) held = item }
-                val current = item ?: held
-                if (current != null) {
+    }
+
+    // Keep the gallery mounted at its current scroll position. Only the preview
+    // lives outside the blurred activity window.
+    if (item != null) {
+        RegisterFloatingBackdrop()
+        Dialog(onDismissRequest = ::back, properties = DialogProperties(
+            usePlatformDefaultWidth = false, decorFitsSystemWindows = false,
+            securePolicy = capturePolicy(restricted))) {
+            val transition = remember { MutableTransitionState(false).apply { targetState = true } }
+            val dim = if (backdropBlurAvailable()) .16f else .42f
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)).safeDrawingPadding()
+                .imePadding().padding(12.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.matchParentSize().clickable(interactionSource = null, indication = null) { back() })
+                androidx.compose.animation.AnimatedVisibility(transition,
+                    enter = fadeIn(tween(150)) + scaleIn(tween(260, easing = TrayEase), initialScale = .945f) +
+                        slideInVertically(tween(260, easing = TrayEase)) { it / 12 }) {
                     val page = state.photos
-                    val index = page.indexOfFirst { it.uri == current.uri }
-                    val number = selection.indexOf(current.uri) + 1
-                    PreviewCard(current, model, formats[current.uri] ?: PhotoQuality.HD, number,
-                        editable && item != null, index >= 0 && page.size > 1,
-                        { preview = null }, { toggle(current.uri) }, { onFormat(current.uri, it) },
-                        { delta ->
-                            if (index >= 0 && page.size > 1) {
-                                if (index >= page.size - 3 && state.more) controller.more()
-                                preview = adjacentPhoto(page, current, delta)
-                            }
-                        })
+                    val index = page.indexOfFirst { it.uri == item.uri }
+                    Box(Modifier.widthIn(max = 440.dp)) {
+                        PreviewCard(item, model, formats[item.uri] ?: PhotoQuality.HD, selection.indexOf(item.uri) + 1,
+                            enabled = editable, canMove = index >= 0 && page.size > 1,
+                            busy = busy, error = error, caption = caption.text, back = ::back,
+                            toggle = { toggle(item.uri) },
+                            send = {
+                                if (editable && preview?.uri == item.uri) {
+                                    tick()
+                                    sendPreview(item.uri) { preview = null }
+                                }
+                            },
+                            change = { onFormat(item.uri, it) },
+                            move = { delta ->
+                                if (editable && index >= 0 && page.size > 1) {
+                                    if (index >= page.size - 3 && state.more) controller.more()
+                                    preview = adjacentPhoto(page, item, delta)
+                                }
+                            })
+                    }
                 }
             }
+        }
     }
 }
 
@@ -493,7 +515,8 @@ private fun DraftCard(selection: List<String>, documents: List<DocumentDraft>, p
 
 @Composable
 private fun PreviewCard(photo: LocalPhoto, model: ChatsViewModel, format: PhotoQuality, number: Int,
-    enabled: Boolean, canMove: Boolean, back: () -> Unit, toggle: () -> Unit, change: (PhotoQuality) -> Unit, move: (Int) -> Unit) {
+    enabled: Boolean, canMove: Boolean, busy: Boolean, error: String?, caption: String, back: () -> Unit,
+    toggle: () -> Unit, send: () -> Unit, change: (PhotoQuality) -> Unit, move: (Int) -> Unit) {
     val context = LocalContext.current
     val size by produceState<String?>(null, photo.uri) {
         value = null
@@ -511,7 +534,8 @@ private fun PreviewCard(photo: LocalPhoto, model: ChatsViewModel, format: PhotoQ
     val shape = RoundedCornerShape(25.dp)
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(max = 552.dp).clip(shape).background(WallBrush)
         .border(1.dp, Color(0xff424e69), shape).clickable(interactionSource = null, indication = null) {}) {
-        val imageHeight = (maxHeight - 283.dp).coerceIn(125.dp, 269.dp)
+        val reserved = (if (error == null) 0.dp else 52.dp) + (if (caption.isBlank()) 0.dp else 48.dp)
+        val imageHeight = (maxHeight - 283.dp - reserved).coerceIn(125.dp, 269.dp)
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Box(Modifier.fillMaxWidth().height(63.dp), contentAlignment = Alignment.Center) {
                 IconButton(back, Modifier.align(Alignment.CenterStart)) { DesignIcon(MaterialSymbols.ArrowBack, "Back", tint = Ink) }
@@ -521,7 +545,7 @@ private fun PreviewCard(photo: LocalPhoto, model: ChatsViewModel, format: PhotoQ
                 }, enabled = enabled) { BadgeDot(number) }
             }
             Box(Modifier.fillMaxWidth().height(imageHeight).clip(RoundedCornerShape(18.dp)).background(Color(0xff0e1220))
-                .pointerInput(photo.uri, canMove) {
+                .pointerInput(photo.uri, canMove, enabled) {
                     var distance = 0f
                     detectHorizontalDragGestures(onDragStart = { distance = 0f }, onDragEnd = {
                         if (canMove && enabled && kotlin.math.abs(distance) > 46.dp.toPx()) move(if (distance > 0) -1 else 1)
@@ -563,12 +587,18 @@ private fun PreviewCard(photo: LocalPhoto, model: ChatsViewModel, format: PhotoQ
                     }, color = Subtle, fontSize = 13.sp)
                 }
             }
+            if (caption.isNotBlank()) Text(caption, Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
+                color = Ink, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (error != null && !busy) Text(error, Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                color = Ink, fontSize = 13.sp)
             Box(Modifier.padding(horizontal = 2.dp).fillMaxWidth().height(51.dp).clip(CircleShape).background(KeyBrush)
-                .border(1.dp, Color(0x24ffffff), CircleShape).clickable(enabled = enabled, onClick = toggle), contentAlignment = Alignment.Center) {
-                DesignIcon(if (number == 0) MaterialSymbols.Add else MaterialSymbols.Check, null,
-                    Modifier.align(Alignment.CenterStart).padding(start = 20.dp).size(22.dp), tint = Ice)
-                Text(if (number == 0) "Add to selection" else "Remove from selection", color = Ice, fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold)
+                .border(1.dp, Ice.copy(alpha = .32f), CircleShape)
+                .clickable(enabled = enabled, role = Role.Button, onClick = send), contentAlignment = Alignment.Center) {
+                if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Ice, strokeWidth = 2.dp)
+                else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
+                    DesignIcon(ComposerPlane, null, Modifier.size(21.dp), tint = Ice)
+                    Text("Send", color = if (enabled) Ice else Subtle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
             Spacer(Modifier.height(18.dp))
         }

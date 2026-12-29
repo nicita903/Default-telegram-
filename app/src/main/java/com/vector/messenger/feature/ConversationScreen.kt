@@ -381,9 +381,8 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             }
         }
     }
-    fun submitSelectedPhotos() {
-        if (!galleryOpen || selectedPhotos.isEmpty() || busy || photoUncertain) return
-        val selection = selectedPhotos.toList()
+    fun submitSelectedPhotos(selection: List<String>, onAccepted: () -> Unit) {
+        if (!galleryOpen || selection.isEmpty() || busy || photoUncertain) return
         val caption = photoCaption
         val reply = replyTo
         val session = status.session
@@ -392,15 +391,16 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             if (viewModel.status.value.session == session) {
                 val accepted = selection.take(result.accepted).toSet()
                 documents.filter { it.uri in accepted }.forEach(::removeDocument)
-                selectedPhotos = ArrayList(selection.drop(result.accepted))
+                selectedPhotos = ArrayList(selectedPhotos.filterNot { it in accepted })
                 photoUncertain = result.result == SendResult.Uncertain
                 if (result.accepted > 0) {
                     photoCaption = ""
                     photoRichCaption = TextFieldValue()
                     if (draft.text == photoDraftSource) draft = TextFieldValue()
                     if (replyTo == reply) replyTo = null
+                    onAccepted()
+                    if (selectedPhotos.isEmpty()) galleryOpen = false
                 }
-                if (selectedPhotos.isEmpty()) { galleryOpen = false }
             }
         }
     }
@@ -408,11 +408,15 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         if (granted) photoAccessError = "Original access granted. Tap Send to confirm."
         else if (!granted) photoAccessError = "FILE requires original media access to preserve every byte, including metadata. Allow it in app permissions or choose Standard / HD."
     }
-    fun sendSelectedPhotos() {
-        if (selectedPhotos.any { formats[it] == PhotoQuality.FILE } && androidx.core.content.ContextCompat.checkSelfPermission(context,
+    fun sendSelectedPhotos(previewUri: String? = null, onAccepted: () -> Unit = {}) {
+        if (!galleryOpen || busy || choosingFiles || photoUncertain) return
+        val outgoing = previewUri?.let { listOf(it) } ?: selectedPhotos.toList()
+        if (outgoing.isEmpty()) return
+        photoAccessError = null
+        if (outgoing.any { formats[it] == PhotoQuality.FILE } && androidx.core.content.ContextCompat.checkSelfPermission(context,
                 android.Manifest.permission.ACCESS_MEDIA_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             originalPermission.launch(android.Manifest.permission.ACCESS_MEDIA_LOCATION)
-        } else submitSelectedPhotos()
+        } else submitSelectedPhotos(outgoing, onAccepted)
     }
     LaunchedEffect(recording, editId) { if (recording || editId != null) viewModel.stopTyping(chatId, notify = !recording) }
     val personalization = LocalPersonalization.current
@@ -687,7 +691,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                                 try { documentPicker.launch(arrayOf("*/*")) }
                                 catch (_: ActivityNotFoundException) { documentPickerOwner = null; fileError = "No document picker is available." }
                             }) else null,
-                            send = ::sendSelectedPhotos,
+                            send = { sendSelectedPhotos() },
+                            sendPreview = { uri, done -> sendSelectedPhotos(uri, done) },
+                            restricted = chat?.protectedContent == true,
                             share = { card ->
                                 val reply = replyTo
                                 if (!status.live || account == 0L || viewModel.expressions?.messageAccount != account)
