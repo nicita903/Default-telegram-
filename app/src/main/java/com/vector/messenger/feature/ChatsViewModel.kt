@@ -196,11 +196,12 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     fun cancelPhotoSend(chatId: Long, messageId: Long) = repository.cancelPhotoSend(chatId, messageId)
     suspend fun photoPreview(uri: String, edge: Int = 512) = photoStore?.preview(uri, status.value.session, edge)
     fun sendPhotos(chatId: Long, uris: List<String>, caption: String, album: Boolean, replyTo: Long?, quality: PhotoQuality = PhotoQuality.STANDARD,
-        customEmoji: List<CustomEmoji> = emptyList(), onResult: (PhotoSendResult) -> Unit) {
+        customEmoji: List<CustomEmoji> = emptyList(), formats: Map<String, PhotoQuality> = emptyMap(),
+        documents: Set<String> = emptySet(), onResult: (PhotoSendResult) -> Unit) {
         if (chatId in pending.value) return
         val store = photoStore ?: return
         if (caption.length > 1024) { photoErrorState.value = "Use a caption of 1,024 characters or fewer."; return }
-        if (uris.size !in 1..100 || !status.value.live) { photoErrorState.value = "Select up to 100 images in a signed-in Telegram conversation."; return }
+        if (uris.size !in 1..100 || !status.value.live) { photoErrorState.value = "Select up to 100 attachments in a signed-in Telegram conversation."; return }
         val session = status.value.session
         pending.value += chatId
         photoErrorState.value = null
@@ -210,7 +211,8 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
             try {
                 for (uri in uris) {
                     if (status.value.session != session || !status.value.live) return@launch
-                    prepared += store.prepare(uri, quality).copy(customEmoji = customEmoji)
+                    val source = if (uri in documents) store.prepareDocument(uri) else store.prepare(uri, formats[uri] ?: quality)
+                    prepared += source.copy(customEmoji = customEmoji)
                 }
                 if (status.value.session != session || !status.value.live) return@launch
                 handedOff = true
@@ -222,15 +224,15 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
                 photoErrorState.value = when (val submission = result.result) {
                     is SendResult.Rejected -> submission.error.description()
                     SendResult.Sent -> null
-                    SendResult.Uncertain -> "Send status is unknown. Check the conversation before sending these photos again."
-                    SendResult.Forbidden -> "Telegram does not allow these photos or caption entities. Custom emoji may require Premium."
+                    SendResult.Uncertain -> "Send status is unknown. Check the conversation before sending these attachments again."
+                    SendResult.Forbidden -> "Telegram does not allow these attachments or caption entities. Custom emoji may require Premium."
                     SendResult.TooLong -> "Use a caption of 1,024 characters or fewer."
-                    else -> "Some photos could not be submitted. Unsent photos are retained here for retry."
+                    else -> "Some attachments could not be submitted. Unsent items are retained here for retry."
                 }
                 if (result.accepted > 0) requestLatest(chatId)
                 onResult(result)
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) { if (status.value.session == session) photoErrorState.value = "Unable to prepare these photos. Remove unreadable images or select them again." }
+            catch (_: Exception) { if (status.value.session == session) photoErrorState.value = "Could not prepare an attachment. Check access and storage, or try As file for a video." }
             catch (_: OutOfMemoryError) { if (status.value.session == session) photoErrorState.value = "Not enough memory to prepare this image. Try a smaller photo." }
             finally {
                 if (!handedOff) withContext(NonCancellable) { store.discard(prepared) }
@@ -310,6 +312,23 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
         submit(id, editing = content is ExpressionMessage.Text && content.editId != null,
             operation = { repository.sendExpression(id, content, replyTo) }, onSuccess = onSent)
     }
+    internal fun sendSharedCard(chat: Long, reply: Long?, session: Long, owner: Long,
+        card: SharedCard, done: () -> Unit) {
+        val client = expressions ?: return
+        if (status.value.session != session || client.messageAccount != owner || owner == 0L) return
+        submit(chat, editing = false, operation = {
+            try {
+                val message = client.scopedMessageRequest(owner, "sendMessage", "chat_id" to chat,
+                    "reply_to" to reply?.let { com.vector.messenger.telegram.request("inputMessageReplyToMessage",
+                        "message_id" to it, "quote" to null, "checklist_task_id" to 0, "poll_option_id" to "") },
+                    "input_message_content" to card.payload())
+                if (message.optLong("id") == 0L) SendResult.Uncertain else SendResult.Sent
+            } catch (e: CancellationException) { throw e }
+            catch (_: com.vector.messenger.telegram.ExpressionFailure) { SendResult.Failed }
+            catch (_: Exception) { SendResult.Uncertain }
+        }, onSuccess = done)
+    }
+
     private fun submit(id: Long, editing: Boolean, operation: suspend () -> SendResult, onSuccess: () -> Unit, caption: Boolean = false) {
         // Set before launching: two taps in the same frame cannot submit twice.
         if (id in pending.value) return

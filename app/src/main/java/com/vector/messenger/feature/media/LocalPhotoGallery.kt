@@ -17,7 +17,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 enum class GalleryAccess { Denied, Limited, Full }
-data class LocalPhoto(val uri: String, val id: Long, val added: Long, val modified: Long)
+data class LocalPhoto(val uri: String, val id: Long, val added: Long, val modified: Long, val video: Boolean = false, val durationMs: Long = 0L)
 data class PhotoFolder(val key: String, val name: String, val count: Int, val collection: String? = null, val bucket: String? = null)
 data class LocalGalleryState(val access: GalleryAccess = GalleryAccess.Denied, val folders: List<PhotoFolder> = emptyList(),
     val folder: PhotoFolder? = null, val photos: List<LocalPhoto> = emptyList(), val loading: Boolean = false,
@@ -32,10 +32,18 @@ class LocalPhotoGallery @Inject constructor(@ApplicationContext private val cont
             else -> arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
     }
-    private val collections = listOf(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), MediaStore.Images.Media.INTERNAL_CONTENT_URI)
+    // Keep avatar and profile pickers restricted to images.
+    private var mixed = false
+    internal fun attachments() = LocalPhotoGallery(context).also { it.mixed = true }
+    private val collections by lazy {
+        val images = listOf(MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL), MediaStore.Images.Media.INTERNAL_CONTENT_URI)
+        if (!mixed) images else images + listOf(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, MediaStore.Video.Media.INTERNAL_CONTENT_URI)
+    }
     fun access(): GalleryAccess {
         fun granted(permission: String) = ContextCompat.checkSelfPermission(context, permission) == android.content.pm.PackageManager.PERMISSION_GRANTED
         return when {
+            mixed && Build.VERSION.SDK_INT >= 33 &&
+                granted(Manifest.permission.READ_MEDIA_IMAGES) != granted(Manifest.permission.READ_MEDIA_VIDEO) -> GalleryAccess.Limited
             granted(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES else Manifest.permission.READ_EXTERNAL_STORAGE) -> GalleryAccess.Full
             Build.VERSION.SDK_INT >= 34 && granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) -> GalleryAccess.Limited
             else -> GalleryAccess.Denied
@@ -91,12 +99,14 @@ class LocalPhotoGallery @Inject constructor(@ApplicationContext private val cont
                 putString(android.content.ContentResolver.QUERY_ARG_SQL_SORT_ORDER, "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC")
                 putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, PageSize + 2)
             }
-            result += try { query(collection, arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_MODIFIED), args) { cursor, signal ->
+            val video = "video" in collection.pathSegments
+            val columns = arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DATE_MODIFIED)
+            result += try { query(collection, if (video) columns + MediaStore.Video.Media.DURATION else columns, args) { cursor, signal ->
                 buildList {
                     while (size < PageSize + 2 && cursor.moveToNext()) {
                         signal.throwIfCanceled()
                         val id = cursor.getLong(0)
-                        add(LocalPhoto(ContentUris.withAppendedId(collection, id).toString(), id, cursor.getLong(1), cursor.getLong(2)))
+                        add(LocalPhoto(ContentUris.withAppendedId(collection, id).toString(), id, cursor.getLong(1), cursor.getLong(2), video, if (video) cursor.getLong(3) else 0L))
                     }
                 }
             }.orEmpty() } catch (cancelled: CancellationException) { throw cancelled }

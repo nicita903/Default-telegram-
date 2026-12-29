@@ -29,3 +29,17 @@ internal fun composerSlots(width: Int, action: Int, gap: Int, order: List<Compos
         ComposerSlot(cursor, button).also { cursor += button }
     }
 }
+
+/** A fifth key grows immediately before the last key. The other four keep their order. */
+internal fun attachmentSlots(width: Int, action: Int, gap: Int, order: List<ComposerPart>,
+    keyboardFold: Float, progress: Float): Pair<Map<ComposerPart, ComposerSlot>, ComposerSlot> {
+    val t = progress.coerceIn(0f, 1f)
+    val spacing = minOf(gap, ((width - 5 * action) / 4).coerceAtLeast(0))
+    val extra = (((width - 4 * spacing) / 5f) * t).roundToInt()
+    val space = (spacing * t).roundToInt()
+    val occupied = extra + space
+    val base = composerSlots(width - occupied, action, gap, order, keyboardFold * (1f - t))
+    val end = order.last()
+    val last = base.getValue(end)
+    return (base + (end to last.copy(x = last.x + occupied))) to ComposerSlot(last.x, extra)
+}

@@ -84,6 +84,32 @@ internal val ComposerPlane by lazy {
     }.build()
 }
 
+internal val AttachmentPin by lazy {
+    ImageVector.Builder(name = "AttachmentPin", defaultWidth = 24.dp, defaultHeight = 24.dp,
+        viewportWidth = 24f, viewportHeight = 24f).apply {
+        addPath(pathData = PathParser().parsePathString(
+            "M12 22 C10 20 4 14 4 9 A8 8 0 1 1 20 9 C20 14 14 20 12 22 Z M12 6 A3 3 0 1 0 12 12 A3 3 0 1 0 12 6 Z"
+        ).toNodes(), stroke = SolidColor(Color.Black), strokeLineWidth = 2f)
+    }.build()
+}
+
+internal class AttachmentKey(val dock: AttachmentDock, val index: Int) {
+    val icon get() = when (index) {
+        0 -> MaterialSymbols.PhotoLibrary
+        1 -> MaterialSymbols.Description
+        2 -> AttachmentPin
+        3 -> MaterialSymbols.Contacts
+        else -> VectorIcons.Send
+    }
+    val name get() = when (index) {
+        0 -> "Gallery"
+        1 -> "Files"
+        2 -> "Location"
+        3 -> "Contact"
+        else -> "Send attachments"
+    }
+}
+
 private class PlaneDeparture(val center: androidx.compose.ui.geometry.Offset, val tint: Color) {
     val progress = Animatable(0f)
 }
@@ -106,13 +132,23 @@ fun AdaptiveMessageInput(
     attachmentContent: (@Composable () -> Unit)? = null,
     textOnly: Boolean = false,
     allowFiles: Boolean = !textOnly,
+    attachmentDock: AttachmentDock? = null,
+    attachmentTray: (@Composable () -> Unit)? = null,
 ) {
     val video = if (textOnly) null else com.vector.messenger.feature.video.LocalVideoNotes.current
     val videoMode by (video?.videoMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) }).collectAsStateWithLifecycle()
     val settings = LocalAppearance.current
     val colors = DefaultDesign.colors
     val sendScope = rememberCoroutineScope()
-    val showSend = editing || value.text.isNotEmpty() || attachmentName != null
+    val adding = attachmentDock != null
+    val addProgress by animateFloatAsState(if (adding) 1f else 0f,
+        tween(VectorMotionSpec.duration(265, settings), easing = FastOutSlowInEasing), label = "Attachment slots")
+    val order = settings.composer.messageOrder
+    fun attachmentKey(part: ComposerPart): AttachmentKey? = attachmentDock?.let {
+        val position = order.indexOf(part)
+        AttachmentKey(it, if (position == 3) 4 else position)
+    }
+    val showSend = adding || editing || value.text.isNotEmpty() || attachmentName != null
     val showMic = !textOnly && (!showSend || recording)
     var emojiOpen by rememberSaveable(chatId, session) { mutableStateOf(false) }
     var libraryOpen by rememberSaveable(chatId, session) { mutableStateOf(false) }
@@ -204,7 +240,7 @@ fun AdaptiveMessageInput(
     val hand = rememberComposerHand(chatId)
     TickOnChange(hand.mirrored, hand)
     val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
-    val recordingNow = rememberUpdatedState(recording)
+    val recordingNow = rememberUpdatedState(recording || adding || addProgress > 0f)
     val returnProgress = animateFloatAsState(if (recording) 0f else 1f,
         if (recording) androidx.compose.animation.core.snap() else VectorMotionSpec.settle(settings),
         label = "Composer return")
@@ -216,7 +252,10 @@ fun AdaptiveMessageInput(
     // The dock reserves space below the controls even when the parent is a Box.
     Column(Modifier.fillMaxWidth()) {
     CompositionLocalProvider(LocalComposerHand provides hand, LocalPanelProgress provides panelProgress) {
-    Column(Modifier.fillMaxWidth().onSizeChanged { onBackdropHeight(it.height) }.excludeModuleGestures().padding(horizontal = if (settings.composer.style == ComposerStyle.Message) MessageBubbleMetrics.conversationMargin else 8.dp, vertical = 6.dp)) {
+    // Reserve the IME / emoji dock first, including intermediate frames of the keyboard animation.
+    val chrome = if (adding || addProgress > 0f) Modifier.weight(1f, fill = false) else Modifier
+    Column(chrome.fillMaxWidth().onSizeChanged { onBackdropHeight(it.height) }.excludeModuleGestures()
+        .padding(horizontal = if (settings.composer.style == ComposerStyle.Message) MessageBubbleMetrics.conversationMargin else 8.dp, vertical = 6.dp)) {
         // Never put recording UI in an animated/disposable branch of the text editor.
         if (!textOnly) {
             VoiceRecordingPanel(chatId)
@@ -228,14 +267,21 @@ fun AdaptiveMessageInput(
         }, label = "Composer context") { context ->
             if (context != null) InputContext(context.first, context.second, onCancelContext, !busy)
         }
-        AnimatedVisibility(attachmentName != null && !editing,
+        AnimatedVisibility(attachmentName != null && !editing && !adding,
             enter = androidx.compose.animation.fadeIn(ChatMotion.fade(settings)) + expandVertically(ChatMotion.geometry(settings), expandFrom = Alignment.Bottom),
             exit = androidx.compose.animation.fadeOut(ChatMotion.fade(settings)) + shrinkVertically(ChatMotion.geometry(settings), shrinkTowards = Alignment.Bottom)) {
             if (attachmentContent != null) attachmentContent()
             else InputContext("Local attachment", attachmentName.orEmpty(), onRemoveAttachment, !busy)
         }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error,
+        if (!adding) error?.let { Text(it, color = MaterialTheme.colorScheme.error,
             style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+        if (attachmentTray != null) AnimatedVisibility(
+            visible = adding, modifier = Modifier.weight(1f, fill = false),
+            enter = expandVertically(tween(VectorMotionSpec.duration(265, settings), easing = FastOutSlowInEasing),
+                expandFrom = Alignment.Bottom) + fadeIn(tween(VectorMotionSpec.duration(180, settings))),
+            exit = shrinkVertically(tween(VectorMotionSpec.duration(245, settings), easing = FastOutSlowInEasing),
+                shrinkTowards = Alignment.Bottom) + fadeOut(tween(VectorMotionSpec.duration(150, settings)))
+        ) { attachmentTray() }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val density = LocalDensity.current
             val textStyle = composerTextStyle()
@@ -271,6 +317,14 @@ fun AdaptiveMessageInput(
                 expandedTextHeight = expandedText.size.height, progress = { morph.value },
                 draftWidth = if (value.text.isEmpty()) with(density) { 48.dp.roundToPx() } else expandedText.size.width + with(density) { (MessageBubbleMetrics.horizontalPadding * 2).roundToPx() },
                 messageEditorVisible = editorVisible, handPull = hand.pull, keyboardFold = panelProgress,
+                attachmentProgress = addProgress,
+                fifth = if (adding || addProgress > 0f) ({
+                    Box(Modifier.fillMaxSize().clipToBounds().graphicsLayer { alpha = addProgress }) {
+                        ComposerControl(MaterialSymbols.Contacts, "Contact", {}, enabled = false,
+                            composerButton = true, customColor = settings.composer.buttons,
+                            attachmentKey = attachmentDock?.let { AttachmentKey(it, 3) })
+                    }
+                }) else null,
                 roll = { before, after, phase ->
                     val actionIcon = when {
                         editing -> VectorIcons.Check
@@ -307,7 +361,7 @@ fun AdaptiveMessageInput(
                     modifier = Modifier.then(if (messageStyle) Modifier.clip(draftShape)
                         .background(draftFill)
                         .padding(horizontal = if (value.text.isEmpty()) 0.dp else MessageBubbleMetrics.horizontalPadding) else Modifier)
-                        .focusProperties { canFocus = active && (editorVisible || editingRequested || imeVisible) }
+                        .focusProperties { canFocus = !adding && active && (editorVisible || editingRequested || imeVisible) }
                         .testTag("message_composer").focusRequester(focus).pointerInput(chatId) {
                         awaitEachGesture {
                             awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
@@ -317,7 +371,7 @@ fun AdaptiveMessageInput(
                     textStyle = textStyle, cursorBrush = SolidColor(colors.accent), singleLine = false, minLines = 1, maxLines = 6,
                     onTextLayout = { editorLayout = it },
                     visualTransformation = customEmojiTransformation(value, if (mediaVm != null) emojiMedia.keys else emptySet()),
-                    readOnly = !enabled || recording || (editing && busy),
+                    readOnly = adding || !enabled || recording || (editing && busy),
                     decorationBox = { editor ->
                         Box(Modifier.fillMaxWidth().padding(vertical = if (messageStyle) MessageBubbleMetrics.verticalPadding else 12.dp).clipToBounds(), contentAlignment = Alignment.CenterStart) {
                             if (value.text.isEmpty() && !messageStyle) Text(if (contextTitle != null && !editing) "Write a reply…" else "Write a message…",
@@ -326,12 +380,13 @@ fun AdaptiveMessageInput(
                             CustomEmojiEditorOverlays(value, editorLayout, emojiMedia)
                         }
                     })
-                if (!allowFiles) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); onAttach() },
+                if (!allowFiles) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); focusManager.clearFocus(force = true); onAttach() },
+                    attachmentKey = attachmentKey(ComposerPart.Attachment), animateIcon = true,
                     composerButton = true, enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.attachmentColor ?: settings.composer.buttons, inset = { ComposerInset * (1f - morph.value) })
                 if (textOnly) Spacer(Modifier.size(0.dp)) else ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
                     if (emojiOpen) "Show keyboard" else "Choose emoji, stickers or GIFs", {
                         if (emojiOpen) openKeyboard() else openEmoji()
-                    }, composerButton = true, enabled = enabled && !busy && !recording, customColor = settings.composer.emojiColor ?: settings.composer.buttons, animateIcon = true, inset = { ComposerInset * (1f - morph.value) }, onLongClick = {
+                    }, attachmentKey = attachmentKey(ComposerPart.Emoji), composerButton = true, enabled = enabled && !busy && !recording, customColor = settings.composer.emojiColor ?: settings.composer.buttons, animateIcon = true, inset = { ComposerInset * (1f - morph.value) }, onLongClick = {
                         if (settings.haptics) haptics.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                         openLibrary(1)
                     })
@@ -371,15 +426,16 @@ fun AdaptiveMessageInput(
                                 onSubmit()
                             },
                             enabled = enabled && !busy && !recording && (value.text.isNotBlank() || (!editing && attachmentName != null)), composerButton = true, emphasized = true, customColor = settings.composer.send,
+                            attachmentKey = attachmentKey(ComposerPart.Action),
                             planeDeparture = if (editing) null else departure?.progress?.asState(), inset = { ComposerInset })
                     }
                 }
                 // The emoji slot owns the return to the IME. Keep the frame node stable as this slot folds.
                 Box(Modifier.clipToBounds().graphicsLayer {
-                    alpha = (1f - panelProgress * 2f).coerceIn(0f, 1f)
-                }.then(if (!messageStyle || panelVisible) Modifier.clearAndSetSemantics {} else Modifier)) {
-                    if (messageStyle && panelProgress < 1f) ComposerControl(VectorIcons.Keyboard,
-                        "Show keyboard", ::openKeyboard, composerButton = true,
+                    alpha = (1f - panelProgress * (1f - addProgress) * 2f).coerceIn(0f, 1f)
+                }.then(if (!adding && (!messageStyle || panelVisible)) Modifier.clearAndSetSemantics {} else Modifier)) {
+                    if (adding || (messageStyle && panelProgress < 1f)) ComposerControl(VectorIcons.Keyboard,
+                        "Show keyboard", ::openKeyboard, composerButton = true, animateIcon = true, attachmentKey = attachmentKey(ComposerPart.Keyboard),
                         enabled = enabled && !panelVisible && !recording,
                         customColor = settings.composer.keyboardColor ?: settings.composer.buttons, inset = { 0.dp })
                 }
@@ -433,7 +489,14 @@ internal fun ComposerControl(
     label: String? = null, modifier: Modifier = Modifier, selectedSurface: Boolean = false, stackedLabel: Boolean = false,
     shape: androidx.compose.ui.graphics.Shape = composerControlShape(),
     composerButton: Boolean = false, planeDeparture: State<Float>? = null,
+    attachmentKey: AttachmentKey? = null,
 ) {
+    val icon = attachmentKey?.icon ?: icon
+    val description = attachmentKey?.name ?: description
+    val enabled = attachmentKey?.let { if (it.index == 4) it.dock.ready else it.dock.enabled } ?: enabled
+    val emphasized = attachmentKey?.let { it.index == 4 } ?: emphasized
+    val selectedKey = attachmentKey != null && attachmentKey.index == attachmentKey.dock.category
+    val rollIcon = animateIcon && icon != VectorIcons.Send
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
     val interaction = remember { MutableInteractionSource() }
@@ -459,16 +522,20 @@ internal fun ComposerControl(
         else -> 6.dp
     }
     val side = if (composerButton) depth else inset()
-    val edge = if (action && emphasized && enabled && customColor == null) blue.copy(alpha = .32f) else colors.text.copy(alpha = .095f)
+    val edge = if (selectedKey) blue.copy(alpha = .46f) else if (action && emphasized && enabled && customColor == null) blue.copy(alpha = .32f) else colors.text.copy(alpha = .095f)
     val rim = if (composerButton) Modifier.border(1.dp, edge, shape) else Modifier
     Box(modifier.fillMaxSize().combinedClickable(interactionSource = interaction, indication = null,
-        enabled = enabled, role = Role.Button, onClick = { tick?.invoke(); onClick() }, onLongClick = onLongClick, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
+        enabled = enabled, role = Role.Button, onClick = {
+            tick?.invoke()
+            if (attachmentKey != null) attachmentKey.dock.press(attachmentKey.index) else onClick()
+        }, onLongClick = if (attachmentKey == null) onLongClick else null, hapticFeedbackEnabled = false), contentAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize().padding(horizontal = side, vertical = depth)
             .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
             .clip(shape).then(if (matte != null) Modifier.background(matte) else Modifier).background(fill.value).then(rim), contentAlignment = Alignment.Center) {
             val iconSize = if (action) composerActionIconSize() else if (composerButton) composerRecordingIconSize() else when (settings.composer.buttonSize) { 0 -> DefaultDesign.secondaryIcon; 2 -> DefaultDesign.iconSize; else -> 20.dp }
             val tint = when {
                 !enabled -> colors.secondary.copy(alpha = .5f)
+                selectedKey && customColor == null -> blue
                 action && emphasized && customColor == null -> blue
                 action && customColor == null -> colors.text
                 emphasized -> if (customColor == null) colors.onAccent else accentForSurface(colors.onAccent, fill.value)
@@ -486,7 +553,7 @@ internal fun ComposerControl(
                     Text(label, color = tint, style = MaterialTheme.typography.labelLarge,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            } else if (animateIcon) AnimatedContent(icon,
+            } else if (rollIcon) AnimatedContent(icon,
                 modifier = Modifier.size(iconSize).clipToBounds().semantics { contentDescription = description },
                 contentAlignment = Alignment.Center, transitionSpec = {
                     val direction = if (targetState == VectorIcons.Keyboard) 1 else -1

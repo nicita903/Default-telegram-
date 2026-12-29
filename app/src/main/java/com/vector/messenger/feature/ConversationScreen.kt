@@ -172,11 +172,10 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     var photoDraftSource by rememberSaveable(chatId, status.session) { mutableStateOf("") }
     var photoAlbum by rememberSaveable(chatId, status.session) { mutableStateOf(true) }
     var photoUncertain by rememberSaveable(chatId, status.session) { mutableStateOf(false) }
+    val attachmentDock = remember(chatId, status.session) { AttachmentDock() }
     var galleryOpen by rememberSaveable(chatId, status.session) { mutableStateOf(false) }
-    var previewOpen by rememberSaveable(chatId, status.session) { mutableStateOf(false) }
-    var previewInitial by rememberSaveable(chatId, status.session) { mutableStateOf<String?>(null) }
-    var qualityName by rememberSaveable(chatId, status.session) { mutableStateOf(PhotoQuality.STANDARD.name) }
-    val photoQuality = PhotoQuality.valueOf(qualityName)
+    var formats by rememberSaveable(chatId, status.session) { mutableStateOf(hashMapOf<String, PhotoQuality>()) }
+    var choosingFiles by remember(chatId, status.session) { mutableStateOf(false) }
     var photoAccessError by remember(chatId, status.session) { mutableStateOf<String?>(null) }
     val listState = scrollState ?: key(chatId, status.session) { rememberLazyListState() }
     var composerHeight by remember(chatId, status.session) { mutableIntStateOf(0) }
@@ -253,7 +252,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val autoScroll = rememberConversationScroll(chatId, status.session, listState, viewModel, rowIds, albumAnchors, history,
         suspended = liftedMessage != null || selection.active || actionsFor != null || selectText != null ||
             forwardIds != null || deleteTargets != null || linkActions != null || chatTool != null ||
-            threadPost != null || mediaSelection != null || galleryOpen || previewOpen || chatId in reactingChats)
+            threadPost != null || mediaSelection != null || galleryOpen || chatId in reactingChats)
     fun openLink(link: ConversationLink, canExport: Boolean, confirmed: Boolean = false) {
         if (link.confirm && !confirmed) {
             linkActions = LinkActions(link, canExport, confirmation = true)
@@ -294,18 +293,21 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         documentPickerOwner = null
         if (uris.isEmpty() || owner == null || viewModel.status.value.session != owner) return@rememberLauncherForActivityResult
         scope.launch {
-            val alreadySelected = documents.mapTo(HashSet()) { it.uri }
+            choosingFiles = true
+            val alreadySelected = documents.mapTo(HashSet()) { it.uri } + selectedPhotos
             val candidates = uris.distinct().filterNot { it.toString() in alreadySelected }
             val selected = withContext(Dispatchers.IO) {
-                candidates.mapNotNull { uri ->
+                candidates.take((100 - selectedPhotos.size).coerceAtLeast(0)).mapNotNull { uri ->
                     try { context.contentResolver.readDocumentDraft(uri) }
                     catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
                     catch (_: Exception) { null }
                 }
             }
-            if (viewModel.status.value.session == owner) {
+            choosingFiles = false
+            if (viewModel.status.value.session == owner && galleryOpen) {
+                selectedPhotos = ArrayList((selectedPhotos + selected.map { it.uri }).distinct())
                 documents = (documents + selected).distinctBy { it.uri }
-                fileError = if (selected.size == candidates.size) null else "Some files are unavailable. Select them again."
+                fileError = if (selected.size == candidates.size) null else "Some files were unavailable or exceeded the 100-item limit."
             } else viewModel.releasePhotoSelection(selected.map { it.uri })
         }
     }
@@ -313,7 +315,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     val selectionHaptic=LocalHapticFeedback.current
     val selectionAppearance=LocalAppearance.current
     fun enterSelection(id:Long,feedback:Boolean=true):Boolean {
-        if(recording || galleryOpen || previewOpen) {fileError="Finish the active recording or attachment workflow before selecting messages.";return false}
+        if(recording || galleryOpen) {fileError="Finish the active recording or attachment workflow before selecting messages.";return false}
         actionsFor=null
         val changed=if(selection.active)selection.add(id) else {selection.start(id);true}
         viewModel.stopTyping(chatId);attachmentKeyboard?.hide()
@@ -385,8 +387,11 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         val caption = photoCaption
         val reply = replyTo
         val session = status.session
-        viewModel.sendPhotos(chatId, selection, caption, photoAlbum, reply, photoQuality, photoRichCaption.customEmoji()) { result ->
+        viewModel.sendPhotos(chatId, selection, caption, photoAlbum, reply, PhotoQuality.HD,
+            photoRichCaption.customEmoji(), formats, documents.map { it.uri }.toSet()) { result ->
             if (viewModel.status.value.session == session) {
+                val accepted = selection.take(result.accepted).toSet()
+                documents.filter { it.uri in accepted }.forEach(::removeDocument)
                 selectedPhotos = ArrayList(selection.drop(result.accepted))
                 photoUncertain = result.result == SendResult.Uncertain
                 if (result.accepted > 0) {
@@ -395,16 +400,16 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                     if (draft.text == photoDraftSource) draft = TextFieldValue()
                     if (replyTo == reply) replyTo = null
                 }
-                if (selectedPhotos.isEmpty()) { galleryOpen = false; previewOpen = false }
+                if (selectedPhotos.isEmpty()) { galleryOpen = false }
             }
         }
     }
     val originalPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted && photoQuality == PhotoQuality.FILE) { photoAccessError = null; submitSelectedPhotos() }
+        if (granted) photoAccessError = "Original access granted. Tap Send to confirm."
         else if (!granted) photoAccessError = "FILE requires original media access to preserve every byte, including metadata. Allow it in app permissions or choose Standard / HD."
     }
     fun sendSelectedPhotos() {
-        if (photoQuality == PhotoQuality.FILE && androidx.core.content.ContextCompat.checkSelfPermission(context,
+        if (selectedPhotos.any { formats[it] == PhotoQuality.FILE } && androidx.core.content.ContextCompat.checkSelfPermission(context,
                 android.Manifest.permission.ACCESS_MEDIA_LOCATION) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             originalPermission.launch(android.Manifest.permission.ACCESS_MEDIA_LOCATION)
         } else submitSelectedPhotos()
@@ -641,6 +646,60 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 }
             }
         } else AdaptiveMessageInput(
+            attachmentDock = if (galleryOpen) attachmentDock else null,
+            attachmentTray = {
+                key(chatId, status.session) {
+                    val account = remember { viewModel.expressions?.messageAccount ?: 0L }
+                    fun clearNotice() {
+                        photoAccessError = null
+                        fileError = null
+                        viewModel.clearPhotoError()
+                    }
+                    fun closePicker() {
+                        galleryOpen = false
+                        selectedPhotos = arrayListOf()
+                        clearNotice()
+                    }
+                    Box(Modifier.fillMaxWidth().layout { child, constraints ->
+                        val available = (constraints.maxHeight - headerInset.roundToPx()).coerceAtLeast(0)
+                        val tray = child.measure(constraints.copy(minHeight = 0, maxHeight = available))
+                        layout(tray.width, tray.height) { tray.placeRelative(0, 0) }
+                    }) {
+                        AttachmentPicker(viewModel, attachmentDock, selectedPhotos, documents, formats,
+                            photoRichCaption, photoAlbum, busy || choosingFiles, photoUncertain,
+                            photoAccessError ?: photoError ?: fileError ?: error,
+                            onSelect = { uri ->
+                                clearNotice()
+                                when {
+                                    uri in selectedPhotos -> {
+                                        documents.find { it.uri == uri }?.let(::removeDocument)
+                                        selectedPhotos = ArrayList(selectedPhotos.filterNot { it == uri })
+                                    }
+                                    selectedPhotos.size < 100 -> selectedPhotos = ArrayList(selectedPhotos + uri)
+                                    else -> photoAccessError = "Choose up to 100 attachments."
+                                }
+                            },
+                            onFormat = { uri, quality -> formats = HashMap(formats).apply { put(uri, quality) }; clearNotice() },
+                            onCaption = { photoRichCaption = it; photoCaption = it.text; clearNotice() },
+                            onAlbum = { photoAlbum = it },
+                            browse = if (status.live && (chat?.canSendDocuments == true || channelCanPublish)) ({
+                                documentPickerOwner = status.session
+                                try { documentPicker.launch(arrayOf("*/*")) }
+                                catch (_: ActivityNotFoundException) { documentPickerOwner = null; fileError = "No document picker is available." }
+                            }) else null,
+                            send = ::sendSelectedPhotos,
+                            share = { card ->
+                                val reply = replyTo
+                                if (!status.live || account == 0L || viewModel.expressions?.messageAccount != account)
+                                    photoAccessError = "Reopen this conversation with an active Telegram account."
+                                else viewModel.sendSharedCard(chatId, reply, status.session, account, card) {
+                                    if (replyTo == reply) replyTo = null
+                                    closePicker()
+                                }
+                            }, dismiss = ::closePicker)
+                    }
+                }
+            },
             active=ready,onCoreHeight=coreHeight,onBackdropHeight={ composerChromeHeight = it },
             chatId = chatId, replyTo = replyTo, value = if (editId != null) editDraft else draft,
             onValueChange = { value ->
@@ -673,13 +732,13 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             error = fileError ?: mediaErrors?.value ?: error,
             onAttach = {
                 attachmentKeyboard?.hide()
-                selectedPhotos = arrayListOf(); galleryOpen = true; previewOpen = false
+                selectedPhotos = ArrayList(documents.map { it.uri }); galleryOpen = true
                 photoCaption = draft.text; photoDraftSource = draft.text
                 photoRichCaption = draft
-                photoAlbum = true; photoUncertain = false; qualityName = PhotoQuality.STANDARD.name
+                photoAlbum = true; photoUncertain = false; formats = hashMapOf(); fileError = null
                 photoAccessError = null; viewModel.clearPhotoError()
             },
-            attachmentsEnabled = !status.live || channelCanPublish || chat?.canSendPhotos == true || chat?.canSendDocuments == true,
+            attachmentsEnabled = canCompose || chat?.canSendPhotos == true || chat?.canSendDocuments == true,
             onSubmit = submit@ {
                 viewModel.stopTyping(chatId)
                 // A stale check-button callback must never become a new-message send.
@@ -723,23 +782,6 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         if (wallpaperKey != null) WallpaperEditor(personalization, wallpaperKey, onDismiss = { chatTool = null })
         else DefaultDialog("Chat background", { chatTool = null }) { SettingsNote("Sign in to customize an individual conversation. Global backgrounds are available in Appearance.") }
     }
-    if (galleryOpen) PhotoGalleryPanel(viewModel, selectedPhotos, photoQuality, busy, photoUncertain,
-        photoAccessError ?: photoError,
-        onSelection = { selectedPhotos = ArrayList(it); if (it.isEmpty()) previewOpen = false },
-        onPreview = { previewInitial = it; previewOpen = true }, onSend = ::sendSelectedPhotos,
-        onDismiss = { galleryOpen = false; previewOpen = false; selectedPhotos = arrayListOf(); viewModel.clearPhotoError() },
-        onDocument = if (status.live && chat?.canSendDocuments == true) ({
-            galleryOpen = false; previewOpen = false; selectedPhotos = arrayListOf()
-            documentPickerOwner = status.session
-            try { documentPicker.launch(arrayOf("*/*")) }
-            catch (_: ActivityNotFoundException) { fileError = "No document picker is available on this device." }
-        }) else null)
-    if (galleryOpen && previewOpen && selectedPhotos.isNotEmpty()) PhotoSendPreview(selectedPhotos, photoRichCaption, photoAlbum, busy, photoUncertain,
-        photoAccessError ?: photoError, viewModel,
-        onCaption = { photoRichCaption = it; photoCaption = it.text; viewModel.clearPhotoError() }, onAlbum = { photoAlbum = it },
-        onRemove = { uri -> selectedPhotos = ArrayList(selectedPhotos.filterNot { it == uri }); if (selectedPhotos.isEmpty()) previewOpen = false },
-        onDismiss = { previewOpen = false }, onSend = ::sendSelectedPhotos, initialUri = previewInitial,
-        quality = photoQuality, onQuality = { qualityName = it.name; photoAccessError = null; viewModel.clearPhotoError() })
     if (chatTool == "info") DefaultDialog("Conversation info", { chatTool = null }) {
         chat?.let { current ->
             TelegramAvatar(current.title, current.photo, 64.dp, current.userId ?: current.id, user = current.userId != null)

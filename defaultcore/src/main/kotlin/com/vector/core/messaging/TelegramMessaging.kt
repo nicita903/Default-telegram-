@@ -74,6 +74,7 @@ interface TelegramMessagingClient {
     suspend fun sendText(chatId: Long, text: String, replyTo: Long?): Message
     suspend fun editText(chatId: Long, messageId: Long, text: String): Message = throw MessagingException(MessagingFailure.Unavailable)
     suspend fun sendPhotos(chatId: Long, photos: List<com.vector.core.media.UploadPhoto>, caption: String, replyTo: Long?): List<Message> = throw MessagingException(MessagingFailure.Unavailable)
+    suspend fun videoPermission(chatId: Long): Boolean = false
     suspend fun photoPermission(chatId: Long, document: Boolean = false): Boolean = true
     suspend fun cancelPhotoSend(chatId: Long, messageId: Long) { throw MessagingException(MessagingFailure.Unavailable) }
     suspend fun toggleReaction(chatId: Long, messageId: Long, emoji: String): List<MessageReaction> = throw MessagingException(MessagingFailure.Unavailable)

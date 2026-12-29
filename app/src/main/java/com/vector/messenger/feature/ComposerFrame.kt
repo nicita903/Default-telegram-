@@ -30,6 +30,7 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
     modifier: Modifier = Modifier, draftWidth: Int? = null, messageEditorVisible: Boolean = true,
     handPull: Float? = null, keyboardFold: Float = 0f, onGeometry: ((Map<ComposerPart, Rect>) -> Unit)? = null,
     frameFill: Color? = null, frameRadius: Dp? = null, mirrored: Boolean = false,
+    attachmentProgress: Float = 0f, fifth: (@Composable () -> Unit)? = null,
     roll: (@Composable (ComposerPart, ComposerPart, () -> Float) -> Unit)? = null,
     content: @Composable () -> Unit) {
     val a = LocalAppearance.current
@@ -49,12 +50,13 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
     val textHeight = animateFloatAsState(expandedTextHeight.toFloat(), ChatMotion.geometry(a), label = "Draft line height")
     val compactSize = animateFloatAsState(compactHeight.toFloat(), ChatMotion.geometry(a), label = "Compact input height")
     val inMotion by remember(hand) { derivedStateOf { hand.value > 0f && hand.value < 1f } }
-    val rolling = inMotion && roll != null && strength > 0f
+    val rolling = fifth == null && inMotion && roll != null && strength > 0f
     val rollOrder = if (c.style == ComposerStyle.Message) {
         if (keyboardFold >= 1f) c.messageOrder.filterNot { it == ComposerPart.Keyboard } else c.messageOrder
     } else c.order.filterNot { it == ComposerPart.Text }
     Layout(content = {
         content()
+        fifth?.invoke()
         if (rolling && roll != null) {
             val first = rollOrder.indexOf(ComposerPart.Action) < rollOrder.size / 2
             rollOrder.forEachIndexed { index, part ->
@@ -63,7 +65,7 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
                 }
             }
         }
-    }, modifier = modifier.then(if (c.style == ComposerStyle.Message) Modifier.clipToBounds() else
+    }, modifier = modifier.then(if (c.style == ComposerStyle.Message || fifth != null) Modifier.clipToBounds() else
         Modifier.drawWithCache { onDrawBehind {
             val expanded=if(size.width<260.dp.toPx())1f else progress()
             val inputHeight=(size.height-48.dp.toPx()*expanded).coerceAtLeast(0f)
@@ -87,11 +89,11 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
             }
         }
         val edge = 4.dp.roundToPx(); val gap = 6.dp.roundToPx()
-        if (c.style == ComposerStyle.Message) {
+        if (c.style == ComposerStyle.Message || fifth != null) {
             val inset = 0 // The Message composer parent uses the same 6dp margin as messages.
             val maxBubble = minOf(width - inset * 2, MessageBubbleMetrics.maxWidth.roundToPx()).coerceAtLeast(1)
             val bubbleWidth = (draftWidth ?: maxBubble).coerceIn(1, maxBubble)
-            val reveal = draftReveal.value
+            val reveal = draftReveal.value * (1f - attachmentProgress)
             val room = (constraints.maxHeight - action).coerceAtLeast(0)
             val spacing = (8.dp.toPx() * reveal).roundToInt().coerceAtMost(room)
             val editorHeight = ((textHeight.value + (MessageBubbleMetrics.verticalPadding * 2).roundToPx()) * reveal)
@@ -100,7 +102,10 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
             // Keep a measured focus target for the IME without reserving draft space.
             val editor = children[0].measure(Constraints.fixed(bubbleWidth, editorHeight.coerceAtLeast(1)))
             val parts = listOf(ComposerPart.Attachment, ComposerPart.Emoji, ComposerPart.Action, ComposerPart.Keyboard)
-            val slots = composerSlots(width, action, gap, c.messageOrder, keyboardFold)
+            val extras = if (fifth == null) null else attachmentSlots(width, action, gap, c.messageOrder, keyboardFold, attachmentProgress)
+            val slots = extras?.first ?: composerSlots(width, action, gap, c.messageOrder, keyboardFold)
+            val extra = extras?.second
+            val contact = extra?.let { children[5].measure(Constraints.fixed(it.width, action)) }
             val buttons = parts.mapIndexed { i, part ->
                 children[i + 1].measure(Constraints.fixed(slots.getValue(part).width, action))
             }
@@ -112,6 +117,7 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
                 val locations = parts.mapIndexed { i, part ->
                     moveButton(buttons[i], slots.getValue(part).x, rowY)
                 }
+                if (contact != null && extra != null && extra.width > 0) moveButton(contact, extra.x, rowY)
                 wave.forEachIndexed { i, item -> item.placeRelative(slots.getValue(rollOrder[i]).x, rowY, 1f) }
                 onGeometry?.invoke(buildMap {
                     put(ComposerPart.Text, Rect(editorX.toFloat(), editorY.toFloat(), (editorX + bubbleWidth).toFloat(), (editorY + editorHeight).toFloat()))

@@ -227,6 +227,7 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
                 "text" to request("formattedText", "text" to text, "entities" to JSONArray()),
                 "link_preview_options" to null, "clear_draft" to false))))
     }
+    override suspend fun videoPermission(chatId: Long) = sendingPermission(chatId, "can_send_videos", expectedAccount)
     override suspend fun photoPermission(chatId: Long, document: Boolean): Boolean {
         return sendingPermission(chatId, if (document) "can_send_documents" else "can_send_photos", expectedAccount)
     }
@@ -262,7 +263,13 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
         val contents = photos.mapIndexed { index, photo -> if (photo.document) request("inputMessageDocument",
             "document" to request("inputDocument", "document" to request("inputFileLocal", "path" to photo.path),
                 "thumbnail" to null, "disable_content_type_detection" to true),
-            "caption" to captionText(caption, photo.customEmoji)) else request("inputMessagePhoto",
+            "caption" to captionText(caption, photo.customEmoji)) else if (photo.videoSeconds > 0) request("inputMessageVideo",
+            "video" to request("inputVideo", "video" to request("inputFileLocal", "path" to photo.path),
+                "thumbnail" to null, "cover" to null, "start_timestamp" to 0, "added_sticker_file_ids" to JSONArray(),
+                "duration" to photo.videoSeconds, "width" to photo.width, "height" to photo.height, "supports_streaming" to false),
+            "caption" to if (index == 0) captionText(caption, photo.customEmoji) else nativeFormattedText(CoreText("")),
+            "show_caption_above_media" to false, "self_destruct_type" to null, "has_spoiler" to false)
+            else request("inputMessagePhoto",
             "photo" to request("inputPhoto", "photo" to request("inputFileLocal", "path" to photo.path),
                 "thumbnail" to null, "video" to null, "added_sticker_file_ids" to JSONArray(), "width" to photo.width, "height" to photo.height),
             "caption" to captionText(if (index == 0) caption else "", if (index == 0) photo.customEmoji else emptyList()),
@@ -282,7 +289,7 @@ class TdlibMessagingClient(private val manager: TdlibClientManager, private val 
         val owner = account()
         suspend fun scopedCall(payload: JSONObject) = call(payload, owner)
         val message = scopedCall(request("getMessage", "chat_id" to chatId, "message_id" to messageId))
-        if (message.optJSONObject("content")?.optString("@type") !in setOf("messagePhoto", "messageDocument", "messageVideoNote", "messageSticker", "messageAnimation") ||
+        if (message.optJSONObject("content")?.optString("@type") !in setOf("messagePhoto", "messageVideo", "messageDocument", "messageVideoNote", "messageSticker", "messageAnimation") ||
             message.optJSONObject("sending_state")?.optString("@type") !in setOf("messageSendingStatePending", "messageSendingStateFailed"))
             throw MessagingException(MessagingFailure.Forbidden)
         // Only the temporary sending ID is deleted. Never resolve it to a delivered replacement.

@@ -648,17 +648,17 @@ class SessionChatRepository(
     override suspend fun sendPhotos(chatId: Long, photos: List<com.vector.core.media.UploadPhoto>, caption: String, album: Boolean, replyTo: Long?): com.vector.core.media.PhotoSendResult {
         fun result(value: SendResult, count: Int = 0) = com.vector.core.media.PhotoSendResult(count, value)
         if (!live) return result(SendResult.Unsupported)
-        if (photos.size !in 1..100 || photos.any { (!it.document && (it.width <= 0 || it.height <= 0)) || it.path.isBlank() } ||
-            photos.any { it.document != photos.first().document }) return result(SendResult.Empty)
+        if (photos.size !in 1..100 || photos.any { (!it.document && (it.width <= 0 || it.height <= 0)) || it.path.isBlank() }) return result(SendResult.Empty)
         if (caption.length > 1024) return result(SendResult.TooLong)
         if (records[chatId] == null) return result(SendResult.MissingChat)
         if (!sends.add(chatId)) return result(SendResult.Failed)
         val session = epoch
         var accepted = 0
         return try {
-            if (!client.photoPermission(chatId, photos.first().document)) return result(SendResult.Forbidden)
-            val batches = if (album && !photos.first().document) photos.chunked(10) else photos.map { listOf(it) }
-            for (batch in batches) {
+            if (photos.any { it.document } && !client.photoPermission(chatId, true)) return result(SendResult.Forbidden)
+            if (photos.any { !it.document && it.videoSeconds == 0 } && !client.photoPermission(chatId, false)) return result(SendResult.Forbidden)
+            if (photos.any { it.videoSeconds > 0 } && !client.videoPermission(chatId)) return result(SendResult.Forbidden)
+            for (batch in com.vector.core.media.attachmentBatches(photos, album)) {
                 currentCoroutineContext().ensureActive()
                 if (!live || session != epoch) return result(SendResult.MissingChat, accepted)
                 val sent = client.sendPhotos(chatId, if (accepted == 0) batch else batch.map { it.copy(customEmoji = emptyList(), captionEntities = emptyList()) },
@@ -677,7 +677,7 @@ class SessionChatRepository(
     }
     override fun cancelPhotoSend(chatId: Long, messageId: Long) {
         val message = window[messageId]?.takeIf { it.chatId == chatId } ?: return
-        if (message.media?.kind !in listOf(com.vector.core.media.MediaKind.Photo, com.vector.core.media.MediaKind.Document, com.vector.core.media.MediaKind.VideoNote,
+        if (message.media?.kind !in listOf(com.vector.core.media.MediaKind.Video, com.vector.core.media.MediaKind.Photo, com.vector.core.media.MediaKind.Document, com.vector.core.media.MediaKind.VideoNote,
                 com.vector.core.media.MediaKind.Sticker, com.vector.core.media.MediaKind.Animation) || message.delivery !in listOf(Delivery.Sending, Delivery.Failed)) return
         val key = chatId to messageId
         if (!photoCancellations.add(key)) return

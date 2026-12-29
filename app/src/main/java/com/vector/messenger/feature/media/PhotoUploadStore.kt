@@ -43,6 +43,10 @@ class PhotoUploadStore @Inject constructor(@ApplicationContext private val conte
     suspend fun preview(uri: String, session: Long, edge: Int = 512): Bitmap? = MediaImages.loadUri(context, uri, session, edge)?.bitmap
     suspend fun prepare(uri: String, quality: PhotoQuality = PhotoQuality.STANDARD): UploadPhoto = decoders.withPermit { withContext(Dispatchers.IO) {
         if (quality == PhotoQuality.FILE) return@withContext prepareOriginal(uri)
+        val parsed = Uri.parse(uri)
+        if (parsed.authority == MediaStore.AUTHORITY && "video" in parsed.pathSegments) {
+            return@withContext prepareGalleryVideo(context, parsed, quality)
+        }
         var decoded: Bitmap? = null
         var normalized: Bitmap? = null
         var file: File? = null
