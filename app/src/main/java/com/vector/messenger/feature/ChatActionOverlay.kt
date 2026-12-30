@@ -19,6 +19,7 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
     quickActions: List<ChatMenuEntry> = emptyList(),
     ghostMenu: (@Composable (Boolean) -> Unit)? = null,
 ) {
+    val pinLimit = LocalChatPinLimit.current
     val conversation = quickActions.isNotEmpty()
     var data by remember(chat.id) { mutableStateOf<ChatContextActions?>(null) }
     var working by remember { mutableStateOf(false) }; var error by remember { mutableStateOf<String?>(null) }
@@ -79,7 +80,10 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
         }
         ghostMenu?.invoke(working)
         extras.forEach { entry -> MenuAction(entry.label,entry.icon,enabled=!working) { dismiss();entry.click() } }
-        MenuAction(if(chat.pinned)"Unpin" else "Pin",VectorIcons.Pin,enabled=!working) { vm.pin(chat.id);dismiss() }
+        MenuAction(if(chat.pinned)"Unpin" else "Pin",VectorIcons.Pin,enabled=!working) {
+            if (pinLimit?.allow("t:${chat.id}", chat.pinned) != false) vm.pin(chat.id)
+            dismiss()
+        }
         data?.let { d ->
             if (!conversation && canMute)
                 MenuAction(if (d.muted) "Unmute notifications" else "Mute notifications", SettingsIcons.Bell, enabled = !working) { act("mute") }

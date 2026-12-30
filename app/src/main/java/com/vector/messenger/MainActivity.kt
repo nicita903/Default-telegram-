@@ -37,6 +37,20 @@ import com.vector.messenger.feature.search.SearchViewModel
 import com.vector.messenger.navigation.DefaultApp
 import dagger.hilt.android.AndroidEntryPoint
 
+/** Only explicit launcher entries reset the chat directory. Recents and permission returns keep their place. */
+internal object ChatLauncher {
+    var entry by mutableStateOf(java.util.UUID.randomUUID().toString())
+        private set
+    var dismissSignal: (() -> Unit)? = null
+    fun accept(intent: android.content.Intent?) {
+        if (intent == null || intent.action != android.content.Intent.ACTION_MAIN ||
+            !intent.hasCategory(android.content.Intent.CATEGORY_LAUNCHER) ||
+            intent.flags and android.content.Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
+        entry = java.util.UUID.randomUUID().toString()
+        dismissSignal?.invoke()
+    }
+}
+
 @AndroidEntryPoint
 class MainActivity : ComponentActivity() {
     @javax.inject.Inject lateinit var messagingProviders: com.vector.core.provider.ProviderRegistry
@@ -97,11 +111,12 @@ class MainActivity : ComponentActivity() {
     private val videoNotes: com.vector.messenger.feature.video.VideoNoteViewModel by viewModels()
     private val music: com.vector.messenger.feature.music.MusicViewModel by viewModels()
     override fun onNewIntent(intent: android.content.Intent) {
-        super.onNewIntent(intent); setIntent(intent); notifications.accept(intent); handleCallIntent(intent)
+        super.onNewIntent(intent); setIntent(intent); ChatLauncher.accept(intent); notifications.accept(intent); handleCallIntent(intent)
         if (intent.getBooleanExtra("open_music_player", false)) music.openPlayer()
     }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) ChatLauncher.accept(intent)
         val savedAppearance = preferences.appearance.value
         val systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val initialColors = personalizationColors(savedAppearance.copy(theme = savedAppearance.theme.resolve(systemDark)))
@@ -144,7 +159,9 @@ class MainActivity : ComponentActivity() {
                 }
             }
             var accountPanel by remember { mutableStateOf<AccountPanel?>(null) }
+            val pinLimit = remember(chats) { com.vector.messenger.feature.ChatPinLimit(applicationContext, chats) }
             CompositionLocalProvider(com.vector.messenger.feature.LocalCapture provides capture,
+                com.vector.messenger.feature.LocalChatPinLimit provides pinLimit,
                 LocalAppearance provides accessibleAppearance(appearance),
                 com.vector.messenger.feature.LocalPersonalization provides preferences,
                 com.vector.messenger.feature.media.LocalMediaViewModel provides media,

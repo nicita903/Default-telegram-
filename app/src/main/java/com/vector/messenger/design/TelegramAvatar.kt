@@ -1,5 +1,10 @@
 package com.vector.messenger.design
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.toPixelMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -20,6 +25,37 @@ import com.vector.messenger.telegram.AvatarOwner
 import com.vector.messenger.telegram.AvatarDiagnostics
 import com.vector.messenger.telegram.AvatarStage
 import kotlinx.coroutines.flow.flowOf
+
+internal val LocalPinTint = compositionLocalOf<MutableState<Color?>?> { null }
+
+// Reuse the decoded avatar. No extra image request or blur layer per card.
+@Composable
+internal fun PinTint(image: ImageBitmap?) {
+    val target = LocalPinTint.current ?: return
+    LaunchedEffect(target, image) {
+        target.value = if (image == null) null else withContext(Dispatchers.Default) {
+            try {
+                val pixels = image.toPixelMap()
+                var r = 0f
+                var g = 0f
+                var b = 0f
+                var weight = 0f
+                for (i in 1..7) for (j in 1..7) {
+                    val c = pixels[image.width * i / 8, image.height * j / 8]
+                    val w = c.alpha * (.1f + maxOf(c.red, c.green, c.blue) - minOf(c.red, c.green, c.blue))
+                    r += c.red * w
+                    g += c.green * w
+                    b += c.blue * w
+                    weight += w
+                }
+                if (weight > 0f) Color(r / weight, g / weight, b / weight) else null
+            } catch (_: IllegalStateException) { null }
+            catch (_: IllegalArgumentException) { null }
+        }
+    }
+}
+
+internal val LocalDirectoryEdge = compositionLocalOf { 0 }
 
 /** One session-aware, sampled image cache for every avatar and media thumbnail. */
 @Composable
@@ -52,10 +88,11 @@ fun TelegramAvatar(name: String, photo: ProfilePhoto?, size: Dp, id: Long = 0, u
             anchor.owner = if (id != 0L) id else name.hashCode().toLong()
         }
         val interactive = onClick != null || (allowGallery && avatars != null && id != 0L && avatars.state.value.authenticated)
+        if (LocalPinTint.current != null) PinTint(remember(bitmap) { bitmap?.bitmap?.asImageBitmap() })
         Box(Modifier.size(size).clip(DefaultDesign.avatarShape)
             .then(if (interactive) Modifier.excludeModuleGestures().clickable(onClickLabel = if (onClick != null) "Open profile" else "View ${display.name} profile photo") {
                 if (onClick != null) onClick() else avatars?.open(owner, display.name, display.photo)
-            } else Modifier)) {
+            } else Modifier), contentAlignment = androidx.compose.ui.Alignment.Center) {
             if (bitmap == null) ChatAvatar(display.name, size, if (id != 0L) id else name.hashCode().toLong())
             else Image(bitmap!!.bitmap.asImageBitmap(), "${display.name} profile picture", Modifier.size(size), contentScale = ContentScale.Crop)
         }

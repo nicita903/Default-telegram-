@@ -34,6 +34,7 @@ import kotlinx.coroutines.withContext
 internal const val signalAvailable = true
 
 internal object Session {
+    var pinLimit: com.vector.messenger.feature.ChatPinLimit? = null
     var target by mutableStateOf<com.vector.core.identity.CoreChatId?>(null)
     val avatars = android.util.LruCache<String, android.graphics.Bitmap>(32)
     var instance by mutableStateOf<SignalLink?>(null)
@@ -61,6 +62,31 @@ internal fun SignalSession(registry: ProviderRegistry, messaging: com.vector.cor
     val active by link.inbox.collectAsStateWithLifecycle()
     val inbox = active ?: return
     PublishSignalIdentity(inbox)
+    val limit = com.vector.messenger.feature.LocalChatPinLimit.current
+    DisposableEffect(inbox, limit) {
+        val keys = { inbox.peers.value.filter { it.pinned }.map { "s:${it.stableKey}" } }
+        limit?.signalKeys = keys
+        Session.pinLimit = limit
+        onDispose {
+            if (limit?.signalKeys === keys) {
+                limit?.signalKeys = null
+                if (Session.pinLimit === limit) Session.pinLimit = null
+            }
+        }
+    }
+    DisposableEffect(inbox) {
+        val dismiss: () -> Unit = {
+            if (Session.target != null) {
+                Session.target = null
+                inbox.open("")
+            }
+        }
+        com.vector.messenger.ChatLauncher.dismissSignal = dismiss
+        onDispose {
+            if (com.vector.messenger.ChatLauncher.dismissSignal === dismiss)
+                com.vector.messenger.ChatLauncher.dismissSignal = null
+        }
+    }
     // Only observe network availability while the linked account is in the foreground.
     LifecycleStartEffect(link) {
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)

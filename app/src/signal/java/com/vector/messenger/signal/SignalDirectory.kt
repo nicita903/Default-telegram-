@@ -57,7 +57,9 @@ internal fun openSignal(entry: SignalListing) {
 }
 
 internal fun pinSignal(entry: SignalListing) {
-    Session.instance?.inbox?.value?.pin(entry.id, !entry.pinned)
+    val inbox = Session.instance?.inbox?.value ?: return
+    val peer = inbox.peers.value.firstOrNull { it.id == entry.id } ?: return
+    if (Session.pinLimit?.allow("s:${peer.stableKey}", peer.pinned) != false) inbox.pin(entry.id, !peer.pinned)
 }
 
 @Composable
@@ -181,10 +183,12 @@ internal fun SignalAvatar(entry: SignalListing, size: Int = 42) {
     val image = signalPhoto(entry)
     val anchor = LocalAvatarAnchor.current
     SideEffect { anchor?.apply { name = entry.title; this.image = image; owner = 0L } }
-    Box(Modifier.size(size.dp).clip(DefaultDesign.avatarShape), contentAlignment = Alignment.Center) {
+    PinTint(image)
+    val edge = LocalDirectoryEdge.current.takeIf { it > 0 } ?: size
+    Box(Modifier.size(edge.dp).clip(DefaultDesign.avatarShape), contentAlignment = Alignment.Center) {
         Crossfade(image, label = "Contact photo") { photo ->
             if (photo != null) Image(photo, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-            else ChatAvatar(entry.title, size.dp)
+            else ChatAvatar(entry.title, edge.dp)
         }
     }
 }

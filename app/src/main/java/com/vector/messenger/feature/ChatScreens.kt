@@ -4,6 +4,17 @@ import com.vector.messenger.feature.profile.nameScreenBounds
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.*
+import android.view.HapticFeedbackConstants
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.*
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.zIndex
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -82,14 +93,34 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             slide.animateTo(0f, VectorMotionSpec.transition(appearance))
         }
     }
-    val orderedChats = remember(chats, signal, source, filter) { directoryRows(chats, signal.orEmpty(), source, filter) }
+    val directory = remember(chats, signal, source, filter) { directoryRows(chats, signal.orEmpty(), source, filter) }
+    val (pins, orderedChats) = remember(directory) {
+        val (allPins, regular) = directory.partition { it.pinned }
+        allPins.take(MAX_CHAT_PINS) to (allPins.drop(MAX_CHAT_PINS) + regular)
+    }
+    // Signal may populate before Telegram. At the top, follow the newest row,
+    // not the first Signal key as Telegram inserts rows above it.
+    val entry = com.vector.messenger.ChatLauncher.entry
+    var seenEntry by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(entry) }
+    val firstKey = when (val row = orderedChats.firstOrNull()) {
+        is DirectoryRow.Telegram -> "${status.session}:${row.chat.id}"
+        is DirectoryRow.Signal -> row.entry.key
+        null -> null
+    }
+    var dragged by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(listState, entry) {
+        listState.interactionSource.interactions.collect {
+            if (it is androidx.compose.foundation.interaction.DragInteraction.Start) dragged = true
+        }
+    }
+    LaunchedEffect(entry, firstKey, listState) {
+        if (seenEntry != entry) {
+            seenEntry = entry
+            dragged = false
+        }
+        if (!dragged && firstKey != null && !listState.isScrollInProgress) listState.scrollToItem(0)
+    }
     val telegram = source != AccountFilter.Signal
-    val pinnedCount = orderedChats.indexOfFirst { !it.pinned }.let { if (it == -1) orderedChats.size else it }
-    val pinnedExtent = animateFloatAsState(pinnedCount.toFloat(),
-        VectorMotionSpec.menuTravel(pinnedCount > 0, 1f, appearance), label = "Pinned surface")
-    val pinnedColor = composerControlSurface()
-    val pinnedShape = composerControlShape()
-    val rowHeight = if (appearance.compact) 62.dp else 70.dp
     val offset = rememberInteractiveOffset({ pull.distance * .45f * strength }, { pull.tracking })
     val showingPull by remember { derivedStateOf { pull.distance > 0 } }
     LaunchedEffect(listState, filter, status.session, status.loading, telegram) {
@@ -109,9 +140,18 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             })
         }
 
+        if (pins.isNotEmpty()) key(status.session, source, filter) {
+            val account by viewModel.conversationAccount.collectAsStateWithLifecycle()
+            val owner = account?.accountKey ?: status.session.toString()
+            PinnedChats(pins, "$owner/$source/$filter", onSelect) { chat, bounds ->
+                actionOrigin = bounds
+                actionChat = chat
+                actionsOpen = true
+            }
+        }
         if (telegram) status.error?.let { DefaultAction(it, viewModel::moreChats, Modifier.padding(horizontal = 20.dp)) }
-        if (orderedChats.isEmpty() && !telegram) EmptyState("No conversations", "No Signal conversations in this folder.")
-        if (orderedChats.isEmpty() && telegram) {
+        if (directory.isEmpty() && !telegram) EmptyState("No conversations", "No Signal conversations in this folder.")
+        if (directory.isEmpty() && telegram) {
             EmptyState(if (status.live && status.loading) "Loading Telegram chats…" else "No conversations", if (status.live) "Your Telegram chats appear here." else "Try a different search or folder.")
             if (status.live && !status.loading) DefaultAction("Load chats", viewModel::moreChats)
         }
@@ -121,30 +161,7 @@ fun ChatsScreen(viewModel: ChatsViewModel, onSelect: (Long) -> Unit, onSearch: (
             .graphicsLayer { alpha = (pull.distance / with(density) { appearance.pullDistance.dp.toPx() }).coerceIn(0f, 1f) }, tint = colors.accent)
         LazyColumn(Modifier.fillMaxSize().graphicsLayer { translationX = 14.dp.toPx() * slide.value }.then(if (spatialPull == null) Modifier.graphicsLayer {
             translationY = if (pull.distance > 0) pull.distance * .45f * strength else offset.value
-        } else Modifier).drawBehind {
-            val extent = pinnedExtent.value
-            val visible = listState.layoutInfo.visibleItemsInfo
-            val first = visible.firstOrNull() ?: return@drawBehind
-            if (extent <= first.index) return@drawBehind
-            val boundary = floor(extent).toInt()
-            val edge = visible.firstOrNull { it.index == boundary }
-            val last = visible.last()
-            val bottom = if (edge != null) edge.offset + (extent - boundary) * edge.size
-                else last.offset + last.size + (extent - last.index - 1f).coerceAtLeast(0f) * rowHeight.toPx()
-            val top = if (first.index == 0) first.offset.toFloat() else -rowHeight.toPx()
-            val inset = 9.dp.toPx()
-            val surfaceSize = Size((size.width - 2 * inset).coerceAtLeast(0f),
-                (bottom.coerceAtMost(size.height + rowHeight.toPx()) - top).coerceAtLeast(0f))
-            if (surfaceSize.width > 0f && surfaceSize.height > 0f) clipRect {
-                translate(left = inset, top = top) {
-                    val controlSize = Size(surfaceSize.width, minOf(surfaceSize.height, 40.dp.toPx()))
-                    val corners = pinnedShape.createOutline(controlSize, layoutDirection, this)
-                    if (corners is Outline.Rounded) {
-                        drawRoundRect(pinnedColor, size = surfaceSize, cornerRadius = corners.roundRect.topLeftCornerRadius)
-                    } else drawOutline(pinnedShape.createOutline(surfaceSize, layoutDirection, this), pinnedColor)
-                }
-            }
-        }.testTag("chat_list"), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+        } else Modifier).testTag("chat_list"), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
             items(orderedChats, key = { when (it) {
                 is DirectoryRow.Telegram -> "${status.session}:${it.chat.id}"
                 is DirectoryRow.Signal -> it.entry.key
@@ -191,7 +208,7 @@ private fun ChatRow(chat: Chat, onClick: () -> Unit, onLongClick: (() -> Unit)?,
         onClick()
     }, onLongClick, modifier, enabled, avatar = {
         MovingAvatar(if (enabled) anchor else null, chat.id, header = false) {
-            TelegramAvatar(chat.title, chat.photo, 42.dp, chat.userId ?: chat.id, user = chat.userId != null, allowGallery = enabled)
+            TelegramAvatar(chat.title, chat.photo, if (appearance.compact) 48.dp else 54.dp, chat.userId ?: chat.id, user = chat.userId != null, allowGallery = enabled)
         }
     }, preview = { ChatPreview(chat, it) })
 }
@@ -218,7 +235,9 @@ internal fun SignalChatRow(entry: SignalListing, modifier: Modifier, onOpen: () 
             if (enabled) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             menu = true
         }, Modifier, true, avatar = {
-            SignalAvatarOrigin(entry) { SignalAvatar(entry); Box(Modifier.align(Alignment.BottomEnd).background(
+            SignalAvatarOrigin(entry) {
+                CompositionLocalProvider(LocalDirectoryEdge provides (if (LocalAppearance.current.compact) 48 else 54)) { SignalAvatar(entry) }
+                Box(Modifier.align(Alignment.BottomEnd).background(
                 MaterialTheme.colorScheme.surface, DefaultDesign.avatarShape)) { ProviderMark() } }
         }, preview = {
             Text(entry.preview, it, maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -256,13 +275,13 @@ private fun ConversationRow(title: String, time: String, unread: Int, pinned: Bo
                         layoutDirection, this), fill.value)
                 }
             }
-            if (enabled) drawLine(divider, Offset(72.dp.toPx(), size.height - .5f),
+            if (enabled) drawLine(divider, Offset((if (appearance.compact) 78.dp else 84.dp).toPx(), size.height - .5f),
                 Offset(size.width - 18.dp.toPx(), size.height - .5f), strokeWidth = 1f)
         }
         .combinedClickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = {
             onClick()
         }, onLongClick = onLongClick, hapticFeedbackEnabled = false)
-        .heightIn(min = if (appearance.compact) 62.dp else 70.dp), verticalAlignment = Alignment.CenterVertically) {
+        .heightIn(min = if (appearance.compact) 70.dp else 82.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.width(18.dp))
         avatar()
         Spacer(Modifier.width(12.dp))
@@ -425,5 +444,346 @@ private fun SignalAvatarOrigin(entry: SignalListing, content: @Composable BoxSco
     }
     CompositionLocalProvider(LocalAvatarAnchor provides anchor) {
         Box(Modifier.onGloballyPositioned { anchor.bounds = it.nameScreenBounds() }, content = content)
+    }
+}
+
+internal const val MAX_CHAT_PINS = 5
+
+// Count the unfiltered inboxes and reserve requests while providers acknowledge them.
+internal class ChatPinReservations {
+    private val pending = mutableMapOf<String, Long>()
+    fun allow(key: String, removing: Boolean, confirmed: Set<String>, now: Long): Boolean {
+        pending.entries.removeAll { it.key in confirmed || now - it.value >= 5000L }
+        if (removing) {
+            pending.remove(key)
+            return true
+        }
+        if (key in confirmed || key in pending || confirmed.size + pending.size >= MAX_CHAT_PINS) return false
+        pending[key] = now
+        return true
+    }
+}
+
+internal class ChatPinLimit(private val context: android.content.Context, private val chats: ChatsViewModel) {
+    private val reservations = ChatPinReservations()
+    var signalKeys: (() -> List<String>)? = null
+    private var warning: android.widget.Toast? = null
+
+    fun allow(key: String, removing: Boolean): Boolean {
+        val confirmed = chats.chats.value.filter { it.pinned }.mapTo(mutableSetOf()) { "t:${it.id}" }
+        confirmed.addAll(signalKeys?.invoke().orEmpty())
+        if (reservations.allow(key, removing, confirmed, android.os.SystemClock.elapsedRealtime())) return true
+        warning?.cancel()
+        warning = android.widget.Toast.makeText(context,
+            "You can pin up to 5 chats. Unpin one to add another.", android.widget.Toast.LENGTH_SHORT)
+        warning?.show()
+        return false
+    }
+}
+
+internal val LocalChatPinLimit = staticCompositionLocalOf<ChatPinLimit?> { null }
+
+private val DirectoryRow.pinKey: String get() = when(this) {
+    is DirectoryRow.Telegram -> "t:${chat.id}"
+    is DirectoryRow.Signal -> "s:${entry.key}"
+}
+
+private data class PinSlot(val left: Int, val top: Int, val width: Int, val height: Int) {
+    val center get() = Offset(left + width / 2f, top + height / 2f)
+    fun contains(p: Offset, margin: Float = 0f) =
+        p.x >= left + margin && p.x < left + width - margin &&
+        p.y >= top + margin && p.y < top + height - margin
+}
+
+private fun pinSlots(count: Int, width: Int, height: Int, gap: Int): List<PinSlot> {
+    val half = (width - gap).coerceAtLeast(0) / 2
+    return List(count) { i ->
+        val full = count % 2 == 1 && i == count - 1
+        val x = if (i % 2 == 0) 0 else half + gap
+        PinSlot(x, (i / 2) * (height + gap), if (full) width else half, height)
+    }
+}
+
+private fun List<String>.movePin(from: Int, to: Int): List<String> {
+    if (from !in indices || to !in indices || from == to) return this
+    return toMutableList().apply { add(to, removeAt(from)) }
+}
+
+private suspend fun AwaitPointerEventScope.waitForPinRelease(down: PointerInputChange, claim: Boolean): Boolean {
+    while (true) {
+        val event = awaitPointerEvent(PointerEventPass.Initial)
+        val c = event.changes.singleOrNull() ?: return false
+        if (c.id != down.id || c.isConsumed || (c.position - down.position).getDistance() > viewConfiguration.touchSlop) return false
+        if (claim) c.consume()
+        if (!c.pressed) return true
+        if (!claim && awaitPointerEvent(PointerEventPass.Final).changes.any { it.isConsumed }) return false
+    }
+}
+
+private class PinDrag {
+    var held by mutableStateOf<String?>(null)
+    var lifted by mutableStateOf(false)
+    var pointer by mutableStateOf(Offset.Zero)
+    var grab by mutableStateOf(Offset.Zero)
+    var working by mutableStateOf<List<String>?>(null)
+    fun clear() {
+        held = null
+        lifted = false
+        working = null
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PinnedChats(pins: List<DirectoryRow>, scope: String, onSelect: (Long) -> Unit, actions: (Chat, Rect?) -> Unit) {
+    val appearance = LocalAppearance.current
+    val rows = (pins.size + 1) / 2
+    val config = androidx.compose.ui.platform.LocalConfiguration.current
+    val height = (if (config.screenHeightDp < 500 || appearance.compact) 60.dp else 68.dp) +
+        32.dp * (config.fontScale - 1f).coerceIn(0f, 1f)
+    val view = androidx.compose.ui.platform.LocalView.current
+    val prefs = remember(view) { view.context.getSharedPreferences("default_pin_order", 0) }
+    val preference = remember(scope) { java.util.UUID.nameUUIDFromBytes(scope.toByteArray()).toString() }
+    val byId = remember(pins) { pins.associateBy { it.pinKey } }
+    val ids = remember(byId) { byId.keys.toList() }
+    var stored by remember(preference) { mutableStateOf<List<String>?>(null) }
+    LaunchedEffect(preference) {
+        val loaded = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val array = runCatching { org.json.JSONArray(prefs.getString(preference, "[]") ?: "[]") }.getOrNull()
+            List(array?.length() ?: 0) { array!!.optString(it) }
+        }
+        if (stored == null) stored = loaded
+    }
+    val order = remember(ids, stored) { (stored.orEmpty().filter { it in byId } + ids).distinct() }
+    val drag = remember(preference, byId.keys) { PinDrag() }
+    val visible = drag.working ?: order
+    val haptics by rememberUpdatedState(appearance.haptics)
+    val latestOrder by rememberUpdatedState(order)
+    fun tick(confirm: Boolean = false) {
+        if (haptics) view.performHapticFeedback(when {
+            !confirm -> HapticFeedbackConstants.CLOCK_TICK
+            android.os.Build.VERSION.SDK_INT >= 30 -> HapticFeedbackConstants.CONFIRM
+            else -> HapticFeedbackConstants.LONG_PRESS
+        })
+    }
+    fun save(next: List<String>) {
+        if (next == latestOrder) return
+        stored = next
+        prefs.edit().putString(preference, org.json.JSONArray(next).toString()).apply()
+    }
+    var menuRequest by remember(drag) { mutableStateOf<String?>(null) }
+    val rowPx = with(androidx.compose.ui.platform.LocalDensity.current) { height.roundToPx() }
+    val gapPx = with(androidx.compose.ui.platform.LocalDensity.current) { 7.dp.roundToPx() }
+    var widthPx by remember { mutableIntStateOf(0) }
+    val cells = remember(ids.size, widthPx, rowPx, gapPx) { pinSlots(ids.size, widthPx, rowPx, gapPx) }
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    fun logical(p: Offset) = if (rtl) Offset(widthPx - p.x, p.y) else p
+    val tray = Modifier.fillMaxWidth().height(height * rows + 7.dp * (rows - 1))
+        .onSizeChanged { widthPx = it.width }
+        .excludeModuleGestures()
+        .pointerInput(drag, widthPx, rowPx, gapPx, rtl) {
+            if (widthPx == 0) return@pointerInput
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                val index = cells.indexOfFirst { it.contains(logical(down.position)) }
+                if (index < 0) return@awaitEachGesture
+                val start = index
+                val id = latestOrder.getOrNull(start) ?: return@awaitEachGesture
+                val period = viewConfiguration.longPressTimeoutMillis.let { if (it <= 500L) 450L else it }
+                if (withTimeoutOrNull(period) { waitForPinRelease(down, false) } != null) return@awaitEachGesture
+                try {
+                    drag.held = id
+                    tick()
+                    val up = withTimeoutOrNull(period) { waitForPinRelease(down, true) }
+                    if (up != null) {
+                        if (up) menuRequest = id
+                        return@awaitEachGesture
+                    }
+                    if (ids.size == 1) {
+                        if (waitForPinRelease(down, true)) menuRequest = id
+                        return@awaitEachGesture
+                    }
+                    drag.pointer = logical(down.position)
+                    val delta = logical(down.position) - cells[index].center
+                    drag.grab = Offset(delta.x / cells[index].width.coerceAtLeast(1), delta.y)
+                    drag.working = latestOrder
+                    drag.lifted = true
+                    tick(true)
+                    val inset = 6.dp.toPx()
+                    var lastTick = 0L
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val c = event.changes.singleOrNull() ?: break
+                        if (c.id != down.id || c.isConsumed) break
+                        c.consume()
+                        if (!c.pressed) {
+                            if (c.position.x in -inset..(size.width + inset) && c.position.y in -inset..(size.height + inset)) {
+                                save(drag.working ?: latestOrder)
+                            }
+                            break
+                        }
+                        drag.pointer = logical(c.position)
+                        val target = cells.indexOfFirst { it.contains(logical(c.position), inset) }
+                        if (target < 0) continue
+                        val next = target
+                        val active = drag.working ?: continue
+                        val from = active.indexOf(id)
+                        if (from != next && from >= 0) {
+                            drag.working = active.movePin(from, next)
+                            if (c.uptimeMillis - lastTick > 85L) { tick(); lastTick = c.uptimeMillis }
+                        }
+                    }
+                } finally { drag.clear() }
+            }
+        }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 7.dp)
+        .semantics { isTraversalGroup = true }.testTag("pinned_chats")) {
+        Box(tray) {
+            if (widthPx > 0) {
+                cells.forEachIndexed { index, cell ->
+                    val pos = index
+                    val id = visible[pos]
+                    val item = byId.getValue(id)
+                    key(id) {
+                        val held = drag.held == id
+                        val floating = held && drag.lifted
+                        val strength = VectorMotionSpec.strength(appearance)
+                        val width = with(androidx.compose.ui.platform.LocalDensity.current) { cell.width.toDp() }
+                        val animatedWidth by androidx.compose.animation.core.animateDpAsState(width,
+                            VectorMotionSpec.transition(appearance), label = "Pin width")
+                        val location = remember { androidx.compose.animation.core.Animatable(
+                            Offset(cell.left.toFloat(), cell.top.toFloat()), Offset.VectorConverter) }
+                        val drawnWidth = with(androidx.compose.ui.platform.LocalDensity.current) { animatedWidth.toPx() }
+                        val target = if (floating) {
+                            val center = drag.pointer - Offset(drag.grab.x * drawnWidth, drag.grab.y)
+                            Offset((center.x - drawnWidth / 2f).coerceIn(0f, (widthPx - drawnWidth).coerceAtLeast(0f)),
+                                (center.y - rowPx / 2f).coerceIn(0f, ((rows - 1) * (rowPx + gapPx)).toFloat()))
+                        } else Offset(cell.left.toFloat(), cell.top.toFloat())
+                        LaunchedEffect(target, floating) {
+                            if (floating || strength == 0f) location.snapTo(target)
+                            else location.animateTo(target, androidx.compose.animation.core.tween(VectorMotionSpec.duration(205, appearance),
+                                easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+                        }
+                        val lift by animateFloatAsState(1f + strength * when {
+                            floating -> .042f
+                            held -> -.033f
+                            drag.lifted -> -.018f
+                            else -> 0f
+                        }, VectorMotionSpec.press(held && !floating, appearance), label = "Pin pickup")
+                        val commands = buildList<CustomAccessibilityAction> {
+                            fun move(to: Int): Boolean {
+                                save(order.movePin(pos, to))
+                                tick()
+                                return true
+                            }
+                            if (pos > 0) add(CustomAccessibilityAction("Move earlier") { move(pos - 1) })
+                            if (pos < order.lastIndex) add(CustomAccessibilityAction("Move later") { move(pos + 1) })
+                        }
+                        PinnedChatCard(item, Modifier.zIndex(if (floating) 2f else 0f)
+                            .offset {
+                                val locationPx = if (floating) target else location.value
+                                IntOffset(locationPx.x.roundToInt(), locationPx.y.roundToInt())
+                            }.width(animatedWidth).height(height).graphicsLayer {
+                                scaleX = lift
+                                scaleY = lift
+                                shadowElevation = ((lift - 1f).coerceAtLeast(0f) * 160f).dp.toPx()
+                                shape = RoundedCornerShape(18.dp)
+                            }.semantics { customActions = commands }, index, onSelect, actions,
+                            floating, menuRequest == id) { menuRequest = null }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PinnedChatCard(item: DirectoryRow, modifier: Modifier, order: Int, onSelect: (Long) -> Unit, actions: (Chat, Rect?) -> Unit,
+    pickedUp: Boolean, requestMenu: Boolean, clearMenu: () -> Unit) {
+    val chat = (item as? DirectoryRow.Telegram)?.chat
+    val signal = (item as? DirectoryRow.Signal)?.entry
+    val title = chat?.title ?: signal!!.title
+    val unread = chat?.unread ?: signal!!.unread
+    val preview = chat?.preview ?: signal!!.preview
+    val anchor = remember { AvatarAnchor() }
+    val motion = LocalAvatarMotion.current
+    val appearance = LocalAppearance.current
+    val haptic = LocalHapticFeedback.current
+    val strength = VectorMotionSpec.strength(appearance)
+    val enter = remember { androidx.compose.animation.core.Animatable(if (strength == 0f) 1f else 0f) }
+    LaunchedEffect(strength) {
+        enter.animateTo(1f, androidx.compose.animation.core.tween(VectorMotionSpec.duration(290, appearance),
+            delayMillis = VectorMotionSpec.duration(24 * order, appearance)))
+    }
+    val origin = remember { arrayOfNulls<Rect>(1) }
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed && !pickedUp) 1f - .032f * strength else 1f,
+        VectorMotionSpec.press(pressed, appearance), label = "Pin press")
+    var menu by remember { mutableStateOf(false) }
+    val colors = DefaultDesign.colors
+    val tint = remember { mutableStateOf<Color?>(null) }
+    val hue by animateColorAsState(tint.value ?: colors.accent, VectorMotionSpec.feedback(appearance), label = "Avatar tint")
+    val small = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 375 || appearance.compact
+    val edge = if (small) 38 else 46
+    fun showActions() {
+        if (chat != null) actions(chat, origin[0]) else menu = true
+    }
+    LaunchedEffect(requestMenu) {
+        if (requestMenu) {
+            clearMenu()
+            showActions()
+        }
+    }
+    val shape = RoundedCornerShape(18.dp)
+    val wash = remember(hue) { Brush.horizontalGradient(listOf(hue.copy(alpha = .25f), hue.copy(alpha = .10f))) }
+    Box(modifier.graphicsLayer {
+        alpha = enter.value
+        translationY = (1f - enter.value) * 14.dp.toPx() * strength
+        scaleX = scale.value
+        scaleY = scale.value
+    }.clip(shape).background(composerControlSurface()).background(wash)
+        .border(1.dp, colors.text.copy(alpha = .055f), shape)
+        .onGloballyPositioned { origin[0] = it.boundsInWindow() }
+        .semantics { onLongClick("Chat actions") { showActions(); true } }
+        .clickable(interactionSource = interaction, indication = null,
+            onClick = {
+                if (appearance.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if (chat != null) {
+                    if (motion != null && strength > 0f) motion.flight = anchor.frame()?.let { AvatarFlight(chat.id, it) }
+                    onSelect(chat.id)
+                } else if (signal != null) openSignal(signal)
+            })) {
+        Row(Modifier.fillMaxSize().padding(horizontal = if (small) 7.dp else 9.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                CompositionLocalProvider(LocalPinTint provides tint, LocalDirectoryEdge provides edge) {
+                    if (chat != null) MovingAvatar(anchor, chat.id, header = false) {
+                        TelegramAvatar(chat.title, chat.photo, edge.dp, chat.userId ?: chat.id,
+                            user = chat.userId != null, allowGallery = false)
+                    } else if (signal != null) SignalAvatarOrigin(signal) { SignalAvatar(signal) }
+                }
+                if (signal != null) Box(Modifier.align(Alignment.BottomEnd)
+                    .background(MaterialTheme.colorScheme.surface, DefaultDesign.avatarShape)) { ProviderMark() }
+                if (unread > 0) Box(Modifier.align(Alignment.TopEnd).offset(x = 3.dp, y = (-3).dp)
+                    .background(colors.accent, RoundedCornerShape(50)).defaultMinSize(18.dp, 18.dp)
+                    .semantics { contentDescription = "$unread unread messages" }.padding(horizontal = 3.dp),
+                    contentAlignment = Alignment.Center) {
+                    Text(if (unread > 99) "99+" else unread.toString(), color = colors.onAccent,
+                        fontSize = 11.sp, lineHeight = 13.sp, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.width(if (small) 7.dp else 10.dp))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, color = colors.text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+                    lineHeight = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(preview, color = colors.text.copy(alpha = .82f), fontSize = 13.sp,
+                    lineHeight = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+    if (signal != null) DefaultActionOverlay(menu, title, { menu = false }) {
+        MenuAction("Unpin", VectorIcons.Pin) { pinSignal(signal); menu = false }
     }
 }
