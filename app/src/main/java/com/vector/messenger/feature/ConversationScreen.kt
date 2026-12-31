@@ -444,16 +444,17 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             }
         }
     }
-    val optionsLift = remember(chatId, status.session) { mutableFloatStateOf(0f) }
+    val swipeKeyboard = remember(chatId, status.session) { mutableStateOf<(() -> Unit)?>(null) }
+    val keyboardLift = remember(chatId, status.session) { mutableFloatStateOf(0f) }
     val optionProgress = viewModel.optionProgress
-    Box(Modifier.fillMaxSize().pullForOptions(listState, optionsLift,
-                enabled = chat != null && !galleryOpen && !busy && messages.isNotEmpty() && !recording && !selection.active &&
+    Box(Modifier.fillMaxSize().pullForKeyboard(listState, keyboardLift,
+                enabled = swipeKeyboard.value != null && canCompose && !galleryOpen && !busy && !recording && !selection.active &&
                     actionsFor == null && mediaSelection == null && liftedMessage == null && !autoScroll.restoring && !history.initializing && history.atLatest && !history.hasNewer,
-                bottom = { composerHeight }, open = { viewModel.requestOptions(chatId) })) {
+                bottom = { composerHeight }, open = { swipeKeyboard.value?.invoke() })) {
         ConversationTimeline(listState, wallpaperKey, { composerHeight }, { composerChromeHeight }, ::entranceProgress,
             extraTop = if (pinnedPost != null) 42.dp else 0.dp, historyAlpha = { historyAlpha.value },
-            optionLift = { optionsLift.floatValue }, optionProgress = { optionProgress.floatValue },
-            gestures = Modifier.pointerInput(chatId) {
+            keyboardLift = { keyboardLift.floatValue }, optionProgress = { optionProgress.floatValue },
+            gestures = Modifier.hideKeyboardInHistory(listState, chatId) { attachmentKeyboard?.hide() }.pointerInput(chatId) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     pickerDismiss++
@@ -656,6 +657,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 }
             }
         } else AdaptiveMessageInput(
+            swipeKeyboard = swipeKeyboard,
             attachmentDock = if (galleryOpen) attachmentDock else null,
             attachmentTray = {
                 key(chatId, status.session) {
@@ -1164,7 +1166,7 @@ internal fun ConversationTimeline(
     wallpaperKey: String?, composerHeight: () -> Int, chromeHeight: () -> Int,
     entranceProgress: () -> Float, extraTop: androidx.compose.ui.unit.Dp = 0.dp,
     historyAlpha: () -> Float = { 1f }, gestures: Modifier = Modifier,
-    optionLift: () -> Float = { 0f }, optionProgress: () -> Float = { 0f },
+    keyboardLift: () -> Float = { 0f }, optionProgress: () -> Float = { 0f },
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val appearance = LocalAppearance.current
@@ -1201,7 +1203,7 @@ internal fun ConversationTimeline(
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer {
             val reveal = flightPhase(entranceProgress(), .04f, .86f)
             alpha = historyAlpha() * reveal
-            val lift = optionLift()
+            val lift = keyboardLift()
             val shade = optionProgress()
             renderEffect = effects.at(maxBlur * shade, maxBlur)
             translationY = (13f * (1f - reveal) - lift * 64f).dp.toPx() * entranceStrength

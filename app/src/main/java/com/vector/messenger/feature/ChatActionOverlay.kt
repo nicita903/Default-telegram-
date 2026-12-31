@@ -21,7 +21,6 @@ internal val pendingNotificationAction = ChatMenuEntry("Notifications", Settings
     quickActions: List<ChatMenuEntry> = emptyList(),
     ghostMenu: (@Composable (Boolean) -> Unit)? = null,
     fromProfile: Boolean = false,
-    fromPull: Boolean = false,
 ) {
     val pinLimit = LocalChatPinLimit.current
     val conversation = quickActions.isNotEmpty()
@@ -94,7 +93,7 @@ internal val pendingNotificationAction = ChatMenuEntry("Notifications", Settings
             notice != null -> notice
             else -> null
         }
-        GroupedOptions(visible, chat.title, dismiss, buttons, working, status, fromPull = fromPull && !fromProfile,
+        GroupedOptions(visible, chat.title, dismiss, buttons, working, status,
             messageProgress = if (fromProfile) null else vm.optionProgress) { page, show ->
             when (page) {
                 OptionPage.Ghost -> ghostMenu?.invoke(working)

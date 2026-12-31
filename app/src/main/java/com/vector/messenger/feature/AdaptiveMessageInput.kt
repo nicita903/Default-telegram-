@@ -133,6 +133,7 @@ fun AdaptiveMessageInput(
     textOnly: Boolean = false,
     allowFiles: Boolean = !textOnly,
     attachmentDock: AttachmentDock? = null,
+    swipeKeyboard: MutableState<(() -> Unit)?>? = null,
     attachmentTray: (@Composable () -> Unit)? = null,
 ) {
     val video = if (textOnly) null else com.vector.messenger.feature.video.LocalVideoNotes.current
@@ -200,6 +201,17 @@ fun AdaptiveMessageInput(
             delay(260) // Let the floating window relinquish focus.
             if (active && !emojiOpen && !libraryOpen) keyboardRequest++
         } else keyboardRequest++
+    }
+    // Publish the same action as the keyboard key only while this composer can accept a swipe.
+    if (swipeKeyboard != null) {
+        val available = active && enabled && !busy && !recording && !adding && !imeVisible &&
+            !keyboardHandoff && !libraryOpen && !emojiOpen
+        val latestOpen by rememberUpdatedState<() -> Unit> { openKeyboard() }
+        DisposableEffect(swipeKeyboard, available) {
+            val action: () -> Unit = { latestOpen() }
+            if (available) swipeKeyboard.value = action
+            onDispose { if (swipeKeyboard.value === action) swipeKeyboard.value = null }
+        }
     }
     fun openLibrary(tab: Int) {
         libraryOrigin = if (emojiOpen) compactBounds else null
