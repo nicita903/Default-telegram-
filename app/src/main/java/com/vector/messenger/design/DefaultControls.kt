@@ -47,22 +47,22 @@ fun DefaultIconControl(
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
     val settings = LocalAppearance.current
-    val ink = colors.accent
-    val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(VectorMotionSpec.ControlPress) else 1f, VectorMotionSpec.press(pressed, settings), label = "Control compression")
-    val fill = animateColorAsState(if (pressed) colors.raised else if (emphasized && enabled) colors.accent else if (quiet) Color.Transparent else colors.panel.copy(alpha = .88f), VectorMotionSpec.feedback(settings), label = "Control state")
-    Box(modifier.size(DefaultDesign.minimumTarget).graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-        .clip(DefaultDesign.controlShape)
-        // Keep quiet list-row controls on their original paint path. The measured
-        // deferred-color benefit is retained for normal filled controls.
-        .then(if (quiet) Modifier.background(fill.value) else Modifier.drawBehind { drawRect(fill.value) })
-        .border(1.dp, if (focused) ink else Color.Transparent, DefaultDesign.controlShape)
+    val surface = if (quiet && !emphasized) {
+        val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.945f, settings) else 1f,
+            VectorMotionSpec.press(pressed, settings), label = "Quiet control press")
+        Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+            .clip(DefaultDesign.controlShape)
+            .background(if (pressed) colors.raised else Color.Transparent)
+            .border(1.dp, if (focused) colors.accent else Color.Transparent, DefaultDesign.controlShape)
+    } else Modifier.defaultButtonSurface(pressed, if (emphasized) colors.accent else null, focused, enabled)
+    Box(modifier.size(DefaultDesign.minimumTarget).then(surface)
         .then(if (onLongClick == null) Modifier.clickable(interactionSource = interaction, indication = null,
             enabled = enabled, role = Role.Button, onClick = onClick)
         else Modifier.combinedClickable(interactionSource = interaction, indication = null, enabled = enabled,
             role = Role.Button, onClick = onClick, onLongClick = onLongClick, hapticFeedbackEnabled = settings.haptics)),
         contentAlignment = Alignment.Center) {
-        val tint = if (!enabled) colors.secondary.copy(alpha = .5f) else if (emphasized) colors.onAccent else colors.text
-        if (iconContent == null) Icon(icon, description, Modifier.size(DefaultDesign.iconSize), tint = tint)
+        val tint = if (!enabled) colors.secondary.copy(alpha = .5f) else colors.text
+        if (iconContent == null) Icon(icon, description, Modifier.size(if (quiet) DefaultDesign.iconSize else composerRecordingIconSize()), tint = tint)
         else Box(Modifier.size(DefaultDesign.iconSize).semantics { contentDescription = description }) { iconContent(tint) }
     }
 }
@@ -79,27 +79,28 @@ fun DefaultAction(
     val pressed by interaction.collectIsPressedAsState()
     val focused by interaction.collectIsFocusedAsState()
     val appearance = LocalAppearance.current
-    val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(VectorMotionSpec.ActionPress) else 1f, VectorMotionSpec.press(pressed, appearance), label = "Action compression")
-    val background = when {
-        floating -> if (pressed) colors.raised.copy(alpha = .6f) else Color.Transparent
-        emphasized && pressed -> colors.pressedAccent
+    val tone = when {
+        destructive -> MaterialTheme.colorScheme.error
         emphasized -> colors.accent
-        pressed -> colors.raised
-        else -> colors.panel
+        else -> null
     }
-    val surface = if (animateTone) {
-        val tone = animateColorAsState(background, VectorMotionSpec.feedback(appearance), label = "Action tone")
-        Modifier.drawBehind { drawRect(tone.value) }
-    } else Modifier.background(background)
-    Row(modifier.heightIn(min = DefaultDesign.minimumTarget).graphicsLayer { scaleX = scale.value; scaleY = scale.value }
-        .clip(DefaultDesign.controlShape)
-        .then(surface)
-        .then(if (emphasized && !floating) Modifier.glassHighlight() else Modifier)
-        .border(1.dp, if (focused) colors.accent else Color.Transparent, DefaultDesign.controlShape)
+    val surface = if (floating) {
+        val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.945f, appearance) else 1f,
+            VectorMotionSpec.press(pressed, appearance), label = "Menu press")
+        Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }
+            .clip(DefaultDesign.controlShape)
+            .background(if (pressed) colors.raised.copy(alpha = .6f) else Color.Transparent)
+            .border(1.dp, if (focused) colors.accent else Color.Transparent, DefaultDesign.controlShape)
+    } else {
+        val tint = if (animateTone) animateColorAsState(tone ?: colors.panel,
+            VectorMotionSpec.feedback(appearance), label = "Action tone").value else tone
+        Modifier.defaultButtonSurface(pressed, tint, focused, enabled)
+    }
+    Row(modifier.heightIn(min = DefaultDesign.minimumTarget).then(surface)
         .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
         .padding(horizontal = if (compact) 15.dp else 18.dp,vertical = if (compact) 3.dp else 6.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (floating) Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally) else Arrangement.spacedBy(8.dp)) {
-        val foreground = if (destructive) MaterialTheme.colorScheme.error else if (floating && emphasized) colors.accent else if (emphasized) colors.onAccent else colors.text
+        val foreground = if (floating && destructive) MaterialTheme.colorScheme.error else if (floating && emphasized) colors.accent else colors.text
         icon?.let { Icon(it, null, Modifier.size(DefaultDesign.secondaryIcon), tint = foreground) }
         Text(text, style = MaterialTheme.typography.labelLarge, color = if (enabled) foreground else colors.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }

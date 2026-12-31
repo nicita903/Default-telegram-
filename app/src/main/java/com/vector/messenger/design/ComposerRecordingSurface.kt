@@ -5,6 +5,10 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.draw.clip
+import com.vector.messenger.feature.composerControlShape
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
@@ -31,9 +35,9 @@ internal val LocalPanelProgress = compositionLocalOf { 0f }
 
 @Composable internal fun composerActionIconSize() = composerRecordingIconSize() + 1.dp
 
-@Composable internal fun composerButtonBrush(): Brush {
+@Composable internal fun composerButtonBrush(tint: Color? = null): Brush {
     val colors = DefaultDesign.colors
-    val base = colors.panel.copy(alpha = if (colors.isWhite) .62f else .46f)
+    val base = (tint ?: colors.panel).copy(alpha = if (colors.isWhite) .62f else .46f)
     return matteComposerBrush(base)
 }
 
@@ -48,6 +52,33 @@ internal fun matteComposerBrush(base: Color = Color.Transparent): Brush {
             ink.copy(alpha = if (light) .085f else .075f).compositeOver(base)
         ))
     }
+}
+
+/** The composer owns the radius, matte stops, highlight and touch motion. */
+@Composable
+internal fun Modifier.defaultButtonSurface(
+    pressed: Boolean, tint: Color? = null, focused: Boolean = false, enabled: Boolean = true,
+): Modifier {
+    val colors = DefaultDesign.colors
+    val settings = LocalAppearance.current
+    val shape = composerControlShape()
+    val scale = animateFloatAsState(
+        if (pressed && enabled) VectorMotionSpec.pressScale(.945f, settings) else 1f,
+        VectorMotionSpec.press(pressed, settings), label = "Default button compression")
+    val highlight = animateFloatAsState(if (pressed && enabled) .065f else 0f,
+        VectorMotionSpec.feedback(settings), label = "Default button highlight")
+    val line = when {
+        focused -> colors.accent
+        tint != null -> tint.copy(alpha = .32f)
+        else -> colors.text.copy(alpha = .095f)
+    }
+    return graphicsLayer {
+        scaleX = scale.value
+        scaleY = scale.value
+        alpha = if (enabled) 1f else .48f
+    }.clip(shape).background(composerButtonBrush(tint))
+        .drawBehind { drawRect(colors.text.copy(alpha = highlight.value)) }
+        .border(1.dp, line, shape)
 }
 
 /** Observes presses without consuming or replacing the recorder's hold/slide gestures. */

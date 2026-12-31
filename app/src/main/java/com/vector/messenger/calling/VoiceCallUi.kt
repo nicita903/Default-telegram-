@@ -17,16 +17,20 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.StrokeCap
+import kotlin.math.abs
+import kotlin.math.sign
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -94,8 +98,14 @@ fun VoiceCallHost() {
     if (state.phase == VoiceCallPhase.Idle) return
     val context = LocalContext.current
     val settings = LocalAppearance.current
+    var permissionFor by rememberSaveable { mutableStateOf<String?>(null) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) calls.answer() else calls.end("Microphone permission was denied.")
+        val current = calls.state.value
+        val expected = permissionFor
+        permissionFor = null
+        if (expected == "${current.id}:${current.user}" && current.phase == VoiceCallPhase.Incoming && !current.video) {
+            if (granted) calls.answer() else calls.end("Microphone permission was denied.")
+        }
     }
     val bluetoothPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) calls.bluetooth() }
     val running = foreground && state.phase in listOf(VoiceCallPhase.Active, VoiceCallPhase.Reconnecting)
@@ -136,9 +146,17 @@ fun VoiceCallHost() {
     }
     val controllable = state.phase in listOf(VoiceCallPhase.Requesting, VoiceCallPhase.Waiting, VoiceCallPhase.Ringing,
         VoiceCallPhase.Connecting, VoiceCallPhase.Active, VoiceCallPhase.Reconnecting)
-    fun answer() {
+    fun incoming(id: Int): Boolean {
+        val current = calls.state.value
+        return current.id == id && current.phase == VoiceCallPhase.Incoming
+    }
+    fun answer(id: Int) {
+        if (!incoming(id) || calls.state.value.video || permissionFor != null) return
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) calls.answer()
-        else permission.launch(Manifest.permission.RECORD_AUDIO)
+        else {
+            permissionFor = "$id:${calls.state.value.user}"
+            permission.launch(Manifest.permission.RECORD_AUDIO)
+        }
     }
     fun bluetooth() {
         if (Build.VERSION.SDK_INT >= 31 && ContextCompat.checkSelfPermission(context, Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED)
@@ -149,22 +167,32 @@ fun VoiceCallHost() {
         FloatingBackdropHost {
             BoxWithConstraints(Modifier.fillMaxSize().designCanvas(DefaultDesign.colors.canvas).safeDrawingPadding().excludeModuleGestures()) {
                 val short = maxHeight < 500.dp
-                val avatarSize = minOf(160.dp, (maxHeight * .34f).coerceAtLeast(80.dp))
+                val incomingVoice = state.phase == VoiceCallPhase.Incoming && !state.video
+                val hideAvatar = incomingVoice && maxHeight < 390.dp
+                val compact = maxHeight < 650.dp
+                val lane = if (compact) 170.dp else 240.dp
+                // Place the pill just below center, leaving room for the caller on short screens.
+                val bottomSpace = ((maxHeight - lane) / 2 - 32.dp).coerceAtMost(
+                    (maxHeight - lane - 238.dp).coerceAtLeast(8.dp)).coerceAtLeast(8.dp)
+                val bottom by animateDpAsState(if (incomingVoice) bottomSpace else 24.dp,
+                    VectorMotionSpec.transition(settings), label = "Call controls position")
+                val avatarSize = if (incomingVoice) (maxHeight - bottomSpace - lane - 176.dp).coerceIn(64.dp, 136.dp)
+                    else minOf(160.dp, (maxHeight * .34f).coerceAtLeast(80.dp))
                 Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween) {
                     CallControl(MaterialSymbols.ArrowBack, if (terminal) "Close call" else "Minimize call",
                         { if (terminal) calls.dismiss() else minimized = true }, diameter = 48.dp, quiet = true)
                     if (controllable) CallControl(MaterialSymbols.MoreVert, "Call audio options", { options = true }, diameter = 48.dp, quiet = true)
                 }
-                Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = 64.dp, bottom = 24.dp),
+                Column(Modifier.fillMaxSize().padding(horizontal = 24.dp).padding(top = if (short) 48.dp else 64.dp, bottom = bottom),
                     horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Box(Modifier.graphicsLayer { scaleX = breathing.value * avatarPulse.value; scaleY = scaleX }) {
-                            if (state.user > 0) TelegramAvatar(state.name, null, avatarSize, state.user, true)
+                            if (!hideAvatar && state.user > 0) TelegramAvatar(state.name, null, avatarSize, state.user, true)
                         }
-                        Spacer(Modifier.height(if (short) 12.dp else 22.dp))
+                        Spacer(Modifier.height(if (short || incomingVoice) 10.dp else 22.dp))
                         Text(state.name.ifBlank { "Telegram voice call" }, color = DefaultDesign.colors.text,
                             style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
                         Spacer(Modifier.height(6.dp))
@@ -174,7 +202,7 @@ fun VoiceCallHost() {
                             Text(if (phase == VoiceCallPhase.Active) callTime(seconds) else callStatus(phase),
                                 color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
                         }
-                        CallActivityDots(foreground && state.phase in listOf(VoiceCallPhase.Requesting, VoiceCallPhase.Waiting,
+                        if (!incomingVoice) CallActivityDots(foreground && state.phase in listOf(VoiceCallPhase.Requesting, VoiceCallPhase.Waiting,
                             VoiceCallPhase.Ringing, VoiceCallPhase.Connecting))
                         if (security != null) Row(Modifier.padding(top = 12.dp).heightIn(min = 48.dp)
                             .clickable(onClickLabel = "Compare call encryption emojis") { securityInfo = true }
@@ -183,10 +211,10 @@ fun VoiceCallHost() {
                         }
                         state.error?.let { Text(it, Modifier.padding(top = 10.dp), color = DefaultDesign.colors.secondary,
                             textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
-                        Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(if (incomingVoice) 4.dp else 20.dp))
                     }
                     }
-                    Spacer(Modifier.height(if (short) 8.dp else 24.dp))
+                    Spacer(Modifier.height(if (incomingVoice) 0.dp else if (short) 8.dp else 24.dp))
                     val actionStage = when {
                         state.phase == VoiceCallPhase.Incoming -> CallActionStage.Incoming
                         terminal -> CallActionStage.Terminal
@@ -197,15 +225,20 @@ fun VoiceCallHost() {
                             .using(SizeTransform(clip = false) { _, _ -> tween(VectorMotionSpec.duration(220, settings), easing = FastOutSlowInEasing) })
                     }, contentAlignment = Alignment.Center, label = "Call actions") { stage ->
                         when (stage) {
-                            CallActionStage.Incoming -> Row(horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-                                CallControl(CallIcons.HangUp, "Decline call", { calls.end() }, diameter = 64.dp, destructive = true,
-                                    enabled = state.phase == VoiceCallPhase.Incoming, feedback = CallFeedback.Tick)
-                                if (!state.video) CallControl(CallIcons.Phone, "Accept call", ::answer, diameter = 64.dp, accepting = true,
-                                    enabled = state.phase == VoiceCallPhase.Incoming, feedback = CallFeedback.Confirm)
+                            CallActionStage.Incoming -> {
+                                val id = state.id
+                                if (state.video) {
+                                    CallControl(CallIcons.HangUp, "Decline call", { if (incoming(id)) calls.end() },
+                                        diameter = 64.dp, destructive = true, enabled = incoming(id), feedback = CallFeedback.Tick)
+                                } else key(id) {
+                                    IncomingSwipe(id, enabled = state.phase == VoiceCallPhase.Incoming && permissionFor == null,
+                                        compact = compact, foreground = foreground,
+                                        onAnswer = { answer(id) }, onDecline = { if (incoming(id)) calls.end() })
+                                }
                             }
                             CallActionStage.Terminal -> CallControl(MaterialSymbols.Check, "Close call", calls::dismiss, diameter = 56.dp, quiet = true)
                             CallActionStage.Calling -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     CallControl(if (state.muted) CallIcons.MicrophoneOff else VectorIcons.Microphone,
                                         if (state.muted) "Unmute microphone" else "Mute microphone", calls::mute,
                                         active = state.muted, enabled = controllable, feedback = CallFeedback.Tick,
@@ -246,7 +279,7 @@ fun VoiceCallHost() {
 private enum class CallActionStage { Incoming, Calling, Terminal }
 private enum class CallFeedback { Tick, Confirm }
 
-/** Tap-only feedback. No force flags or independent vibrator; Android's touch preference wins. */
+/** Control feedback. No force flags or independent vibrator; Android's touch preference wins. */
 private fun performCallHaptic(view: android.view.View, context: android.content.Context, feedback: CallFeedback) {
     try {
         val audio = context.getSystemService(AudioManager::class.java)
@@ -278,36 +311,199 @@ private fun CallActivityDots(waiting: Boolean) {
     }
 }
 
+private enum class SwipeChoice { Answer, Decline }
+
+// The direction must still be intentional on release. Hysteresis prevents chatter at the detent.
+private fun swipeChoice(dx: Float, dy: Float, distance: Float, previous: SwipeChoice?): SwipeChoice? {
+    if (!dx.isFinite() || !dy.isFinite() || distance <= 0f || abs(dy) <= abs(dx)) return null
+    val choice = if (dy < 0f) SwipeChoice.Answer else SwipeChoice.Decline
+    return choice.takeIf { abs(dy) >= distance * (if (choice == previous) .83f else 1f) }
+}
+
+private fun swipeOffset(dy: Float, distance: Float): Float {
+    val amount = abs(dy) / distance
+    return dy.sign * distance * (if (amount < 1f) amount else 1f + .18f * (1f - 1f / (1f + 4f * (amount - 1f))))
+}
+
+@Composable
+private fun IncomingSwipe(callId: Int, enabled: Boolean, compact: Boolean, foreground: Boolean,
+    onAnswer: () -> Unit, onDecline: () -> Unit) {
+    val settings = LocalAppearance.current
+    val colors = DefaultDesign.colors
+    val view = LocalView.current
+    val context = LocalContext.current
+    val motion = VectorMotionSpec.strength(settings)
+    val green = if (colors.isWhite) Color(0xFF53D895) else Color(0xFF159963)
+    val red = if (colors.isWhite) Color(0xFFFF8186) else Color(0xFFE14356)
+    val height = if (compact) 62.dp else 76.dp
+    val travel = if (compact) 40.dp else 60.dp
+    val distance = with(androidx.compose.ui.platform.LocalDensity.current) { travel.toPx() }
+    var offset by remember(callId) { mutableFloatStateOf(0f) }
+    var dragging by remember(callId) { mutableStateOf(false) }
+    var armed by remember(callId) { mutableStateOf<SwipeChoice?>(null) }
+    var submitted by remember(callId) { mutableStateOf<SwipeChoice?>(null) }
+    val canAct = enabled && submitted == null
+    val haptics by rememberUpdatedState(settings.haptics)
+    val answer by rememberUpdatedState(onAnswer)
+    val decline by rememberUpdatedState(onDecline)
+    fun submit(choice: SwipeChoice): Boolean {
+        if (!enabled || submitted != null) return false
+        submitted = choice
+        if (haptics) performCallHaptic(view, context, CallFeedback.Confirm)
+        if (choice == SwipeChoice.Answer) answer() else decline()
+        return true
+    }
+    // Telecom may leave the call ringing if it cannot connect. Allow a deliberate retry.
+    LaunchedEffect(submitted, enabled) {
+        if (submitted != null && enabled) { delay(2400); submitted = null }
+    }
+    val idle = if (foreground && canAct && !dragging && motion > 0f)
+        rememberInfiniteTransition(label = "Incoming gesture").animateFloat(0f, 1f,
+            infiniteRepeatable(tween(VectorMotionSpec.duration(1200, settings), easing = FastOutSlowInEasing),
+                RepeatMode.Reverse), label = "Direction hint")
+        else rememberUpdatedState(0f)
+    val choice = submitted ?: armed
+    val down = submitted == SwipeChoice.Decline || (submitted == null && offset > distance * .08f)
+    val tone by animateColorAsState(if (down) red else green, VectorMotionSpec.feedback(settings), label = "Call direction")
+    val settled = animateFloatAsState(when (submitted) {
+        SwipeChoice.Answer -> -distance
+        SwipeChoice.Decline -> distance
+        null -> offset
+    }, if (dragging || motion == 0f) snap() else VectorMotionSpec.settle(settings), label = "Swipe settle")
+    val movement = remember(callId) { derivedStateOf { if (dragging) offset else settled.value } }
+    val ready = animateFloatAsState(if (choice == null) 0f else 1f, VectorMotionSpec.feedback(settings), label = "Swipe threshold")
+    val reach = if (compact) 54.dp else 82.dp
+    Box(Modifier.fillMaxWidth().height(height + reach * 2), contentAlignment = Alignment.Center) {
+        // Blur only the light behind the pill. Keep the phone icon and gesture hints sharp.
+        Canvas(Modifier.fillMaxWidth(.92f).height(height).graphicsLayer {
+            translationY = movement.value
+            alpha = .65f + .25f * ready.value
+        }.backdropBlur(true)) {
+            drawRect(Brush.radialGradient(listOf(tone.copy(alpha = .24f), Color.Transparent),
+                center = center, radius = size.width * .46f))
+        }
+        for (up in listOf(true, false)) {
+            val direction = if (up) -1f else 1f
+            val text = if (up) "Swipe up to answer" else "Swipe down to decline"
+            Column(Modifier.offset(y = (height / 2 + reach / 2) * direction).graphicsLayer {
+                val fraction = (movement.value / distance * direction).coerceIn(-1f, 1f)
+                alpha = (1f - abs(fraction) * if (fraction > 0f) 1.65f else .82f).coerceIn(0f, 1f)
+                translationY = direction * idle.value * 3.dp.toPx() * motion
+            }.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!up) Text(text, color = colors.secondary, style = MaterialTheme.typography.labelLarge)
+                Canvas(Modifier.size(22.dp, 17.dp)) {
+                    val tip = Offset(center.x, center.y + direction * 3.dp.toPx())
+                    for (side in listOf(-1f, 1f)) drawLine(if (up) colors.online else colors.secondary,
+                        tip, Offset(center.x + side * 6.dp.toPx(), center.y - direction * 2.dp.toPx()),
+                        2.dp.toPx(), StrokeCap.Round)
+                }
+                if (up) Text(text, color = colors.secondary, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        Box(Modifier.widthIn(max = 332.dp).fillMaxWidth(.88f).height(height)
+            .excludeModuleGestures().semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = "Incoming voice call"
+                stateDescription = "Swipe up to answer or down to decline"
+                if (canAct) {
+                    onClick("Answer call") { submit(SwipeChoice.Answer) }
+                    customActions = listOf(CustomAccessibilityAction("Decline call") { submit(SwipeChoice.Decline) })
+                } else disabled()
+            }.pointerInput(callId, canAct, foreground, distance) {
+                if (!canAct || !foreground) return@pointerInput
+                awaitEachGesture {
+                    val start = awaitFirstDown()
+                    start.consume()
+                    var previous: SwipeChoice? = null
+                    dragging = true
+                    try {
+                        while (true) {
+                            val change = awaitPointerEvent().changes.singleOrNull() ?: break
+                            if (change.id != start.id || change.isConsumed) break
+                            val delta = change.position - start.position
+                            change.consume()
+                            if (abs(delta.x) > viewConfiguration.touchSlop && abs(delta.x) > abs(delta.y)) break
+                            offset = swipeOffset(delta.y, distance)
+                            val next = swipeChoice(delta.x, delta.y, distance, previous)
+                            if (next != null && next != previous && haptics && change.pressed)
+                                performCallHaptic(view, context, CallFeedback.Tick)
+                            previous = next
+                            armed = next
+                            if (!change.pressed) {
+                                if (next != null) submit(next)
+                                break
+                            }
+                        }
+                    } finally {
+                        dragging = false
+                        offset = 0f
+                        armed = null
+                    }
+                }
+            }, contentAlignment = Alignment.Center) {
+            Box(Modifier.fillMaxSize().padding(composerActionInset()).graphicsLayer {
+                translationY = movement.value
+                scaleX = 1f + .035f * ready.value * motion
+                scaleY = scaleX
+            }.defaultButtonSurface(dragging, tone), contentAlignment = Alignment.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clearAndSetSemantics {}) {
+                    Crossfade(down, animationSpec = tween(VectorMotionSpec.duration(125, settings)), label = "Handset") { declining ->
+                        DesignIcon(if (declining) CallIcons.HangUp else CallIcons.Phone, null,
+                            Modifier.size(composerActionIconSize() + 4.dp).graphicsLayer {
+                                rotationZ = (movement.value / distance).coerceIn(-1f, 1f) * 12f * motion
+                            }, tint = colors.text)
+                    }
+                    AnimatedVisibility(visible = choice != null,
+                        enter = expandHorizontally(VectorMotionSpec.transition(settings), expandFrom = Alignment.Start) +
+                            fadeIn(VectorMotionSpec.feedback(settings)),
+                        exit = shrinkHorizontally(VectorMotionSpec.exit(settings), shrinkTowards = Alignment.Start) +
+                            fadeOut(VectorMotionSpec.feedback(settings))) {
+                        Text(when {
+                            submitted != null -> if (down) "Declining…" else "Answering…"
+                            down -> "Release to decline"
+                            else -> "Release to answer"
+                        }, Modifier.padding(start = 10.dp), color = colors.text,
+                            style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun CallControl(icon: ImageVector, description: String, action: () -> Unit, diameter: Dp = 56.dp,
     active: Boolean = false, destructive: Boolean = false, quiet: Boolean = false, enabled: Boolean = true, value: String? = null,
-    accepting: Boolean = false, feedback: CallFeedback? = null) {
+    feedback: CallFeedback? = null) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
     val view = LocalView.current
     val context = LocalContext.current
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
-    val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.97f, settings) else 1f,
-        tween(VectorMotionSpec.duration(if (pressed) 80 else 160, settings), easing = FastOutSlowInEasing), label = "Call control press")
-    val background by animateColorAsState(when {
-        destructive -> MaterialTheme.colorScheme.error.copy(alpha = .76f)
-        accepting -> colors.online.copy(alpha = .9f)
-        active -> colors.accent.copy(alpha = .2f)
-        quiet -> Color.Transparent
-        else -> colors.raised
-    }, tween(VectorMotionSpec.duration(170, settings)), label = "Call control selection")
-    Box(Modifier.size(diameter.coerceAtLeast(48.dp)).excludeModuleGestures().graphicsLayer { scaleX = scale.value; scaleY = scale.value; alpha = if (enabled) 1f else .45f }
-        .clip(CircleShape).background(background)
+    val tint = when {
+        destructive -> if (colors.isWhite) Color(0xFFFF8186) else Color(0xFFE14356)
+        active -> colors.accent
+        else -> null
+    }
+    val width = when {
+        quiet -> diameter
+        destructive -> 196.dp
+        else -> 96.dp
+    }
+    Box(Modifier.width(width).height(diameter.coerceAtLeast(48.dp)).excludeModuleGestures()
         .semantics { contentDescription = description; if (value != null) { stateDescription = value; selected = active } }
         .clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button, onClickLabel = description, onClick = {
             if (feedback != null && settings.haptics) performCallHaptic(view, context, feedback)
             action()
         }),
         contentAlignment = Alignment.Center) {
-        Crossfade(icon, animationSpec = tween(VectorMotionSpec.duration(150, settings)), label = "Call control icon") { glyph ->
-            DesignIcon(glyph, null, Modifier.size(if (diameter >= 62.dp) 28.dp else 24.dp),
-                tint = if (destructive) Color.White else if (accepting) colors.onAccent else if (active) colors.accent else colors.text)
+        Box(Modifier.fillMaxSize().padding(composerVisualInset()).defaultButtonSurface(pressed, tint, enabled = enabled),
+            contentAlignment = Alignment.Center) {
+            Crossfade(icon, animationSpec = tween(VectorMotionSpec.duration(150, settings)), label = "Call control icon") { glyph ->
+                DesignIcon(glyph, null, Modifier.size(if (destructive) composerActionIconSize() else composerRecordingIconSize()),
+                    tint = colors.text)
+            }
         }
     }
 }
