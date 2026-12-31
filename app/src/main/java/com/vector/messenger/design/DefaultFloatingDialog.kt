@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -37,7 +38,7 @@ import androidx.core.view.WindowCompat
 import com.vector.messenger.R
 import com.vector.messenger.feature.LocalAppearance
 
-private class BackdropEffectCache {
+internal class BackdropEffectCache {
     private val effects = arrayOfNulls<BlurEffect>(13)
     private var radius = 0f
     fun at(value: Float, maxRadius: Float): BlurEffect? {
@@ -126,6 +127,39 @@ fun DefaultFloatingOverlay(onDismiss: () -> Unit, transitionProgress: Float? = n
         decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy())) {
         ConfigureFloatingWindow(transitionProgress)
         CompositionLocalProvider(LocalFloatingContent provides true) { content() }
+    }
+}
+
+// Keep the window transparent and stable. Only the drawing layers track the animation.
+@Composable
+private fun OptionBackdrop(progress: State<Float>, messages: MutableFloatState?) {
+    val value = progress.value.coerceIn(0f, 1f)
+    RegisterFloatingBackdrop(if (messages == null) value else 0f)
+    if (messages != null) {
+        DisposableEffect(messages) { onDispose { messages.floatValue = 0f } }
+        SideEffect { messages.floatValue = value }
+    }
+}
+
+@Composable
+internal fun OptionWindow(onDismiss: () -> Unit, progress: State<Float>,
+    messages: MutableFloatState?, content: @Composable () -> Unit) {
+    OptionBackdrop(progress, messages)
+    val white = DefaultDesign.colors.isWhite
+    val blur = backdropBlurAvailable()
+    val profile = messages == null
+    val shade = if (white) androidx.compose.ui.graphics.Color.White.copy(alpha = if (blur) .86f else .97f)
+        else androidx.compose.ui.graphics.Color.Black.copy(alpha = if (profile) { if (blur) .68f else .82f } else if (blur) .5f else .73f)
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false,
+        decorFitsSystemWindows = false, securePolicy = com.vector.messenger.feature.capturePolicy())) {
+        ConfigureFloatingWindow(0f)
+        CompositionLocalProvider(LocalFloatingContent provides true) {
+            Box(Modifier.fillMaxSize().drawBehind {
+                val t = progress.value.coerceIn(0f, 1f)
+                drawRect(shade.copy(alpha = shade.alpha * t))
+                if (white && profile) drawRect(androidx.compose.ui.graphics.Color.Black.copy(alpha = .12f * t))
+            }) { content() }
+        }
     }
 }
 

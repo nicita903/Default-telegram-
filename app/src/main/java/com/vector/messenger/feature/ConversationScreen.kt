@@ -444,13 +444,16 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             }
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    val optionsLift = remember(chatId, status.session) { mutableFloatStateOf(0f) }
+    val optionProgress = viewModel.optionProgress
+    Box(Modifier.fillMaxSize().pullForOptions(listState, optionsLift,
+                enabled = chat != null && !galleryOpen && !busy && messages.isNotEmpty() && !recording && !selection.active &&
+                    actionsFor == null && mediaSelection == null && liftedMessage == null && !autoScroll.restoring && !history.initializing && history.atLatest && !history.hasNewer,
+                bottom = { composerHeight }, open = { viewModel.requestOptions(chatId) })) {
         ConversationTimeline(listState, wallpaperKey, { composerHeight }, { composerChromeHeight }, ::entranceProgress,
             extraTop = if (pinnedPost != null) 42.dp else 0.dp, historyAlpha = { historyAlpha.value },
-            gestures = Modifier.pullForOptions(listState,
-                enabled = chat != null && messages.isNotEmpty() && !recording && !selection.active &&
-                    actionsFor == null && !autoScroll.restoring && !history.initializing && history.atLatest && !history.hasNewer,
-                bottom = { composerHeight }, open = { viewModel.requestOptions(chatId) }).pointerInput(chatId) {
+            optionLift = { optionsLift.floatValue }, optionProgress = { optionProgress.floatValue },
+            gestures = Modifier.pointerInput(chatId) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     pickerDismiss++
@@ -618,7 +621,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
         }
         val reply = byId[replyTo]
         val editingMessage = editId
-        ConversationComposerDock({ composerHeight = it }, ::entranceProgress) {
+        ConversationComposerDock({ composerHeight = it }, ::entranceProgress, optionProgress = { optionProgress.floatValue }) {
         SelectionBottomHost(selection.active,toolbar={ready ->
             val count=selection.count
             SelectionToolbar(ready,status.live && viewModel.expressions!=null && count>0 && selection.ids().all {byId[it]?.localCopy==false},
@@ -1117,20 +1120,26 @@ internal fun MessageBubble(message: Message, reply: Message?, position: MessageG
             }
             attachmentContent?.invoke(if (overlayStatus) ({ MessageTimestamp(message, statusVisible, statusTransitions, statusSession) }) else null)
             message.attachment?.let { attachment -> DefaultAction(attachment.name, { onOpenAttachment(attachment) }, Modifier.padding(bottom = 8.dp), MaterialSymbols.Description) }
-            // Both directions share a bottom-aligned, measured text/time line. Media and
-            // reply previews above retain their width and existing interactive controls.
+            // Measure a caption independently of its delivery stamp and reply preview.
             message.channelPost?.let { post ->
                 val labels = listOfNotNull("Pinned".takeIf { post.pinned }, "Forwarded".takeIf { message.forwarded })
                 if (labels.isNotEmpty()) Text(labels.joinToString(" · "), Modifier.padding(horizontal = if (visualMedia) 12.dp else 0.dp),
                     color = colors.secondary, style = MaterialTheme.typography.labelSmall)
             }
             message.poll?.let { ChannelPollContent(it, onVote.takeUnless { preview || selectionMode }) }
-            if (!videoCircle && !overlayStatus) Row(Modifier.align(Alignment.End).then(if (visualMedia) Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp) else Modifier), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-                if (message.text.isNotEmpty() && message.poll == null) CustomEmojiText(message.text, message.customEmoji, Modifier.weight(1f, fill = visualMedia),
-                    active = statusVisible, color = if (message.localCopy && message.localHighlight) colors.text else messageForeground(outgoing),
-                    style = messageTypography(outgoing), formatted = message.formattedText,
-                    onLink = onLink.takeUnless { preview || selectionMode }, onLinkHitTest = onLinkHitTest)
-                MessageTimestamp(message, statusVisible = statusVisible, transitions = statusTransitions, session = statusSession)
+            if (!videoCircle && !overlayStatus) {
+                val caption = if (visualMedia) Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp) else Modifier
+                if (message.text.isNotEmpty() && message.poll == null) {
+                    MessageTextLayout(caption, full = visualMedia, body = { measured ->
+                        CustomEmojiText(message.text, message.customEmoji, active = statusVisible,
+                            color = if (message.localCopy && message.localHighlight) colors.text else messageForeground(outgoing),
+                            style = messageTypography(outgoing), formatted = message.formattedText,
+                            onLink = onLink.takeUnless { preview || selectionMode },
+                            onLinkHitTest = onLinkHitTest, measured = measured)
+                    }) { MessageTimestamp(message, statusVisible, statusTransitions, statusSession) }
+                } else Box(Modifier.align(Alignment.End).then(caption), contentAlignment = Alignment.CenterEnd) {
+                    MessageTimestamp(message, statusVisible, statusTransitions, statusSession)
+                }
             }
             if (!message.localCopy && !message.restricted) ConversationLinkPreview(message, mediaViewModel, statusVisible && !preview,
                 onLink.takeUnless { preview || selectionMode })
@@ -1155,6 +1164,7 @@ internal fun ConversationTimeline(
     wallpaperKey: String?, composerHeight: () -> Int, chromeHeight: () -> Int,
     entranceProgress: () -> Float, extraTop: androidx.compose.ui.unit.Dp = 0.dp,
     historyAlpha: () -> Float = { 1f }, gestures: Modifier = Modifier,
+    optionLift: () -> Float = { 0f }, optionProgress: () -> Float = { 0f },
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val appearance = LocalAppearance.current
@@ -1186,10 +1196,15 @@ internal fun ConversationTimeline(
         layout(constraints.maxWidth, constraints.maxHeight) { wallpaper.place(0, 0) }
     })
         Box(Modifier.fillMaxSize().designCanvas(colors.canvas).then(gestures)) {
+        val effects = remember { BackdropEffectCache() }
+        val maxBlur = if (!useLightweightEffects() && backdropBlurAvailable()) with(density) { glassBlurRadius().toPx() } else 0f
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer {
             val reveal = flightPhase(entranceProgress(), .04f, .86f)
             alpha = historyAlpha() * reveal
-            translationY = 13.dp.toPx() * entranceStrength * (1f - reveal)
+            val lift = optionLift()
+            val shade = optionProgress()
+            renderEffect = effects.at(maxBlur * shade, maxBlur)
+            translationY = (13f * (1f - reveal) - lift * 64f).dp.toPx() * entranceStrength
         }.conversationMessageDissolve().testTag("message_list"),
             contentPadding = chatPadding, content = content)
         }
@@ -1216,12 +1231,13 @@ internal fun ConversationMessageRow(
 
 @Composable
 internal fun BoxScope.ConversationComposerDock(
-    onHeight: (Int) -> Unit, entranceProgress: () -> Float, content: @Composable BoxScope.() -> Unit,
+    onHeight: (Int) -> Unit, entranceProgress: () -> Float, optionProgress: () -> Float = { 0f },
+    content: @Composable BoxScope.() -> Unit,
 ) {
     val entranceStrength = VectorMotionSpec.strength(LocalAppearance.current)
         Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { onHeight(it.height) }.graphicsLayer {
             val reveal = flightPhase(entranceProgress(), .18f, .98f)
-            alpha = reveal
+            alpha = reveal * (1f - optionProgress() * 2.8f).coerceIn(0f, 1f)
             translationY = 16.dp.toPx() * entranceStrength * (1f - reveal)
         }, content = content)
 }

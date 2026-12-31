@@ -112,26 +112,25 @@ internal fun GhostQuickSettings(
 ) {
     val policy = state.contactPolicies[userId]
     val mode = policy?.contactReadMode ?: state.readMode
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-        for ((_, capabilities) in quickSections) {
-            for (feature in capabilities.filter(state::supports)) {
-                val online = feature == PrivacyCapability.LastSeenAndOnline
-                val hidden = policy?.value(feature) ?: state.saved.contacts[userId]?.overrideFor(feature)
-                    ?: (feature in state.configuredSuppression)
-                val subtitle = when {
-                    online -> state.serverStatus()
-                    state.capabilitySupport[feature] == PrivacySupport.Unverified -> "Local filter · remote behavior unverified"
-                    else -> null
-                }
-                CompactSettingsRow(feature.label, icon = feature.icon, checked = hidden,
-                    enabled = enabled, subtitle = subtitle, subtitleLines = 2) {
-                    change(feature, !hidden)
-                }
-                if (feature == PrivacyCapability.ReadReporting && hidden) {
-                    SettingsSegments("Mark as read", listOf("After sending", "After typing", "Manually"),
-                        mode.ordinal, enabled = enabled) {
-                        if (it != mode.ordinal) readMode(GhostReadMode.entries[it])
-                    }
+    // Expose each preference to the fixed menu so a short screen can page between them.
+    for ((_, capabilities) in quickSections) {
+        for (feature in capabilities.filter(state::supports)) {
+            val online = feature == PrivacyCapability.LastSeenAndOnline
+            val hidden = policy?.value(feature) ?: state.saved.contacts[userId]?.overrideFor(feature)
+                ?: (feature in state.configuredSuppression)
+            val subtitle = when {
+                online -> state.serverStatus()
+                state.capabilitySupport[feature] == PrivacySupport.Unverified -> "Local filter · remote behavior unverified"
+                else -> null
+            }
+            CompactSettingsRow(feature.label, icon = feature.icon, checked = hidden,
+                enabled = enabled, subtitle = subtitle, subtitleLines = 2) {
+                change(feature, !hidden)
+            }
+            if (feature == PrivacyCapability.ReadReporting && hidden) {
+                SettingsSegments("Mark as read", listOf("After sending", "After typing", "Manually"),
+                    mode.ordinal, enabled = enabled) {
+                    if (it != mode.ordinal) readMode(GhostReadMode.entries[it])
                 }
             }
         }

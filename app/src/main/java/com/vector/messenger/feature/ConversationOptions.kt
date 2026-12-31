@@ -24,8 +24,9 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
     ghostMenu: (@Composable (Boolean) -> Unit)? = null,
 ) {
     var open by remember(chat.id) { mutableStateOf(false) }
+    var fromPull by remember(chat.id) { mutableStateOf(false) }
     LaunchedEffect(chat.id, viewModel) {
-        viewModel.optionRequests.collect { if (it == chat.id) open = true }
+        viewModel.optionRequests.collect { if (it == chat.id && !open) { fromPull = true; open = true } }
     }
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val quick = buildList {
@@ -44,8 +45,8 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
         if (chat.userId != null)
             add(ChatMenuEntry("Call history", VectorIcons.Clock) { viewModel.showChatTool(chat.id, "calls") })
     }
-    Box(Modifier.excludeModuleGestures()) { DefaultIconControl(MaterialSymbols.MoreVert,"Chat options",{open=true},quiet=true) }
-    ChatActionOverlay(open,chat,viewModel,{open=false},extras, ghostMenu = ghostMenu, quickActions = quick)
+    Box(Modifier.excludeModuleGestures()) { DefaultIconControl(MaterialSymbols.MoreVert,"Chat options",{ fromPull = false; open = true },quiet=true) }
+    ChatActionOverlay(open,chat,viewModel,{open=false},extras, ghostMenu = ghostMenu, quickActions = quick, fromPull = fromPull)
 }
 
 

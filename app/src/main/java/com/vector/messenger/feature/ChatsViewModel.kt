@@ -34,6 +34,7 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
     internal val messageStatusTransitions = MessageStatusTransitions()
     private val selectionHeaderState=MutableStateFlow<ConversationSelectionHeader?>(null)
     val selectionHeader=selectionHeaderState.asStateFlow()
+    internal val optionProgress = androidx.compose.runtime.mutableFloatStateOf(0f)
     private val menuRequests = MutableSharedFlow<Long>(extraBufferCapacity = 1)
     internal val optionRequests = menuRequests.asSharedFlow()
     internal fun requestOptions(chatId: Long) { menuRequests.tryEmit(chatId) }

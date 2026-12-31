@@ -5,7 +5,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.*
@@ -22,35 +21,25 @@ import com.vector.messenger.design.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import kotlin.math.abs
 import kotlin.math.roundToInt
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupProperties
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.text.style.TextAlign
 
-internal enum class OptionPage { Quick, All, Ghost, History, Safety }
-internal val OptionPage.showsShortcuts: Boolean
-    get() = this == OptionPage.Quick || this == OptionPage.All
-
-internal fun OptionPage.backPage(): OptionPage? = when (this) {
-    OptionPage.Quick -> null
-    OptionPage.All -> OptionPage.Quick
-    else -> OptionPage.All
-}
+internal enum class OptionPage { All, Ghost, History, Safety }
 
 internal class OptionRoute(val page: OptionPage, val show: (OptionPage) -> Unit)
 internal val LocalOptionRoute = compositionLocalOf<OptionRoute?> { null }
 
 @Composable
 internal fun OptionHeading(text: String) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 17.dp, bottom = 4.dp),
+    Row(Modifier.layoutId("heading").fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 11.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(text, Modifier.semantics { heading() }, style = MaterialTheme.typography.labelLarge,
             color = DefaultDesign.colors.secondary)
@@ -66,7 +55,7 @@ internal fun OptionBranch(name: String, hint: String, entry: ChatMenuEntry, enab
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         DesignIcon(entry.icon, null, Modifier.size(DefaultDesign.iconSize), tint = SettingsIcons.tint(entry.icon))
         Text(name, Modifier.weight(1f), color = DefaultDesign.colors.text, style = MaterialTheme.typography.bodyMedium)
-        Text(hint, Modifier.weight(1f, fill = false), color = DefaultDesign.colors.secondary,
+        Text(hint, Modifier.weight(1f), textAlign = TextAlign.End, color = DefaultDesign.colors.secondary,
             style = MaterialTheme.typography.bodySmall)
         DesignIcon(MaterialSymbols.ArrowBack, null, Modifier.size(16.dp).graphicsLayer { rotationZ = 180f },
             tint = DefaultDesign.colors.secondary)
@@ -74,55 +63,114 @@ internal fun OptionBranch(name: String, hint: String, entry: ChatMenuEntry, enab
 }
 
 @Composable
+internal fun EndOption(label: String, icon: ImageVector, destructive: Boolean, enabled: Boolean, action: () -> Unit) {
+    val tint = when {
+        !enabled -> DefaultDesign.colors.secondary
+        destructive -> MaterialTheme.colorScheme.error
+        else -> DefaultDesign.colors.text
+    }
+    Row(Modifier.fillMaxWidth().heightIn(min = DefaultDesign.minimumTarget)
+        .clickable(enabled = enabled, role = Role.Button, onClick = action)
+        .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text(label, Modifier.weight(1f), textAlign = TextAlign.End, color = tint, style = MaterialTheme.typography.bodyMedium)
+        DesignIcon(icon, null, Modifier.size(DefaultDesign.iconSize), tint = tint)
+    }
+}
+
+@Composable
 private fun ShortcutGrid(entries: List<ChatMenuEntry>, enabled: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val style = LocalAppearance.current.composer
+    Column {
         entries.chunked(2).forEach { pair ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { item -> key(item.label) {
-                    val source = remember { MutableInteractionSource() }
-                    val pressed by source.collectIsPressedAsState()
-                    Row(Modifier.weight(1f).heightIn(min = 53.dp)
-                        .defaultButtonSurface(pressed, enabled = enabled)
-                        .clickable(source, null, enabled = enabled, role = Role.Button, onClick = item.click)
-                        .padding(horizontal = 9.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally)) {
-                        DesignIcon(item.icon, null, Modifier.size(22.dp), tint = DefaultDesign.colors.text)
-                        Text(item.label, color = DefaultDesign.colors.text, style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.fillMaxWidth()) {
+                pair.forEach { item ->
+                    key(item.label) {
+                        ComposerControl(
+                            icon = item.icon, description = item.label, onClick = item.click,
+                            enabled = enabled && item !== pendingNotificationAction,
+                            label = item.label, composerButton = true, customColor = style.buttons,
+                            modifier = Modifier.weight(1f).height(48.dp)
+                        )
                     }
-                } }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
     }
 }
 
-// Travel is measured in pixels, velocity in pixels per second. A reversal disarms
-// the threshold before release. A short intentional flick can skip the long pull.
-internal fun optionCommit(travel: Float, velocity: Float, threshold: Float, armed: Boolean): Boolean {
-    if (travel <= 0f || velocity < -threshold * 12f) return false
-    return travel >= threshold * (if (armed) .72f else 1f) ||
-        (travel >= threshold * .30f && velocity >= threshold * 10f)
+internal fun closeByPull(distanceDp: Float) = distanceDp >= 70f
+
+// Observe the residual distance in the same drag that brings the reversed list to
+// its newest item. Never treat a fling or a programmatic scroll as a new pull.
+private class EndScroll : NestedScrollConnection {
+    var extra = 0f
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (source == NestedScrollSource.UserInput) extra = (-available.y).coerceAtLeast(0f)
+        return Offset.Zero
+    }
 }
 
-private class MenuTravel {
-    val settled = Animatable(0f)
-    var drag by mutableStateOf<Float?>(null)
-    var height = 0
-    var job: Job? = null
-    val fraction get() = (drag ?: settled.value).coerceIn(0f, 1f)
+// Break at actual row boundaries. A short window or large font gets fixed pages
+// rather than an inner scroll gesture competing with the menu drag.
+internal fun menuBreaks(heights: List<Int>, headings: Set<Int>, room: Int): List<Int> {
+    val pages = mutableListOf(0)
+    var used = 0
+    for (i in heights.indices) {
+        val pair = heights[i] + (if (i in headings) heights.getOrNull(i + 1) ?: 0 else 0)
+        if (used > 0 && used + pair > room) {
+            pages += i
+            used = 0
+        }
+        used += heights[i]
+    }
+    return pages
+}
 
-    fun finish(scope: CoroutineScope, goal: Float, velocity: Float, duration: Int) {
-        val from = fraction
-        job?.cancel()
-        job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            settled.snapTo(from)
-            drag = null
-            if (duration == 0) settled.snapTo(goal)
-            else {
-                val speed = 320f / duration.coerceAtLeast(1)
-                settled.animateTo(goal, spring(dampingRatio = .95f, stiffness = 320f * speed * speed),
-                    initialVelocity = velocity.coerceIn(-3.5f, 3.5f))
+@Composable
+private fun FixedOptions(
+    page: OptionPage,
+    header: @Composable () -> Unit, rows: @Composable () -> Unit,
+) {
+    val settings = LocalAppearance.current
+    var selected by remember(page) { mutableIntStateOf(0) }
+    val feedback = LocalHapticFeedback.current
+    val step: (Int) -> Unit = {
+        selected = it
+        if (settings.haptics) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    SubcomposeLayout(Modifier.fillMaxWidth()) { bounds ->
+        val loose = bounds.copy(minHeight = 0)
+        val barHeight = minOf(48.dp.roundToPx(), bounds.maxHeight / 3)
+        val limit = (bounds.maxHeight - barHeight).coerceAtLeast(1)
+        val items = subcompose("actions") {
+            Box(Modifier.fillMaxWidth()) { header() }
+            rows()
+        }
+        val labels = items.indices.filterTo(mutableSetOf()) { items[it].layoutId == "heading" }
+        val sizes = items.map { it.measure(loose.copy(maxHeight = limit)) }
+        val heights = sizes.map { it.height }
+        val starts = if (heights.sum() <= bounds.maxHeight) listOf(0) else menuBreaks(heights, labels, limit)
+        val current = selected.coerceIn(starts.indices)
+        val first = starts[current]
+        val end = starts.getOrElse(current + 1) { sizes.size }
+        val controls = if (starts.size > 1) subcompose("pager") {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ step(current - 1) }, enabled = current > 0) { Text("Previous") }
+                Text("${current + 1} / ${starts.size}", color = DefaultDesign.colors.secondary)
+                TextButton({ step(current + 1) }, enabled = current < starts.lastIndex) { Text("Next") }
             }
+        }.single().measure(loose.copy(maxHeight = barHeight)) else null
+        val height = heights.subList(first, end).sum() + (controls?.height ?: 0)
+        layout(bounds.maxWidth, height.coerceIn(bounds.minHeight, bounds.maxHeight)) {
+            var top = 0
+            for (i in first until end) {
+                sizes[i].placeRelative(0, top)
+                top += sizes[i].height
+            }
+            controls?.placeRelative(0, top)
         }
     }
 }
@@ -130,173 +178,128 @@ private class MenuTravel {
 @Composable
 internal fun GroupedOptions(
     visible: Boolean, title: String, dismiss: () -> Unit, shortcuts: List<ChatMenuEntry>,
-    busy: Boolean = false, message: String? = null,
-    content: @Composable ColumnScope.(OptionPage, (OptionPage) -> Unit) -> Unit,
+    busy: Boolean = false, message: String? = null, fromPull: Boolean = false,
+    messageProgress: MutableFloatState? = null,
+    content: @Composable (OptionPage, (OptionPage) -> Unit) -> Unit,
 ) {
     val appear = LocalAppearance.current
     val shown = remember { MutableTransitionState(false) }
     shown.targetState = visible
-    if (!shown.currentState && !shown.targetState) return
+    if (!shown.currentState && !shown.targetState && shown.isIdle) return
     val transition = updateTransition(shown, label = "Options")
-    val reveal by transition.animateFloat({
-        tween(VectorMotionSpec.duration(if (targetState) 235 else 165, appear), easing = LinearOutSlowInEasing)
-    }, label = "Menu blur") { if (it) 1f else 0f }
+    val progress = transition.animateFloat({
+        tween(VectorMotionSpec.duration(if (targetState) 190 else 145, appear), easing = FastOutSlowInEasing)
+    }, label = "Options visibility") { if (it) 1f else 0f }
     val haptic = LocalHapticFeedback.current
     val view = LocalView.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    var page by remember { mutableStateOf(OptionPage.All) }
     LaunchedEffect(visible) {
-        if (visible && appear.haptics) view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+        if (visible) {
+            page = OptionPage.All
+            keyboard?.hide()
+            if (appear.haptics && !fromPull) view.performHapticFeedback(android.view.HapticFeedbackConstants.CONTEXT_CLICK)
+        }
     }
-    val scope = rememberCoroutineScope()
-    val travel = remember { MenuTravel() }
-    var page by remember { mutableStateOf(OptionPage.Quick) }
-    val root = page.showsShortcuts
-    val scroll = rememberScrollState()
-    val duration = VectorMotionSpec.duration(320, appear)
-    val strength = VectorMotionSpec.strength(appear)
-    val tick: () -> Unit = {
-        if (appear.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-    }
-    val navigate: (OptionPage, Float, Boolean) -> Unit = { next, velocity, feedback ->
-        if (!busy && visible) {
-            if (feedback && next != page) tick()
-            travel.finish(scope, if (next == OptionPage.Quick) 0f else 1f, velocity, duration)
+    val show: (OptionPage) -> Unit = { next ->
+        if (!busy && visible && next != page) {
+            if (appear.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             page = next
         }
     }
-    val show: (OptionPage) -> Unit = { navigate(it, 0f, true) }
-    val back: () -> Unit = { if (!busy) page.backPage()?.let(show) ?: dismiss() }
-    val currentNavigate by rememberUpdatedState(navigate)
-    val currentDismiss by rememberUpdatedState(dismiss)
-    val currentTick by rememberUpdatedState(tick)
-    var downPull by remember { mutableFloatStateOf(0f) }
-    val downOffset by animateFloatAsState(downPull, if (downPull == 0f) VectorMotionSpec.settle(appear) else snap(),
-        label = "Return gesture")
-    LaunchedEffect(page) { scroll.scrollTo(0) }
-    DefaultFloatingOverlay(back, transitionProgress = reveal) {
-        // Keep input coordinates fixed even as the bottom-aligned menu grows under the finger.
-        Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding().excludeModuleGestures()
-            .pointerInput(page, busy, visible, duration) {
-                if (busy || !visible) return@pointerInput
-                val threshold = 56.dp.toPx()
+    val back: () -> Unit = {
+        if (!busy) {
+            if (page == OptionPage.All) dismiss() else show(OptionPage.All)
+        }
+    }
+    val interactive = visible
+    val motion = VectorMotionSpec.strength(appear)
+    var drag by remember { mutableFloatStateOf(0f) }
+    var swipeExit by remember { mutableStateOf(false) }
+    var tracking by remember { mutableStateOf(false) }
+    var reset by remember { mutableIntStateOf(0) }
+    val returnSpec: AnimationSpec<Float> = VectorMotionSpec.settle(appear)
+    LaunchedEffect(tracking, reset, visible) {
+        if (visible && !tracking && drag > 0f) {
+            animate(drag, 0f, animationSpec = returnSpec) { y, _ -> drag = y.coerceAtLeast(0f) }
+        }
+    }
+    LaunchedEffect(visible) {
+        if (visible) { swipeExit = false; drag = 0f }
+    }
+    val latestDismiss by rememberUpdatedState(dismiss)
+    val latestHaptics by rememberUpdatedState(appear.haptics)
+    OptionWindow(back, progress, messageProgress) {
+        Box(Modifier.fillMaxSize()
+            .pointerInput(interactive, busy) {
+                if (!interactive || busy) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(false, PointerEventPass.Initial)
-                    val canReturn = scroll.value == 0 && !scroll.isScrollInProgress
-                    val tracker = VelocityTracker()
-                    tracker.addPosition(down.uptimeMillis, down.position)
                     var claimed = false
-                    var expanding = false
-                    var folding = false
-                    var origin = 0f
-                    var armed = false
                     var ticked = false
-                    var released = false
-                    val span = travel.height.coerceAtLeast(1).toFloat()
+                    var closing = false
                     try {
                         while (true) {
-                            val p = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
-                            if (p.id != down.id || p.isConsumed) break
-                            tracker.addPosition(p.uptimeMillis, p.position)
-                            val d = p.position - down.position
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val change = event.changes.singleOrNull() ?: break
+                            if (change.id != down.id || change.isConsumed) break
+                            val delta = change.position - down.position
                             val slop = viewConfiguration.touchSlop
                             if (!claimed) {
-                                if (abs(d.x) > slop && abs(d.x) > abs(d.y)) break
-                                if (abs(d.y) <= slop) {
-                                    if (!p.pressed) break
-                                    continue
-                                }
-                                expanding = d.y < 0f
-                                if ((expanding && page != OptionPage.Quick) || (!expanding && !canReturn)) break
-                                folding = expanding || page == OptionPage.All
+                                if (!change.pressed || delta.y < -slop || abs(delta.x) > maxOf(slop, delta.y)) break
+                                if (delta.y <= slop) continue
                                 claimed = true
-                                if (folding) {
-                                    origin = travel.fraction
-                                    travel.job?.cancel()
-                                    travel.drag = origin
-                                }
+                                tracking = true
                             }
-                            p.consume()
-                            val direction = if (expanding) -1f else 1f
-                            val distance = (d.y * direction - slop).coerceAtLeast(0f)
-                            if (folding) travel.drag = (origin - direction * distance / span).coerceIn(0f, 1f)
-                            else downPull = distance.coerceAtMost(2f * threshold) * .42f
-                            armed = optionCommit(distance, 0f, threshold, armed)
-                            if (armed && !ticked) { currentTick(); ticked = true }
-                            if (!p.pressed) {
-                                val speed = tracker.calculateVelocity().y
-                                val commit = optionCommit(distance, direction * speed, threshold, armed)
-                                released = true
-                                if (commit && !ticked) currentTick()
-                                val next = when {
-                                    !commit -> page
-                                    expanding -> OptionPage.All
-                                    else -> page.backPage()
+                            val release = change.changedToUp() && event.type == PointerEventType.Release
+                            change.consume()
+                            drag = (delta.y - slop).coerceAtLeast(0f) * .78f
+                            val passed = closeByPull(delta.y / density) && delta.y > abs(delta.x)
+                            if (passed && !ticked) {
+                                if (latestHaptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                ticked = true
+                            }
+                            if (!change.pressed) {
+                                if (release && passed) {
+                                    closing = true
+                                    swipeExit = true
+                                    latestDismiss()
                                 }
-                                if (next == null) currentDismiss()
-                                else currentNavigate(next, if (folding && commit) -speed / span else 0f, false)
                                 break
                             }
                         }
                     } finally {
-                        downPull = 0f
-                        if (claimed && folding && !released) {
-                            travel.finish(scope, if (page == OptionPage.Quick) 0f else 1f, 0f, duration)
+                        if (claimed) {
+                            tracking = false
+                            if (!closing) reset++
                         }
                     }
                 }
-            }, contentAlignment = Alignment.BottomCenter) {
+            }.safeDrawingPadding().imePadding().excludeModuleGestures(),
+            contentAlignment = Alignment.BottomCenter) {
             Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, null,
-                enabled = !busy, onClickLabel = "Close menu", onClick = dismiss))
-            Column(Modifier.widthIn(max = 410.dp).fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp)
-                .graphicsLayer {
-                    alpha = reveal
-                    translationY = ((1f - reveal) * 46.dp.toPx() + downOffset) * strength
-                    scaleX = 1f - .036f * (1f - reveal) * strength
-                    scaleY = scaleX
-                    transformOrigin = TransformOrigin(.5f, 1f)
-                }.semantics {
-                    paneTitle = title
-                    if (page == OptionPage.Quick) expand { show(OptionPage.All); true }
-                    else collapse { back(); true }
-                }) {
-                if (root) {
-                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = !busy, role = Role.Button) {
-                        show(if (page == OptionPage.Quick) OptionPage.All else OptionPage.Quick)
-                    }, horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        DesignIcon(MaterialSymbols.ArrowBack, null, Modifier.size(16.dp).graphicsLayer {
-                            rotationZ = 90f - 180f * travel.fraction
-                        }, tint = DefaultDesign.colors.secondary)
-                        Text(if (page == OptionPage.Quick) "All options" else "Quick actions",
-                            color = DefaultDesign.colors.text, style = MaterialTheme.typography.labelLarge)
-                    }
-                    ShortcutGrid(shortcuts, !busy)
-                } else {
-                    MenuAction("All options", MaterialSymbols.ArrowBack, enabled = !busy, action = back)
+                enabled = !busy && visible, onClickLabel = "Close menu", onClick = dismiss))
+            Column(Modifier.graphicsLayer {
+                val t = progress.value.coerceIn(0f, 1f)
+                val travel = if (swipeExit) size.height + 24.dp.toPx() else 12.dp.toPx()
+                translationY = (drag * t + travel * (1f - t)) * motion.coerceIn(0f, 1f)
+                alpha = t
+            }.pointerInput(interactive) {
+                if (!interactive) awaitPointerEventScope {
+                    while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
                 }
-                message?.let { Text(it, Modifier.padding(12.dp), color = DefaultDesign.colors.secondary) }
-                val body = if (root) OptionPage.All else page
-                // Measure once at natural height. Only the visible portion contributes to the
-                // column's height, keeping the shortcuts and rows on exactly the same timeline.
-                Box(Modifier.weight(1f, fill = false).fillMaxWidth().clipToBounds()
-                    .then(if (page == OptionPage.Quick) Modifier.clearAndSetSemantics {} else Modifier)
-                    .layout { measurable, constraints ->
-                        val child = measurable.measure(constraints)
-                        val f = if (root) travel.fraction else 1f
-                        if (root) travel.height = child.height
-                        layout(child.width, (child.height * f).roundToInt().coerceIn(0, child.height)) {
-                            child.placeRelative(0, 0)
-                        }
-                    }.verticalScroll(scroll)) {
-                    key(body) {
-                        val entrance = remember { Animatable(if (root && page == OptionPage.Quick) 1f else 0f) }
-                        LaunchedEffect(Unit) { entrance.animateTo(1f, tween(VectorMotionSpec.duration(175, appear))) }
-                        CompositionLocalProvider(LocalOptionRoute provides OptionRoute(body, show)) {
-                            Column(Modifier.fillMaxWidth().graphicsLayer {
-                                val f = if (root) travel.fraction else 1f
-                                alpha = entrance.value * (f * 4f).coerceIn(0f, 1f)
-                                translationY = (1f - entrance.value) * 12.dp.toPx() * strength
-                            }) { content(body, show) }
-                        }
+            }.widthIn(max = 410.dp).fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp)
+                .semantics { paneTitle = title }) {
+                FixedOptions(page, header = {
+                    Column {
+                        if (page == OptionPage.All) {
+                            ShortcutGrid(shortcuts, !busy && interactive)
+                        } else MenuAction("All options", MaterialSymbols.ArrowBack, enabled = !busy, action = back)
+                        message?.let { Text(it, Modifier.padding(8.dp), color = DefaultDesign.colors.secondary) }
+                    }
+                }) {
+                    CompositionLocalProvider(LocalOptionRoute provides OptionRoute(page, show)) {
+                        content(page, show)
                     }
                 }
             }
@@ -304,76 +307,139 @@ internal fun GroupedOptions(
     }
 }
 
-// The timeline is reversed. Index zero is the newest row, and the composer covers its lower padding.
+// Pure gesture decisions use pointer timestamps, independent of animation speed and frame rate.
+internal const val OptionHoldMillis = 260L
+internal fun optionDotStage(elapsed: Long) = when {
+    elapsed < 0L -> 0
+    elapsed < 100L -> 1
+    elapsed < 200L -> 2
+    else -> 3
+}
+internal class OptionPull {
+    var since: Long? = null
+        private set
+    var cancelled = false
+        private set
+    fun move(upDp: Float, acrossDp: Float, time: Long) {
+        if (cancelled) return
+        if (upDp < -8f || abs(acrossDp) > maxOf(36f, upDp)) {
+            cancelled = true
+            since = null
+        } else if (upDp < 46f) since = null
+        else if (upDp >= 60f && since == null) since = time
+    }
+    fun ready(time: Long): Boolean = since?.let { !cancelled && time - it >= OptionHoldMillis } == true
+}
+
 @Composable
-internal fun Modifier.pullForOptions(list: LazyListState, enabled: Boolean, bottom: () -> Int, open: () -> Unit): Modifier {
+internal fun Modifier.pullForOptions(list: LazyListState, lift: MutableFloatState, enabled: Boolean, bottom: () -> Int, open: () -> Unit): Modifier {
     val settings = LocalAppearance.current
     val feedback = LocalHapticFeedback.current
     val currentOpen by rememberUpdatedState(open)
     val inset by rememberUpdatedState(bottom)
-    var progress by remember(list, enabled) { mutableFloatStateOf(0f) }
-    var holding by remember(list, enabled) { mutableStateOf(false) }
-    val hold by animateFloatAsState(if (holding) 1f else 0f,
-        if (holding) tween(410, easing = LinearEasing) else snap(), label = "Hold indicator")
-    val blur by animateFloatAsState(progress, if (progress > 0f) snap() else
-        tween(VectorMotionSpec.duration(180, settings)), label = "Pull blur")
-    if (blur > 0f) RegisterFloatingBackdrop(blur)
-    if (progress > 0f) {
-        val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
-        Popup(alignment = Alignment.BottomCenter, offset = IntOffset(0, -inset() - gap),
-            properties = PopupProperties(focusable = false, dismissOnBackPress = false,
-                dismissOnClickOutside = false)) {
-            val colors = DefaultDesign.colors
-            Row(Modifier.graphicsLayer {
-                alpha = (progress * 4f).coerceIn(0f, 1f)
-                translationY = (1f - alpha) * gap
-            }.defaultButtonSurface(false).padding(horizontal = 14.dp, vertical = 9.dp),
-                horizontalArrangement = Arrangement.spacedBy(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                Canvas(Modifier.size(18.dp)) {
-                    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx())
-                    drawCircle(colors.secondary.copy(alpha = .35f), style = stroke)
-                    drawArc(colors.accent, -90f, 360f * (if (holding) .45f + .55f * hold else progress),
-                        useCenter = false, style = stroke)
-                }
-                Text(if (holding) "Hold for options" else "Pull up for options",
-                    color = colors.text, style = MaterialTheme.typography.labelMedium)
+    var since by remember(list, enabled) { mutableStateOf<Long?>(null) }
+    var phase by remember(list, enabled) { mutableFloatStateOf(0f) }
+    var dragging by remember(list, enabled) { mutableStateOf(false) }
+    val colors = DefaultDesign.colors
+    val motion = VectorMotionSpec.strength(settings)
+    val duration = VectorMotionSpec.duration(165, settings)
+    var releaseId by remember(list, enabled) { mutableIntStateOf(0) }
+    LaunchedEffect(lift, dragging, releaseId) {
+        if (!dragging && lift.floatValue > 0f) {
+            animate(lift.floatValue, 0f, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { v, _ ->
+                lift.floatValue = v
             }
         }
     }
-    return pointerInput(list, enabled, settings.haptics) {
+    val tickEnabled by rememberUpdatedState(settings.haptics && settings.hapticStrength > 0)
+    LaunchedEffect(since, enabled) {
+        val start = since ?: return@LaunchedEffect
+        var lastDot = 0
+        do {
+            withFrameNanos { now ->
+                val elapsed = (now / 1_000_000L - start).coerceAtLeast(0L)
+                phase = (elapsed / OptionHoldMillis.toFloat()).coerceIn(0f, 1f)
+                val dot = optionDotStage(elapsed)
+                if (dot > lastDot && since == start) {
+                    lastDot = dot
+                    if (tickEnabled) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                }
+            }
+        } while (phase < 1f)
+    }
+    DisposableEffect(lift, enabled) { onDispose { lift.floatValue = 0f } }
+    val dots = Modifier.drawWithContent {
+        drawContent()
+        if (dragging) {
+            val pull = lift.floatValue
+            val done = phase >= 1f && since != null
+            for (i in 0..2) {
+                val t = ((phase * OptionHoldMillis - i * 100f) / 60f).coerceIn(0f, 1f)
+                val hop = kotlin.math.sin(t * kotlin.math.PI).toFloat() * motion
+                val point = Offset(center.x + (i - 1) * (6f + 8f * pull).dp.toPx(),
+                    size.height - inset() - (24f + 10f * hop).dp.toPx())
+                drawCircle(if (done) colors.online else colors.accent, (2.6f + hop).dp.toPx(), point,
+                    alpha = (pull * 1.6f).coerceIn(0f, 1f))
+            }
+        }
+    }
+    val edge = remember(list) { EndScroll() }
+    return then(dots).nestedScroll(edge).pointerInput(list, enabled, settings.haptics) {
         if (!enabled) return@pointerInput
-        val threshold = 52.dp.toPx()
         awaitEachGesture {
             val start = awaitFirstDown(false, PointerEventPass.Initial)
-            if (list.canScrollBackward || list.isScrollInProgress || start.position.y >= size.height - inset()) return@awaitEachGesture
+            if (start.position.y >= size.height - inset() || start.position.y <= 56.dp.toPx()) return@awaitEachGesture
+            var origin: Offset? = if (list.canScrollBackward) null else start.position
+            edge.extra = 0f
+            val gesture = OptionPull()
+            var claimed = false
             try {
                 while (true) {
-                    val change = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
-                    if (change.id != start.id || !change.pressed || change.isConsumed || list.canScrollBackward) break
-                    val d = start.position - change.position
-                    if (d.y < -viewConfiguration.touchSlop || abs(d.x) > maxOf(viewConfiguration.touchSlop, d.y * .75f)) break
-                    if (d.y <= viewConfiguration.touchSlop) { progress = 0f; continue }
-                    change.consume()
-                    progress = (d.y / threshold).coerceIn(0f, 1f) * .48f
-                    if (d.y < threshold) continue
-                    if (settings.haptics) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    holding = true
-                    val cancelled = withTimeoutOrNull(410L) {
-                        while (true) {
-                            val held = awaitPointerEvent(PointerEventPass.Initial).changes.singleOrNull() ?: break
-                            val delta = start.position - held.position
-                            if (!held.pressed || held.id != start.id || held.isConsumed ||
-                                delta.y < threshold * .8f || abs(delta.x) > delta.y * .75f || list.canScrollBackward) break
-                            held.consume()
-                        }
-                        true
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val p = event.changes.singleOrNull() ?: break
+                    if (p.id != start.id || p.isConsumed) break
+                    if (origin == null && !list.canScrollBackward) origin = p.previousPosition + Offset(0f, edge.extra)
+                    if (origin == null) {
+                        if (!p.pressed) break
+                        // Let LazyColumn finish this event before taking ownership of overflow.
+                        edge.extra = 0f
+                        awaitPointerEvent(PointerEventPass.Final)
+                        if (list.canScrollBackward) continue
+                        origin = p.position + Offset(0f, edge.extra)
                     }
-                    if (cancelled == null && !list.canScrollBackward) {
-                        currentOpen()
+                    if (list.canScrollBackward) break
+                    val delta = origin - p.position
+                    if (!claimed) {
+                        val slop = viewConfiguration.touchSlop
+                        if (!p.pressed || delta.y < -slop || abs(delta.x) > maxOf(slop, delta.y)) break
+                        if (delta.y <= slop) continue
+                        claimed = true
                     }
-                    break
+                    val up = delta.y / density
+                    gesture.move(up, delta.x / density, p.uptimeMillis)
+                    if (gesture.cancelled) { p.consume(); break }
+                    if (!p.pressed) {
+                        val release = p.changedToUp() && event.type == PointerEventType.Release
+                        p.consume()
+                        if (release && gesture.ready(p.uptimeMillis)) currentOpen()
+                        break
+                    }
+                    p.consume()
+                    dragging = true
+                    lift.floatValue = (up / 60f).coerceIn(0f, 1f)
+                    if (since != gesture.since) {
+                        phase = 0f
+                        since = gesture.since
+                    }
                 }
-            } finally { holding = false; progress = 0f }
+            } finally {
+                if (claimed) {
+                    since = null
+                    phase = 0f
+                    dragging = false
+                    releaseId++
+                }
+            }
         }
     }
 }

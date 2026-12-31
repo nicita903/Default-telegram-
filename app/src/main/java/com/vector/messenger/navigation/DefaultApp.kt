@@ -349,8 +349,13 @@ fun DefaultApp(chats: ChatsViewModel, preferences: PreferencesViewModel, search:
                     val internalBack = settingsOpen || profileOpen || nav.previousBackStackEntry != null
                     Column(if (ownCard) Modifier.statusBarsPadding() else Modifier) {
                         var titleBounds by remember(contact?.id) { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+                        val headerEffects = androidx.compose.runtime.remember { com.vector.messenger.design.BackdropEffectCache() }
+                        val headerBlur = if (conversation && com.vector.messenger.design.backdropBlurAvailable())
+                            com.vector.messenger.design.glassBlurRadius() else 0.dp
                         if (!ownCard) DefaultHeader(
                             modifier = Modifier.graphicsLayer {
+                                val radius = headerBlur.toPx()
+                                renderEffect = headerEffects.at(radius * chats.optionProgress.floatValue, radius)
                                 val flight = avatarMotion.flight
                                 if (flight != null && conversation != flight.returning) {
                                     alpha = flightPhase(flight.progress.value, 0f, .64f)

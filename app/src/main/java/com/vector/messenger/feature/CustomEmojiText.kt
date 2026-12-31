@@ -76,7 +76,7 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
     active: Boolean = true, color: Color = MaterialTheme.colorScheme.onSurface, style: TextStyle = MaterialTheme.typography.bodyLarge,
     formatted: CoreText? = null, onLink: ((ConversationLink) -> Unit)? = null,
     onLinkHitTest: (((Offset) -> ConversationLink?)?) -> Unit = {},
-    thumbnailOnly: Boolean = false,
+    thumbnailOnly: Boolean = false, measured: ((TextLayoutResult) -> Unit)? = null,
 ) {
     val media = rememberCustomEmoji(entities)
     val vm = LocalMediaViewModel.current
@@ -153,5 +153,5 @@ internal fun CustomEmojiText(text: String, entities: List<CustomEmoji>, modifier
     Text(annotated, if (hitTest) modifier.onGloballyPositioned { coordinates[0] = it } else modifier,
         color = color, style = style, inlineContent = inline, maxLines = if (thumbnailOnly) 1 else Int.MAX_VALUE,
         overflow = if (thumbnailOnly) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip,
-        onTextLayout = { if (hitTest) layout[0] = it })
+        onTextLayout = { if (hitTest) layout[0] = it; measured?.invoke(it) })
 }
