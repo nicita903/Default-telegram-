@@ -71,35 +71,37 @@ internal fun ProfileModuleHome(vm: ProfileModuleViewModel, onBack: () -> Unit, o
         }
         return
     }
-    ProfileIdentityPager(identities, selected, vm::displayProfile) { identity ->
-        LaunchedEffect(identity.key) { vm.ensureProfile(identity.key) }
-        if (identity.key.providerId == TelegramProfileIdentityAdapter.Provider) {
-            TelegramProfilePage(vm, identity, onBack, onEdit, onNew, onPost)
-        } else {
-            val bitmap = (identity.avatar as? ProfileAvatar.Memory)?.image
-            val portrait = Portrait(identity.displayName, null, null, bitmap)
-            var showPhoto by remember(identity.key) { mutableStateOf(false) }
-            ProfilePortraitLayout(portrait, back = onBack, backLabel = "Back from profile", hasPages = false,
-                header = { height, rounding ->
-                    Column(Modifier.fillMaxWidth()) {
-                        if (bitmap != null) Spacer(Modifier.fillMaxWidth().height(height)
-                            .clickable(onClickLabel = "View Signal profile photo") { showPhoto = true })
-                        ProfileCard(identity.displayName, bitmap != null, rounding,
-                            subtitle = { Text("Signal", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium) },
-                            actions = {
-                                com.vector.messenger.signal.SignalProfileEdit(identity)
-                                if (onNew != null && com.vector.messenger.signal.signalStoryComposerAvailable())
-                                    ProfileTile(VectorIcons.Plus, "Post", onNew, Modifier.fillMaxWidth(), description = "Create post")
-                            },
-                            avatar = { IdentityAvatar(identity, 60.dp) },
-                            details = { PersonalDetails(identity, null) })
-                    }
-                }, pages = {})
-            if (showPhoto && bitmap != null) androidx.compose.ui.window.Dialog({ showPhoto = false },
-                properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
-                    securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
-                Image(bitmap, "Signal profile photo", Modifier.fillMaxSize().background(Color.Black).clickable { showPhoto = false },
-                    contentScale = ContentScale.Fit)
+    ContactNameTransition(origin = null, closing = false, onClosed = {}) {
+        ProfileIdentityPager(identities, selected, vm::displayProfile) { identity ->
+            LaunchedEffect(identity.key) { vm.ensureProfile(identity.key) }
+            if (identity.key.providerId == TelegramProfileIdentityAdapter.Provider) {
+                TelegramProfilePage(vm, identity, onBack, onEdit, onNew, onPost)
+            } else {
+                val bitmap = (identity.avatar as? ProfileAvatar.Memory)?.image
+                val portrait = Portrait(identity.displayName, null, null, bitmap)
+                var showPhoto by remember(identity.key) { mutableStateOf(false) }
+                ProfilePortraitLayout(portrait, fromConversation = true, back = onBack, backLabel = "Back from profile", hasPages = false,
+                    header = { height, rounding ->
+                        Column(Modifier.fillMaxWidth()) {
+                            if (bitmap != null) Spacer(Modifier.fillMaxWidth().height(height)
+                                .clickable(onClickLabel = "View Signal profile photo") { showPhoto = true })
+                            ProfileCard(identity.displayName, bitmap != null, rounding,
+                                subtitle = { Text("Signal", color = if (bitmap != null) Color.White else DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium) },
+                                actions = {
+                                    com.vector.messenger.signal.SignalProfileEdit(identity)
+                                    if (onNew != null && com.vector.messenger.signal.signalStoryComposerAvailable())
+                                        ProfileTile(VectorIcons.Plus, "Post", onNew, Modifier.fillMaxWidth(), description = "Create post", slot = 3)
+                                },
+                                avatar = { IdentityAvatar(identity, 60.dp) },
+                                details = { PersonalDetails(identity, null) })
+                        }
+                    }, pages = {})
+                if (showPhoto && bitmap != null) androidx.compose.ui.window.Dialog({ showPhoto = false },
+                    properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false,
+                        securePolicy = androidx.compose.ui.window.SecureFlagPolicy.SecureOn)) {
+                    Image(bitmap, "Signal profile photo", Modifier.fillMaxSize().background(Color.Black).clickable { showPhoto = false },
+                        contentScale = ContentScale.Fit)
+                }
             }
         }
     }
@@ -195,21 +197,21 @@ private fun TelegramProfilePage(vm: ProfileModuleViewModel, identity: ProfileIde
     val portrait = Portrait(identity.displayName,
         com.vector.messenger.telegram.AvatarOwner(avatar?.userId ?: 0L), avatar?.photo)
     val changePhoto = avatars?.takeIf { owner != null && ProfileFieldCapability.Photo in identity.capabilities.fields }
-    ProfilePortraitLayout(portrait, back = onBack, backLabel = "Back from profile", header = { height, rounding ->
+    ProfilePortraitLayout(portrait, fromConversation = true, back = onBack, backLabel = "Back from profile", header = { height, rounding ->
         ProfileHero(portrait, height, rounding, subtitle = {
-            Text("Telegram", color = DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium)
+            Text("Telegram", color = if (portrait.hasPhoto) Color.White else DefaultDesign.colors.secondary, style = MaterialTheme.typography.labelMedium)
         }, actions = {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 if (identity.capabilities.canEdit) ProfileTile(MaterialSymbols.Edit, "Edit",
                     { vm.beginEdit(); onEdit() }, Modifier.weight(1f),
                     owner != null && state.details?.account == owner.id && !state.loading,
-                    primary = true, description = "Edit profile")
+                    description = "Edit profile")
                 if (changePhoto != null) ProfileTile(MaterialSymbols.PhotoLibrary, "Photo",
-                    changePhoto::changeOwnPhoto, Modifier.weight(1f), description = "Change profile photo")
+                    changePhoto::changeOwnPhoto, Modifier.weight(1f), description = "Change profile photo", slot = 1)
                 if (username != null && owner != null) ProfileTile(VectorIcons.Share, "Share",
-                    { shareOpen = true }, Modifier.weight(1f), description = "Share profile")
+                    { shareOpen = true }, Modifier.weight(1f), description = "Share profile", slot = 2)
                 if (onNew != null && identity.capabilities.canPublish && owner != null) ProfileTile(VectorIcons.Plus,
-                    "Post", onNew, Modifier.weight(1f), description = "Create post")
+                    "Post", onNew, Modifier.weight(1f), description = "Create post", slot = 3)
             }
         }) {
             PersonalDetails(identity, owner?.phoneNumber)
@@ -250,26 +252,54 @@ internal fun PersonalPostsGrid(identityKey: String, posts: List<TelegramPost>, s
     header: @Composable ColumnScope.() -> Unit) {
     val colors = DefaultDesign.colors
     val grid = rememberLazyGridState()
+    var filter by rememberSaveable(identityKey) { mutableIntStateOf(0) }
+    val visible = remember(posts, filter) {
+        when (filter) {
+            1 -> posts.filterNot { it.video }
+            2 -> posts.filter { it.video }
+            else -> posts
+        }
+    }
     val load by rememberUpdatedState(onMore)
-    LaunchedEffect(grid, more, loading, error, posts.size) {
-        if (!showPosts || !more || loading || error != null || posts.isEmpty()) return@LaunchedEffect
-        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.first { it >= posts.size - 3 }
+    LaunchedEffect(grid, more, loading, error, posts.size, filter, showPosts) {
+        if (!showPosts || !more || loading || error != null || visible.isEmpty()) return@LaunchedEffect
+        snapshotFlow { grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .first { it >= (visible.size - 2).coerceAtLeast(1) }
         load()
     }
     var columns by rememberSaveable(identityKey) { mutableIntStateOf(2) }
-    val zoom = if (showPosts && posts.isNotEmpty()) {
+    val zoom = if (showPosts && visible.isNotEmpty()) {
         Modifier.photoGridZoom(columns, minimum = 1) { next, _, _ -> columns = next }
     } else Modifier
     LazyVerticalGrid(GridCells.Fixed(columns), Modifier.fillMaxSize().background(profileCanvas())
         .then(zoom).testTag("personal_profile_grid"),
-        state = grid, contentPadding = PaddingValues(20.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
+        state = grid, contentPadding = PaddingValues(horizontal = 13.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (includeHeader) item(key = "identity", span = { GridItemSpan(maxLineSpan) }) { Column(content = header) }
         if (showPosts) {
             item(key = "posts_heading", span = { GridItemSpan(maxLineSpan) }) {
-                Text("POSTS", color = colors.text, style = MaterialTheme.typography.titleMedium)
+                Column(Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Posts", color = colors.text, style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.weight(1f).height(1.dp).background(colors.line))
+                        if (!loading || visible.isNotEmpty()) Text(
+                            if (more) "${visible.size}+" else visible.size.toString(),
+                            style = MaterialTheme.typography.labelMedium, color = colors.secondary)
+                    }
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        listOf("All", "Photos", "Videos").forEachIndexed { index, title ->
+                            ProfileFilter(title, filter == index) {
+                                if (filter != index) {
+                                    filter = index
+                                    grid.requestScrollToItem(0)
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            items(posts, key = { "$identityKey:${it.id}" }, contentType = { "telegram_story" }) { post ->
+            items(visible, key = { "$identityKey:${it.id}" }, contentType = { "telegram_story" }) { post ->
                 val path = thumbnailPath(post)
                 Column(Modifier.clickable(onClickLabel = "Open Telegram profile Story") { onPost(post) }) {
                     BoxWithConstraints(Modifier.aspectRatio(1f).clip(RoundedCornerShape(8.dp)).background(colors.raised)) {
@@ -285,11 +315,18 @@ internal fun PersonalPostsGrid(identityKey: String, posts: List<TelegramPost>, s
                         style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (loading || error != null || posts.isEmpty()) item(key = "story_status", span = { GridItemSpan(maxLineSpan) }) {
+            if (loading || error != null || visible.isEmpty()) item(key = "story_status", span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Text(error ?: if (loading) "Loading posts…" else "No posts yet.", color = colors.secondary,
+                    val empty = when {
+                        more -> "No matches in the loaded posts."
+                        filter == 1 -> "No photo posts yet."
+                        filter == 2 -> "No video posts yet."
+                        else -> "No posts yet."
+                    }
+                    Text(error ?: if (loading) "Loading posts…" else empty, color = colors.secondary,
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 8.dp))
                     if (error != null) DefaultAction("Retry posts", retry, compact = true)
+                    else if (!loading && more) DefaultAction("Load older posts", onMore, compact = true)
                 }
             }
         }

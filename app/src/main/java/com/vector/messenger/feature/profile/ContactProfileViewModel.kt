@@ -47,7 +47,7 @@ class ContactProfileViewModel @Inject constructor(private val repository: Contac
         owner = account.state.value.profile?.id?.takeIf { account.state.value.authenticated } ?: return
         mutable.value = ContactProfileState(chat = chat)
         refresh()
-        if (!directory) listOf(SharedCategory.Media, SharedCategory.Circles, SharedCategory.Music, SharedCategory.Files, SharedCategory.Links, SharedCategory.Voice).forEach { load(it, preview = true) }
+        if (!directory) SharedCategory.entries.filter { it != SharedCategory.All }.forEach { load(it, preview = true) }
         changes = viewModelScope.launch { repository.updates.collect { update ->
             when (update.optString("@type")) {
                 "updateDeleteMessages" -> if (!directory && update.optLong("chat_id") == chat) {

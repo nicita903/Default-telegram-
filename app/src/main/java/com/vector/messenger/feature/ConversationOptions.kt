@@ -24,16 +24,19 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
     ghostMenu: (@Composable (Boolean) -> Unit)? = null,
 ) {
     var open by remember(chat.id) { mutableStateOf(false) }
+    LaunchedEffect(chat.id, viewModel) {
+        viewModel.optionRequests.collect { if (it == chat.id) open = true }
+    }
     val messages by viewModel.messages.collectAsStateWithLifecycle()
     val quick = buildList {
-        add(ChatMenuEntry(if (chat.userId != null) "Profile" else "Info", SettingsIcons.User) {
-            if (onProfile != null) onProfile() else viewModel.showChatTool(chat.id, "info")
-        })
         add(ChatMenuEntry("Search", MaterialSymbols.Search) { viewModel.showChatTool(chat.id, "search") })
         if (messages.any { it.chatId == chat.id && it.media != null && !it.restricted })
             add(ChatMenuEntry("Media", MaterialSymbols.PhotoLibrary) { viewModel.showChatTool(chat.id, "media") })
     }
     val extras = buildList {
+        add(ChatMenuEntry(if (chat.userId != null) "Profile" else "Info", SettingsIcons.User) {
+            if (onProfile != null) onProfile() else viewModel.showChatTool(chat.id, "info")
+        })
         if (messages.any { it.chatId == chat.id && !it.isService })
             add(ChatMenuEntry("Select messages", VectorIcons.Select) { viewModel.showChatTool(chat.id, "select") })
         if (LocalPersonalization.current != null)
@@ -53,13 +56,16 @@ internal fun GhostMenuRow(
     val colors = DefaultDesign.colors
     val appearance = LocalAppearance.current
     val duration = VectorMotionSpec.duration(210, appearance)
-    var expanded by remember { mutableStateOf(false) }
+    val route = LocalOptionRoute.current
+    var inlineExpanded by remember { mutableStateOf(false) }
+    val expanded = route?.page == OptionPage.Ghost || (route == null && inlineExpanded)
     Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).testTag("ghost_quick_expand")
                 .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
                 .clickable(role = Role.Button, onClickLabel = if (expanded) "Hide settings" else "Show settings") {
-                    expanded = !expanded
+                    if (route != null) route.show(if (expanded) OptionPage.All else OptionPage.Ghost)
+                    else inlineExpanded = !inlineExpanded
                 }.padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -67,7 +73,7 @@ internal fun GhostMenuRow(
             GhostGlyph(active)
             Column(Modifier.weight(1f)) {
                 Text("Ghost Mode", color = colors.text, style = MaterialTheme.typography.titleMedium)
-                Text("This contact only", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
+                Text(if (active) "On · This contact only" else "Off · This contact only", color = colors.secondary, style = MaterialTheme.typography.bodySmall)
             }
         }
         Switch(
@@ -75,6 +81,10 @@ internal fun GhostMenuRow(
             modifier = Modifier.testTag("ghost_contact_switch").semantics { contentDescription = "Ghost Mode for this contact" },
             colors = SwitchDefaults.colors(checkedTrackColor = colors.accent, checkedThumbColor = colors.onAccent),
         )
+    }
+    if (route != null) {
+        if (expanded) quickSettings()
+        return
     }
     AnimatedVisibility(
         visible = expanded,

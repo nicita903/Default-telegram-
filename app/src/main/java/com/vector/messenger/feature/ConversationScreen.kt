@@ -447,7 +447,10 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     Box(Modifier.fillMaxSize()) {
         ConversationTimeline(listState, wallpaperKey, { composerHeight }, { composerChromeHeight }, ::entranceProgress,
             extraTop = if (pinnedPost != null) 42.dp else 0.dp, historyAlpha = { historyAlpha.value },
-            gestures = Modifier.pointerInput(chatId) {
+            gestures = Modifier.pullForOptions(listState,
+                enabled = chat != null && messages.isNotEmpty() && !recording && !selection.active &&
+                    actionsFor == null && !autoScroll.restoring && !history.initializing && history.atLatest && !history.hasNewer,
+                bottom = { composerHeight }, open = { viewModel.requestOptions(chatId) }).pointerInput(chatId) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
                     pickerDismiss++

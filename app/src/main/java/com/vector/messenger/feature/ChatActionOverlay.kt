@@ -18,6 +18,7 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
     extras: List<ChatMenuEntry> = emptyList(), preview: (@Composable () -> Unit)? = null, origin: androidx.compose.ui.geometry.Rect? = null, released: () -> Unit = {},
     quickActions: List<ChatMenuEntry> = emptyList(),
     ghostMenu: (@Composable (Boolean) -> Unit)? = null,
+    fromProfile: Boolean = false,
 ) {
     val pinLimit = LocalChatPinLimit.current
     val conversation = quickActions.isNotEmpty()
@@ -63,21 +64,96 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
             finally { working = false; confirm = null }
         }
     }
-    DefaultActionOverlay(visible, chat.title, { if (!working) dismiss() }, preview, origin, released, showTitle = !conversation) {
+    if (conversation) {
+        val d = data
+        val profileKeys = listOf("Copy profile link", "Call history")
+        val promoted = if (fromProfile) extras.filter { it.label in profileKeys } else emptyList()
+        val pin = ChatMenuEntry(if (chat.pinned) "Unpin" else "Pin", VectorIcons.Pin) {
+            if (pinLimit?.allow("t:${chat.id}", chat.pinned) != false) vm.pin(chat.id)
+            dismiss()
+        }
+        val mute = if (d != null && vm.contactLibrary != null && chat.id != d.owner)
+            ChatMenuEntry(if (d.muted) "Unmute" else "Mute",
+                if (d.muted) SettingsIcons.Bell else MaterialSymbols.NotificationsOff) { act("mute") }
+        else null
+        val primary = if (fromProfile) (quickActions + promoted).take(4) else quickActions.take(2)
+        val buttons = primary.map { entry ->
+            entry.copy(label = if (entry.label == "Copy profile link") "Copy link" else entry.label,
+                click = { dismiss(); entry.click() })
+        } + if (fromProfile) emptyList() else listOfNotNull(mute, pin)
+        val remaining = (quickActions + extras).filterNot { it in primary }
+        val status = when {
+            working -> "Working…"
+            error != null -> error
+            notice != null -> notice
+            d == null && client != null -> "Checking Telegram actions…"
+            else -> null
+        }
+        GroupedOptions(visible, chat.title, dismiss, buttons, working, status) { page, show ->
+            when (page) {
+                OptionPage.Ghost -> ghostMenu?.invoke(working)
+                OptionPage.History -> {
+                    OptionHeading("Chat history")
+                    if (d?.deletable == true) {
+                        MenuAction("Clear history", MaterialSymbols.CleaningServices, true, !working) { confirm = "clear" }
+                        MenuAction("Delete conversation", MaterialSymbols.Delete, true, !working) { confirm = "delete" }
+                    }
+                }
+                OptionPage.Safety -> {
+                    OptionHeading("Safety")
+                    if (d?.user != null) MenuAction(if (d.blocked) "Unblock" else "Block",
+                        SettingsIcons.Lock, !d.blocked, !working) {
+                        if (d.blocked) act("unblock") else confirm = "block"
+                    }
+                    if (d?.canReport == true) MenuAction("Report", VectorIcons.Report, true, !working) { confirm = "report" }
+                }
+                OptionPage.All -> {
+                    val personal = remaining.filterNot { it.label == "Chat background" }
+                    if (personal.isNotEmpty()) OptionHeading(if (fromProfile) "Profile" else "Conversation")
+                    personal.forEach { entry ->
+                        MenuAction(if (entry.label == "Profile") "View profile" else entry.label,
+                            entry.icon, enabled = !working) { dismiss(); entry.click() }
+                    }
+                    OptionHeading("Organize")
+                    if (fromProfile) {
+                        MenuAction(pin.label, pin.icon, enabled = !working, action = pin.click)
+                        if (mute != null) MenuAction(mute.label, mute.icon, enabled = !working, action = mute.click)
+                    }
+                    if (d != null) {
+                        val read = d.unread > 0 || d.marked
+                        MenuAction(if (read) "Mark as read" else "Mark as unread",
+                            if (read) MaterialSymbols.DoneAll else VectorIcons.Chat, enabled = !working) { act("read") }
+                    }
+                    MenuAction(if (chat.archived) "Unarchive" else "Archive",
+                        if (chat.archived) MaterialSymbols.Unarchive else MaterialSymbols.Archive, enabled = !working) {
+                        vm.archive(chat.id)
+                        dismiss()
+                    }
+                    remaining.filter { it.label == "Chat background" }.forEach { entry ->
+                        MenuAction(entry.label, entry.icon, enabled = !working) { dismiss(); entry.click() }
+                    }
+                    if (d?.canJoin == true) MenuAction(if (chat.kind == com.vector.core.ChatKind.Channel)
+                        "Join channel" else "Join group", VectorIcons.PersonPlus, enabled = !working && notice == null) { act("join") }
+                    if (ghostMenu != null || d?.deletable == true || d?.user != null || d?.canReport == true || d?.canLeave == true)
+                        OptionHeading("Privacy & controls")
+                    ghostMenu?.invoke(working)
+                    if (d?.deletable == true) OptionBranch("Chat history", "Clear or delete",
+                        ChatMenuEntry("Chat history", MaterialSymbols.CleaningServices) { show(OptionPage.History) }, !working)
+                    if (d != null && (d.user != null || d.canReport)) {
+                        val actions = listOfNotNull(if (d.user == null) null else if (d.blocked) "Unblock" else "Block",
+                            if (d.canReport) "Report" else null)
+                        OptionBranch("Safety", actions.joinToString(" or "),
+                            ChatMenuEntry("Safety", SettingsIcons.Lock) { show(OptionPage.Safety) }, !working)
+                    }
+                    if (d?.canLeave == true) MenuAction("Leave conversation", MaterialSymbols.ArrowBack,
+                        true, !working) { confirm = "leave" }
+                }
+                OptionPage.Quick -> Unit
+            }
+        }
+    } else if (!conversation) DefaultActionOverlay(visible, chat.title, { if (!working) dismiss() }, preview, origin, released) {
         val context = data
         val canMute = context != null && vm.contactLibrary != null && chat.id != context.owner
-        if (conversation) {
-            val buttons = quickActions.map { entry ->
-                entry.copy(click = { dismiss(); entry.click() })
-            }.toMutableList()
-            if (canMute && context != null) {
-                buttons += ChatMenuEntry(
-                    if (context.muted) "Unmute" else "Mute",
-                    if (context.muted) SettingsIcons.Bell else MaterialSymbols.NotificationsOff,
-                ) { act("mute") }
-            }
-            ConversationQuickActions(buttons, enabled = !working)
-        }
         ghostMenu?.invoke(working)
         extras.forEach { entry -> MenuAction(entry.label,entry.icon,enabled=!working) { dismiss();entry.click() } }
         MenuAction(if(chat.pinned)"Unpin" else "Pin",VectorIcons.Pin,enabled=!working) {
@@ -85,12 +161,11 @@ internal data class ChatMenuEntry(val label: String, val icon: ImageVector, val 
             dismiss()
         }
         data?.let { d ->
-            if (!conversation && canMute)
+            if (canMute)
                 MenuAction(if (d.muted) "Unmute notifications" else "Mute notifications", SettingsIcons.Bell, enabled = !working) { act("mute") }
             if (d.unread > 0 || d.marked) MenuAction("Mark as read", MaterialSymbols.DoneAll, enabled = !working) { act("read") }
             else MenuAction("Mark as unread", VectorIcons.Chat, enabled = !working) { act("unread") }
         }
-        if (conversation) ConversationDivider()
         MenuAction(if (chat.archived) "Unarchive" else "Archive",
             if (chat.archived) MaterialSymbols.Unarchive else MaterialSymbols.Archive, enabled = !working) {
             vm.archive(chat.id)

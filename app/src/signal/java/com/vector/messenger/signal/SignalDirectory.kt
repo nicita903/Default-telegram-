@@ -89,21 +89,24 @@ internal fun SignalContactProfile(entry: SignalListing, nameOrigin: Rect?, onClo
             onDispose { }
         }
         ContactNameTransition(nameOrigin, closing, onClose) {
-            val photo = signalPhoto(entry)
+            val initialPhoto = LocalProfileEntrance.current?.source?.image
+            val thumbnail = remember(entry.id) { initialPhoto }
+            val photo = signalPhoto(entry) ?: thumbnail
             val tabs = remember { listOf("Media", "Files", "Audio", "Links") }
             val pager = rememberPagerState { tabs.size }
             val scope = rememberCoroutineScope()
             ProfilePortraitLayout(Portrait(entry.title, null, null, photo),
                 Modifier.then(LocalProfileEntrance.current?.backdrop(canvas) ?: Modifier.background(canvas)).safeDrawingPadding(),
-                back = dismiss, onPullDismiss = dismiss,
+                back = dismiss, onPullDismiss = dismiss, fromConversation = true,
                 header = { height, rounding ->
                     Column {
                         if (photo != null) Spacer(Modifier.fillMaxWidth().height(height))
                         ProfileCard(entry.title, photo != null, rounding, subtitle = {
-                            Text("Signal", style = MaterialTheme.typography.labelSmall, color = DefaultDesign.colors.secondary)
+                            Text("Signal", style = MaterialTheme.typography.labelSmall,
+                                color = if (photo != null) androidx.compose.ui.graphics.Color.White else DefaultDesign.colors.secondary)
                         }, actions = {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ProfileTile(VectorIcons.Chat, "Message", if (search == null) message else dismiss, Modifier.weight(1f), primary = true)
+                                if (search == null) ProfileTile(VectorIcons.Chat, "Message", message, Modifier.weight(1f), primary = true)
                                 if (search != null) ProfileTile(MaterialSymbols.Search, "Search", search, Modifier.weight(1f))
                             }
                         }, avatar = { SignalAvatar(entry, 60) }, details = {})

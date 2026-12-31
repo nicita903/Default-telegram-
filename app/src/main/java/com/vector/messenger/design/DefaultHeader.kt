@@ -142,10 +142,10 @@ private fun CompactConversationHeader(
         }
         Row(Modifier.widthIn(min = 96.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End, content = trailing)
-        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).conversationTitleEntrance()
+        Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).conversationTitleEntrance().then(nameModifier)
             .then(if (onContact != null) Modifier.clickable(onClickLabel = "Open contact profile", onClick = onContact) else Modifier),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-            Text(title, modifier = nameModifier, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp,
+            Text(title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp,
                 lineHeight = 20.sp, fontWeight = FontWeight.Medium), color = colors.text,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             Spacer(Modifier.height(2.dp))

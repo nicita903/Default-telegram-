@@ -84,7 +84,7 @@ internal fun Modifier.photoGridZoom(columns: Int, minimum: Int, animateCells: Bo
     }
 }
 
-internal val sharedGap = 3.dp
+internal val sharedGap = 5.dp
 internal val sharedInset = 12.dp
 
 internal data class GridAnchor(val row: Int, val scrollOffset: Int)

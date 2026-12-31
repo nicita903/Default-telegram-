@@ -61,6 +61,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import com.vector.messenger.feature.composerControlSurface
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vector.core.profile.ProfilePhoto
 import com.vector.messenger.design.*
@@ -72,6 +76,9 @@ import com.vector.messenger.telegram.AvatarOwner
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+
+internal val LocalConversationCard = compositionLocalOf { false }
+private val LocalPhotoReveal = compositionLocalOf { 0f }
 
 internal data class Portrait(val name: String, val owner: AvatarOwner?, val photo: ProfilePhoto?,
                              val image: androidx.compose.ui.graphics.ImageBitmap? = null) {
@@ -129,6 +136,49 @@ private fun PortraitEdgeAction(icon: ImageVector, label: String, action: () -> U
     })
 }
 
+// Fade the effect itself during expansion. Keep the sharp portrait and text in separate layers.
+internal fun profileBandOpacity(expansion: Float, collapse: Float): Float =
+    (1f - flightPhase(expansion, 0f, .94f)) * (1f - flightPhase(collapse, 0f, .58f))
+
+@Composable
+private fun Modifier.portraitBand(expansion: Float, collapse: () -> Float): Modifier {
+    if (!backdropBlurAvailable() || expansion >= .94f) return this
+    val photo = rememberGraphicsLayer()
+    val sample = rememberGraphicsLayer()
+    val band = rememberGraphicsLayer()
+    val radius = with(LocalDensity.current) { glassBlurRadius().toPx() }
+    val amount by rememberUpdatedState(expansion)
+    return drawWithCache {
+        val w = size.width.roundToInt()
+        val h = size.height.roundToInt()
+        val strip = minOf(178.dp.roundToPx(), (h * .54f).roundToInt())
+        val margin = minOf(h - strip, (radius * 2f).roundToInt())
+        val top = (h - strip).toFloat()
+        val fade = Brush.verticalGradient(0f to Color.Transparent, .57f to Color.White,
+            1f to Color.White, endY = strip.toFloat().coerceAtLeast(1f))
+        sample.renderEffect = BlurEffect(radius, radius, TileMode.Clamp)
+        band.compositingStrategy = androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+        onDrawWithContent {
+            val strength = profileBandOpacity(amount, collapse())
+            if (strength <= 0f || strip <= 0 || w <= 0 || !drawContext.canvas.nativeCanvas.isHardwareAccelerated) {
+                drawContent()
+            } else {
+                photo.record { this@onDrawWithContent.drawContent() }
+                drawLayer(photo)
+                sample.record(size = IntSize(w, strip + margin)) {
+                    translate(top = margin - top) { drawLayer(photo) }
+                }
+                band.record(size = IntSize(w, strip)) {
+                    translate(top = -margin.toFloat()) { drawLayer(sample) }
+                    drawRect(fade, blendMode = BlendMode.DstIn)
+                }
+                band.alpha = strength
+                translate(top = top) { drawLayer(band) }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun ProfilePortraitLayout(
     portrait: Portrait, modifier: Modifier = Modifier,
@@ -150,7 +200,10 @@ internal fun ProfilePortraitLayout(
     BoxWithConstraints(modifier.then(pullGesture).fillMaxSize().clipToBounds().then(if (entrance == null) Modifier.background(canvas) else Modifier)) {
         val bar = if (fromConversation) ConversationBarHeight else 64.dp
         // Only the visible banner and the sheet's curved corners need a bitmap.
-        val banner = profileBannerHeight(maxHeight.value).dp
+        val banner = if (fromConversation) {
+            minOf(maxWidth * .74f, maxHeight * .36f, 320.dp).coerceAtLeast(144.dp)
+        } else profileBannerHeight(maxHeight.value).dp
+        val identityHeight = if (fromConversation && portrait.hasPhoto) 76.dp else 0.dp
         val expanded = if (!portrait.hasPhoto) 0.dp else banner - bar
         val density = LocalDensity.current
         val extra = if (!portrait.hasPhoto) 0f else with(density) {
@@ -164,7 +217,7 @@ internal fun ProfilePortraitLayout(
         DisposableEffect(scroll) { onDispose { onExpansion(false) } }
         val pull by remember(scroll) { derivedStateOf { (-scroll.hidden).coerceAtLeast(0f) } }
         var touching by remember { mutableStateOf(false) }
-        val settle = VectorMotionSpec.duration(240, LocalAppearance.current)
+        val settle = VectorMotionSpec.duration(205, LocalAppearance.current)
         LaunchedEffect(scroll, extra, settle) {
             snapshotFlow { touching }.collectLatest { down ->
                 if (down) return@collectLatest
@@ -184,7 +237,7 @@ internal fun ProfilePortraitLayout(
         }
         val range = with(LocalDensity.current) { expanded.toPx().coerceAtLeast(1f) }
         val progress = remember(scroll, range) { { (scroll.hidden / range).coerceIn(0f, 1f) } }
-        val titleStart = with(LocalDensity.current) { (expanded + 20.dp).toPx() }
+        val titleStart = with(LocalDensity.current) { (expanded - identityHeight + 20.dp).toPx() }
         val titleTravel = with(LocalDensity.current) { 40.dp.toPx() }
         val titleProgress = remember(scroll, titleStart, titleTravel) {
             { ((scroll.hidden - titleStart) / titleTravel).coerceIn(0f, 1f) }
@@ -216,11 +269,12 @@ internal fun ProfilePortraitLayout(
         if (portrait.hasPhoto) {
             val effects = remember { arrayOfNulls<BlurEffect>(17) }
             val fraction = if (extra == 0f) 0f else (pull / extra).coerceIn(0f, 1f)
-            Box(Modifier.fillMaxWidth().height(banner + 28.dp * (1f - fraction) + with(density) { pull.toDp() }).clipToBounds().testTag("profile_portrait").then(entrance?.portrait() ?: Modifier)) {
-                Box(Modifier.fillMaxSize().graphicsLayer {
+            Box(Modifier.fillMaxWidth().height(banner + (if (fromConversation) 88.dp else 28.dp) * (1f - fraction) + with(density) { pull.toDp() }).clipToBounds().testTag("profile_portrait").then(entrance?.portrait() ?: Modifier)) {
+                val band = if (fromConversation) Modifier.portraitBand(fraction, progress) else Modifier
+                Box(Modifier.fillMaxSize().then(band).graphicsLayer {
                     val p = progress()
                     transformOrigin = TransformOrigin(.5f, 0f)
-                    scaleX = if (motion) 1f + .04f * (1f - p) * (1f - fraction) else 1f
+                    scaleX = if (motion && !fromConversation) 1f + .04f * (1f - p) * (1f - fraction) else 1f
                     scaleY = scaleX
                     val step = if (motion) (p * effects.lastIndex).roundToInt() else 0
                     renderEffect = if (Build.VERSION.SDK_INT >= 31 && step > 0) {
@@ -235,6 +289,14 @@ internal fun ProfilePortraitLayout(
                         HistoryImage(vm, chosen.picture, chosen.session, chosen.index, banner = true)
                     }
                 }
+                if (fromConversation) {
+                    val shade = remember(canvas) { Brush.verticalGradient(
+                        0f to Color.Transparent, .38f to Color.Transparent,
+                        .61f to Color.Black.copy(alpha = .48f), .75f to Color.Black.copy(alpha = .57f),
+                        .87f to canvas.copy(alpha = .48f), 1f to canvas
+                    ) }
+                    Spacer(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - fraction }.background(shade))
+                }
             }
         }
         val trackTouch = Modifier.pointerInput(scroll) {
@@ -247,7 +309,12 @@ internal fun ProfilePortraitLayout(
             }
         }
         ContactProfileLayout(Modifier.padding(top = bar).then(entrance?.sheet(expanded) ?: Modifier).then(trackTouch), scroll,
-            hasPages = hasPages, header = { header(expanded, rounding) }, categories = categories, pages = pages)
+            hasPages = hasPages, header = {
+                val reveal = if (extra > 0f) (pull / extra).coerceIn(0f, 1f) else 0f
+                CompositionLocalProvider(LocalConversationCard provides fromConversation, LocalPhotoReveal provides reveal) {
+                    header((expanded - identityHeight).coerceAtLeast(0.dp), rounding)
+                }
+            }, categories = categories, pages = pages)
         if (extra > 0f) {
             val vertical = rememberScrollableState(scroll::consume)
             val fraction = (pull / extra).coerceIn(0f, 1f)
@@ -524,12 +591,14 @@ private fun PortraitImage(portrait: Portrait, fraction: Float) {
     val (session, big, path) = current
     LaunchedEffect(vm, session, portrait) { vm.ensure(owner, portrait.name, portrait.photo) }
     LaunchedEffect(vm, session, big) { if (big != null) vm.download(big) }
+    val entrance = LocalProfileEntrance.current
+    // The initial flow emits session 0. Never discard the header thumbnail on the
+    // first authenticated emission, or clear a usable image during a resolution upgrade.
+    val preview = remember(owner, portrait.photo?.fileId) { entrance?.source?.image }
     key(session, owner, portrait.photo?.fileId) {
         val image by produceState<DecodedMediaImage?>(null, path) {
-            value = path?.let { MediaImages.load(it, 1280, session) }
+            if (path != null) MediaImages.load(path, 1280, session)?.let { value = it }
         }
-        val entrance = LocalProfileEntrance.current
-        val preview = remember { entrance?.source?.image }
         val loaded = image
         val previewFade = animateFloatAsState(if (loaded == null) 1f else 0f,
             VectorMotionSpec.transition(LocalAppearance.current), label = "Profile photo resolution")
@@ -541,8 +610,8 @@ private fun PortraitImage(portrait: Portrait, fraction: Float) {
         val showingPreview by remember(previewFade) { derivedStateOf { previewFade.value > 0f } }
         if (preview != null && (showingPreview || entrance != null)) {
             Image(preview, null, Modifier.fillMaxSize().graphicsLayer {
-                alpha = maxOf(previewFade.value, 1f - (entrance?.progress?.invoke() ?: 1f) * 1.5f)
-            }, contentScale = ContentScale.Crop)
+                alpha = maxOf(previewFade.value, 1f - flightPhase(entrance?.progress?.invoke() ?: 1f, .66f, 1f))
+            }, alignment = BiasAlignment(0f, -.34f * (1f - fraction)), contentScale = ContentScale.Crop)
         } else if (loaded == null) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 ChatAvatar(portrait.name, 112.dp, owner.id)
@@ -572,6 +641,35 @@ internal fun ProfileHero(portrait: Portrait, height: Dp, rounding: () -> Float, 
 @Composable
 internal fun ProfileCard(name: String, hasBanner: Boolean, rounding: () -> Float, subtitle: @Composable () -> Unit,
     actions: @Composable () -> Unit, avatar: @Composable () -> Unit, details: @Composable ColumnScope.() -> Unit) {
+    if (LocalConversationCard.current) {
+        val colors = DefaultDesign.colors
+        val entrance = LocalProfileEntrance.current
+        val reveal = LocalPhotoReveal.current
+        Column(Modifier.fillMaxWidth().testTag("profile_card")) {
+            Row(Modifier.fillMaxWidth().graphicsLayer { alpha = 1f - flightPhase(reveal, .3f, .9f) }
+                .heightIn(min = if (hasBanner) 76.dp else 92.dp)
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically) {
+                if (!hasBanner) Box(entrance?.initialsTarget() ?: Modifier) { avatar() }
+                Column(LocalProfileNameModifier.current, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(name, color = if (hasBanner) Color.White else colors.text,
+                        style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp,
+                            lineHeight = 32.sp, fontWeight = FontWeight.SemiBold),
+                        textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Box(Modifier.heightIn(min = 20.dp), contentAlignment = Alignment.Center) { subtitle() }
+                }
+            }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 13.dp)
+                .padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                actions()
+                Column(Modifier.fillMaxWidth().then(entrance?.rise() ?: Modifier)
+                    .clip(RoundedCornerShape(20.dp)).background(colors.line),
+                    verticalArrangement = Arrangement.spacedBy(1.dp), content = details)
+            }
+        }
+        return
+    }
     Column {
         val colors = DefaultDesign.colors
         Column(Modifier.fillMaxWidth().testTag("profile_card")
@@ -603,7 +701,7 @@ internal fun ProfileCard(name: String, hasBanner: Boolean, rounding: () -> Float
 
 @Composable
 internal fun ProfileTile(icon: ImageVector, label: String, click: () -> Unit, modifier: Modifier,
-    enabled: Boolean = true, primary: Boolean = false, description: String = label) {
+    enabled: Boolean = true, primary: Boolean = false, description: String = label, slot: Int = 0) {
     val colors = DefaultDesign.colors
     val settings = LocalAppearance.current
     val interaction = remember { MutableInteractionSource() }
@@ -611,11 +709,22 @@ internal fun ProfileTile(icon: ImageVector, label: String, click: () -> Unit, mo
     val scale = animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.96f, settings) else 1f,
         VectorMotionSpec.press(pressed, settings), label = "Profile tile press")
     val foreground = if (primary) colors.onAccent else colors.text
-    Column(modifier.heightIn(min = 70.dp).graphicsLayer {
+    val inChat = LocalConversationCard.current
+    val shape = RoundedCornerShape(if (inChat) 22.dp else 18.dp)
+    val fill = when {
+        primary -> colors.accent
+        inChat -> composerControlSurface()
+        else -> colors.raised
+    }
+    val entrance = LocalProfileEntrance.current
+    Column(modifier.then(entrance?.action(slot) ?: Modifier).heightIn(min = if (inChat) 68.dp else 70.dp).graphicsLayer {
         scaleX = scale.value
         scaleY = scale.value
         alpha = if (enabled) 1f else .5f
-    }.clip(RoundedCornerShape(18.dp)).background(if (primary) colors.accent else colors.raised)
+    }.clip(shape).background(fill)
+        .then(if (inChat) Modifier.background(Brush.verticalGradient(listOf(
+            colors.accent.copy(alpha = .11f), colors.accent.copy(alpha = .035f))))
+            .border(1.dp, colors.text.copy(alpha = .09f), shape) else Modifier)
         .semantics { contentDescription = description }
         .clickable(interactionSource = interaction, indication = LocalIndication.current, enabled = enabled,
             role = Role.Button, onClick = click).padding(vertical = 9.dp),
