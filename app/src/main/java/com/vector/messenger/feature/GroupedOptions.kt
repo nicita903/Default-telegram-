@@ -22,12 +22,7 @@ import com.vector.messenger.navigation.gesture.excludeModuleGestures
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Velocity
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -35,7 +30,6 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.text.style.TextAlign
 
 internal enum class OptionPage { All, Ghost, History, Safety }
@@ -314,8 +308,7 @@ internal fun GroupedOptions(
 }
 
 // Only travel beyond the newest message counts. Time spent holding has no effect.
-internal const val KeyboardPullDp = 60f
-internal class KeyboardPull {
+internal class KeyboardPull(private val travel: Float) {
     var cancelled = false
         private set
     var stage = 0
@@ -328,10 +321,11 @@ internal class KeyboardPull {
             stage = 0
             return false
         }
+        val progress = upDp / travel
         stage = when {
-            upDp >= KeyboardPullDp -> 3
-            upDp >= 40f -> 2
-            upDp >= 20f -> 1
+            progress >= .50f -> 3
+            progress >= .32f -> 2
+            progress >= .15f -> 1
             else -> 0
         }
         if (stage <= highest) return false
@@ -395,81 +389,27 @@ internal fun Modifier.hideKeyboardInHistory(list: LazyListState, chat: Long, hid
     return nestedScroll(connection)
 }
 
-internal fun remainingLift(initial: Float, growth: Float, travel: Float): Float =
-    if (travel <= 0f) 0f else (initial - growth.coerceAtLeast(0f) / travel).coerceIn(0f, initial)
-
 @Composable
-internal fun Modifier.pullForKeyboard(list: LazyListState, lift: MutableFloatState, enabled: Boolean, bottom: () -> Int, open: () -> Unit): Modifier {
+internal fun Modifier.pullForKeyboard(list: LazyListState, swipe: KeyboardSwipe, enabled: Boolean, bottom: () -> Int): Modifier {
     val settings = LocalAppearance.current
+    val view = LocalView.current
     val feedback = LocalHapticFeedback.current
-    val currentOpen by rememberUpdatedState(open)
     val inset by rememberUpdatedState(bottom)
-    var dragging by remember(list, enabled) { mutableStateOf(false) }
-    val colors = DefaultDesign.colors
-    val motion = VectorMotionSpec.strength(settings)
-    val duration = VectorMotionSpec.duration(165, settings)
-    var releaseId by remember(list, enabled) { mutableIntStateOf(0) }
-    var handoff by remember(lift) { mutableIntStateOf(-1) }
-    val travel = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.toPx() * motion }
-    LaunchedEffect(lift, dragging, releaseId) {
-        if (!dragging && lift.floatValue > 0f) {
-            if (handoff >= 0) {
-                // The growing dock replaces the upward drag pixel for pixel.
-                // Fall back to a normal reset if a hardware keyboard suppresses the IME.
-                val initial = lift.floatValue
-                val baseline = handoff
-                withTimeoutOrNull(850L) {
-                    snapshotFlow { inset() }.first { height ->
-                        lift.floatValue = minOf(lift.floatValue, remainingLift(initial, (height - baseline).toFloat(), travel))
-                        lift.floatValue <= 0f
-                    }
-                }
-                handoff = -1
-            }
-            if (lift.floatValue <= 0f) return@LaunchedEffect
-            animate(lift.floatValue, 0f, animationSpec = tween(duration, easing = FastOutSlowInEasing)) { v, _ ->
-                lift.floatValue = v
-            }
-        }
-    }
     val tickEnabled by rememberUpdatedState(settings.haptics && settings.hapticStrength > 0)
-    DisposableEffect(lift) { onDispose { lift.floatValue = 0f } }
-    val keyboardCue = Modifier.drawWithContent {
-        drawContent()
-        if (dragging) {
-            val pull = lift.floatValue
-            val opacity = (pull * 3f).coerceIn(0f, 1f)
-            val left = center.x - 18.dp.toPx()
-            val top = size.height - inset() - (28f + 17f * pull * motion).dp.toPx()
-            val accent = colors.accent
-            val outline = if (pull >= 1f) accent else colors.secondary
-            drawRoundRect(colors.panel, Offset(left, top), Size(36.dp.toPx(), 24.dp.toPx()),
-                CornerRadius(6.dp.toPx()), alpha = opacity * .94f)
-            drawRoundRect(outline, Offset(left, top), Size(36.dp.toPx(), 24.dp.toPx()),
-                CornerRadius(6.dp.toPx()), alpha = opacity, style = Stroke(1.5.dp.toPx()))
-            for (row in 0..2) {
-                val progress = (pull * 3f - row).coerceIn(0f, 1f)
-                val ink = androidx.compose.ui.graphics.lerp(colors.secondary, accent, progress)
-                val count = when (row) { 0 -> 6; 1 -> 5; else -> 1 }
-                val width = if (row == 2) 16f else 3f
-                for (key in 0 until count) {
-                    val x = center.x + ((key - (count - 1) / 2f) * 5f - width / 2f).dp.toPx()
-                    val y = top + (5 + row * 6).dp.toPx()
-                    drawRoundRect(ink, Offset(x, y), Size(width.dp.toPx(), 3.dp.toPx()),
-                        CornerRadius(1.dp.toPx()), alpha = opacity * (.35f + .65f * progress))
-                }
-            }
-        }
-    }
+    val animate = VectorMotionSpec.strength(settings) > 0f
+    val duration = VectorMotionSpec.duration(165, settings)
+    val fallback = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .38f).coerceIn(190f, 320f)
     val edge = remember(list) { EndScroll() }
-    return then(keyboardCue).nestedScroll(edge).pointerInput(list, enabled, settings.haptics) {
+    return nestedScroll(edge).pointerInput(list, swipe, enabled, animate, fallback, duration) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
             val start = awaitFirstDown(false, PointerEventPass.Initial)
             if (start.position.y >= size.height - inset() || start.position.y <= 56.dp.toPx()) return@awaitEachGesture
             var origin: Offset? = if (list.canScrollBackward) null else start.position
             edge.extra = 0f
-            val gesture = KeyboardPull()
+            val travel = if (swipe.heightPx > 0) swipe.heightPx / density else fallback
+            val gesture = KeyboardPull(travel)
+            var commit = false
             var claimed = false
             try {
                 while (true) {
@@ -492,7 +432,7 @@ internal fun Modifier.pullForKeyboard(list: LazyListState, lift: MutableFloatSta
                         if ((!p.pressed && delta.y <= slop) || delta.y < -slop || abs(delta.x) > maxOf(slop, delta.y)) break
                         if (delta.y <= slop) continue
                         claimed = true
-                        handoff = -1
+                        swipe.begin(view, animate)
                     }
                     val up = delta.y / density
                     val crossed = gesture.move(up, delta.x / density)
@@ -503,21 +443,14 @@ internal fun Modifier.pullForKeyboard(list: LazyListState, lift: MutableFloatSta
                     if (!p.pressed) {
                         val release = p.changedToUp() && event.type == PointerEventType.Release
                         p.consume()
-                        if (gesture.shouldOpen(release)) {
-                            handoff = inset()
-                            currentOpen()
-                        }
+                        commit = gesture.shouldOpen(release)
                         break
                     }
                     p.consume()
-                    dragging = true
-                    lift.floatValue = (up / KeyboardPullDp).coerceIn(0f, 1f)
+                    swipe.move(up / travel)
                 }
             } finally {
-                if (claimed) {
-                    dragging = false
-                    releaseId++
-                }
+                if (claimed) swipe.end(commit, duration)
             }
         }
     }

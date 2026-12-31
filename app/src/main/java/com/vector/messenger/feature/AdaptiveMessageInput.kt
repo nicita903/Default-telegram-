@@ -133,7 +133,7 @@ fun AdaptiveMessageInput(
     textOnly: Boolean = false,
     allowFiles: Boolean = !textOnly,
     attachmentDock: AttachmentDock? = null,
-    swipeKeyboard: MutableState<(() -> Unit)?>? = null,
+    swipeKeyboard: KeyboardSwipe? = null,
     attachmentTray: (@Composable () -> Unit)? = null,
 ) {
     val video = if (textOnly) null else com.vector.messenger.feature.video.LocalVideoNotes.current
@@ -142,6 +142,8 @@ fun AdaptiveMessageInput(
     val colors = DefaultDesign.colors
     val sendScope = rememberCoroutineScope()
     val adding = attachmentDock != null
+    var afterAdd by rememberSaveable(chatId, session) { mutableStateOf(AddReturn.None) }
+    var addWasVisible by rememberSaveable(chatId, session) { mutableStateOf(false) }
     val addProgress by animateFloatAsState(if (adding) 1f else 0f,
         tween(VectorMotionSpec.duration(265, settings), easing = FastOutSlowInEasing), label = "Attachment slots")
     val order = settings.composer.messageOrder
@@ -170,7 +172,7 @@ fun AdaptiveMessageInput(
     var keyboardRequest by remember(chatId, session) { mutableIntStateOf(0) }
     var wasImeVisible by remember(chatId, session) { mutableStateOf(false) }
     LaunchedEffect(imeVisible) {
-        if (wasImeVisible && !imeVisible && settings.composer.style == ComposerStyle.Message) { editingRequested = false; focusManager.clearFocus(force = true) }
+        if (wasImeVisible && !imeVisible && swipeKeyboard?.tracking != true && settings.composer.style == ComposerStyle.Message) { editingRequested = false; focusManager.clearFocus(force = true) }
         wasImeVisible = imeVisible
     }
     LaunchedEffect(keyboardRequest) {
@@ -202,15 +204,50 @@ fun AdaptiveMessageInput(
             if (active && !emojiOpen && !libraryOpen) keyboardRequest++
         } else keyboardRequest++
     }
-    // Publish the same action as the keyboard key only while this composer can accept a swipe.
+    // Wait for the attachment tray to leave before reclaiming input focus.
+    LaunchedEffect(adding, addProgress == 0f, active, recording, busy, enabled) {
+        if (!active || recording) {
+            afterAdd = AddReturn.None
+            addWasVisible = false
+        } else if (adding) {
+            addWasVisible = true
+        } else if (addWasVisible && addProgress == 0f && !busy && enabled) {
+            addWasVisible = false
+            val destination = afterAdd
+            afterAdd = AddReturn.None
+            when (destination) {
+                AddReturn.Keyboard -> openKeyboard()
+                AddReturn.Emoji -> openEmoji()
+                AddReturn.None -> Unit
+            }
+        }
+    }
+    val controllingIme = swipeKeyboard?.tracking == true && swipeKeyboard.interactive
     if (swipeKeyboard != null) {
-        val available = active && enabled && !busy && !recording && !adding && !imeVisible &&
-            !keyboardHandoff && !libraryOpen && !emojiOpen
+        val view = androidx.compose.ui.platform.LocalView.current
+        val tracking = swipeKeyboard.tracking
+        val available = active && enabled && !busy && !recording && !adding && addProgress == 0f &&
+            (!imeVisible || tracking) && !keyboardHandoff && !libraryOpen && !emojiOpen
         val latestOpen by rememberUpdatedState<() -> Unit> { openKeyboard() }
-        DisposableEffect(swipeKeyboard, available) {
-            val action: () -> Unit = { latestOpen() }
-            if (available) swipeKeyboard.value = action
-            onDispose { if (swipeKeyboard.value === action) swipeKeyboard.value = null }
+        DisposableEffect(swipeKeyboard) {
+            swipeKeyboard.open = { latestOpen() }
+            swipeKeyboard.cancelFocus = {
+                keyboard?.hide()
+                focusManager.clearFocus(force = true)
+                editingRequested = false
+            }
+            onDispose { swipeKeyboard.dispose() }
+        }
+        SideEffect { swipeKeyboard.available = available }
+        LaunchedEffect(swipeKeyboard, controllingIme) {
+            if (controllingIme) {
+                editingRequested = true
+                withFrameNanos { }
+                if (swipeKeyboard.tracking && view.hasWindowFocus()) {
+                    focus.requestFocus()
+                    swipeKeyboard.acquire(view)
+                }
+            }
         }
     }
     fun openLibrary(tab: Int) {
@@ -370,6 +407,8 @@ fun AdaptiveMessageInput(
                     }, content = {
                 // The editor and actions retain their composition identities throughout the morph.
                 BasicTextField(value, { onValueChange(reconcileEmojiEdit(value, it)) },
+                    keyboardOptions = if (controllingIme) androidx.compose.foundation.text.KeyboardOptions(showKeyboardOnFocus = false)
+                        else androidx.compose.foundation.text.KeyboardOptions.Default,
                     modifier = Modifier.then(if (messageStyle) Modifier.clip(draftShape)
                         .background(draftFill)
                         .padding(horizontal = if (value.text.isEmpty()) 0.dp else MessageBubbleMetrics.horizontalPadding) else Modifier)
@@ -392,7 +431,12 @@ fun AdaptiveMessageInput(
                             CustomEmojiEditorOverlays(value, editorLayout, emojiMedia)
                         }
                     })
-                if (!allowFiles) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", { dismissAll(); focusManager.clearFocus(force = true); onAttach() },
+                if (!allowFiles) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", {
+                    afterAdd = panelBeforeAdd(emojiOpen, imeVisible, keyboardHandoff)
+                    dismissAll()
+                    focusManager.clearFocus(force = true)
+                    onAttach()
+                },
                     attachmentKey = attachmentKey(ComposerPart.Attachment), animateIcon = true,
                     composerButton = true, enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.attachmentColor ?: settings.composer.buttons, inset = { ComposerInset * (1f - morph.value) })
                 if (textOnly) Spacer(Modifier.size(0.dp)) else ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,
@@ -474,8 +518,34 @@ fun AdaptiveMessageInput(
     if (!textOnly) ComposerEmojiDock(emojiOpen, emojiFromIme, keyboardHandoff, libraryOpen && returnToEmoji, { keyboardHandoff = false },
         onTab = { if (it == 0) openEmoji() else openLibrary(it) }, chatId = chatId,
         onInsert = { emoji, id -> if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id)) },
+        mirrored = hand.mirrored,
+        canErase = enabled && !busy && !recording && value.selection.max > 0,
+        onErase = {
+            val draft = latestValue
+            if (enabled && !busy && !recording && draft.selection.max > 0) {
+                updateValue(eraseComposerCharacter(draft))
+            }
+        },
         onBounds = { compactBounds = it })
     }
+}
+
+internal enum class AddReturn { None, Keyboard, Emoji }
+
+internal fun panelBeforeAdd(emoji: Boolean, ime: Boolean, handoff: Boolean) = when {
+    emoji -> AddReturn.Emoji
+    ime || handoff -> AddReturn.Keyboard
+    else -> AddReturn.None
+}
+
+internal fun eraseComposerCharacter(value: TextFieldValue): TextFieldValue {
+    val end = value.selection.max
+    if (end == 0) return value
+    val start = if (!value.selection.collapsed) value.selection.min else {
+        android.icu.text.BreakIterator.getCharacterInstance().apply { setText(value.text) }
+            .preceding(end).coerceAtLeast(0)
+    }
+    return insertEmoji(value.copy(selection = androidx.compose.ui.text.TextRange(start, end)), "")
 }
 
 @Composable

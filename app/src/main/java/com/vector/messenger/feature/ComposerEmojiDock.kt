@@ -1,21 +1,13 @@
 package com.vector.messenger.feature
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Rect
@@ -24,11 +16,8 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.vector.messenger.design.*
 import com.vector.messenger.navigation.gesture.excludeModuleGestures
@@ -41,7 +30,8 @@ import kotlin.math.roundToInt
 @Composable
 internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replacingEmoji: Boolean, behindLibrary: Boolean,
     onKeyboardReady: () -> Unit, onTab: (Int) -> Unit,
-    chatId: Long, onInsert: (String, Long) -> Unit, onBounds: (Rect) -> Unit = {}) {
+    chatId: Long, onInsert: (String, Long) -> Unit,
+    mirrored: Boolean = false, canErase: Boolean = false, onErase: () -> Unit = {}, onBounds: (Rect) -> Unit = {}) {
     val density = LocalDensity.current
     val configuration = LocalConfiguration.current
     val settings = LocalAppearance.current
@@ -95,9 +85,20 @@ internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replac
                         ConversationEmojiPicker(compact = true) { emoji -> if (open && ime <= navigation) onInsert(emoji, 0) }
                     }
                 }
-                Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 2.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EmojiLibraryButton("Stickers", Modifier.weight(1f)) { if (open && ime <= navigation) onTab(1) }
-                    EmojiLibraryButton("GIFs", Modifier.weight(1f)) { if (open && ime <= navigation) onTab(2) }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp)) {
+                    val readyForTap = open && ime <= navigation
+                    @Composable fun EraseKey() {
+                        ComposerControl(EmojiBackspace, "Backspace", onErase, readyForTap && canErase,
+                            composerButton = true, customColor = settings.composer.buttons, modifier = Modifier.size(48.dp))
+                    }
+                    if (mirrored) EraseKey()
+                    ComposerControl(VectorIcons.Emoji, "Stickers", { onTab(1) }, readyForTap,
+                        label = "Stickers", composerButton = true, customColor = settings.composer.buttons,
+                        modifier = Modifier.weight(1f).height(48.dp))
+                    ComposerControl(VectorIcons.VideoCamera, "GIFs", { onTab(2) }, readyForTap,
+                        label = "GIFs", composerButton = true, customColor = settings.composer.buttons,
+                        modifier = Modifier.weight(1f).height(48.dp))
+                    if (!mirrored) EraseKey()
                 }
             }
             }
@@ -105,21 +106,16 @@ internal fun ComposerEmojiDock(open: Boolean, replacingKeyboard: Boolean, replac
     }
 }
 
-@Composable private fun EmojiLibraryButton(label: String, modifier: Modifier, onClick: () -> Unit) {
-    val colors = DefaultDesign.colors
-    val settings = LocalAppearance.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val haptic = LocalHapticFeedback.current
-    val scale by animateFloatAsState(if (pressed) VectorMotionSpec.pressScale(.98f, settings) else 1f, VectorMotionSpec.transition(settings), label = "Media button press")
-    val fill by animateColorAsState(if (pressed) colors.raised else colors.raised.copy(alpha = .62f), VectorMotionSpec.transition(settings), label = "Media button tone")
-    Box(modifier.heightIn(min = 48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(RoundedCornerShape(14.dp)).background(fill)
-        .clickable(interactionSource = interaction, indication = null, role = Role.Button) {
-            if (settings.haptics) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            onClick()
-        }.padding(horizontal = 12.dp, vertical = 10.dp), contentAlignment = Alignment.Center) {
-        Text(label, style = MaterialTheme.typography.labelLarge, color = colors.text)
-    }
+private val EmojiBackspace by lazy {
+    androidx.compose.ui.graphics.vector.ImageVector.Builder(
+        name = "EmojiBackspace", defaultWidth = 24.dp, defaultHeight = 24.dp,
+        viewportWidth = 24f, viewportHeight = 24f, autoMirror = true
+    ).apply {
+        addPath(pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString(
+            "M9 4 H20 Q22 4 22 6 V18 Q22 20 20 20 H9 Q8 20 7 19 L2 12 L7 5 Q8 4 9 4 Z M11 9 L17 15 M17 9 L11 15"
+        ).toNodes(), stroke = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
+            strokeLineWidth = 1.8f)
+    }.build()
 }
 
 /** Compact search uses a focused dialog so an IME never covers a second visible emoji panel. */

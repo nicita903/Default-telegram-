@@ -444,16 +444,15 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             }
         }
     }
-    val swipeKeyboard = remember(chatId, status.session) { mutableStateOf<(() -> Unit)?>(null) }
-    val keyboardLift = remember(chatId, status.session) { mutableFloatStateOf(0f) }
+    val swipeKeyboard = remember(chatId, status.session) { KeyboardSwipe() }
     val optionProgress = viewModel.optionProgress
-    Box(Modifier.fillMaxSize().pullForKeyboard(listState, keyboardLift,
-                enabled = swipeKeyboard.value != null && canCompose && !galleryOpen && !busy && !recording && !selection.active &&
+    Box(Modifier.fillMaxSize().pullForKeyboard(listState, swipeKeyboard,
+                enabled = swipeKeyboard.available && canCompose && !galleryOpen && !busy && !recording && !selection.active &&
                     actionsFor == null && mediaSelection == null && liftedMessage == null && !autoScroll.restoring && !history.initializing && history.atLatest && !history.hasNewer,
-                bottom = { composerHeight }, open = { swipeKeyboard.value?.invoke() })) {
+                bottom = { composerHeight })) {
         ConversationTimeline(listState, wallpaperKey, { composerHeight }, { composerChromeHeight }, ::entranceProgress,
             extraTop = if (pinnedPost != null) 42.dp else 0.dp, historyAlpha = { historyAlpha.value },
-            keyboardLift = { keyboardLift.floatValue }, optionProgress = { optionProgress.floatValue },
+            optionProgress = { optionProgress.floatValue },
             gestures = Modifier.hideKeyboardInHistory(listState, chatId) { attachmentKeyboard?.hide() }.pointerInput(chatId) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -1166,7 +1165,7 @@ internal fun ConversationTimeline(
     wallpaperKey: String?, composerHeight: () -> Int, chromeHeight: () -> Int,
     entranceProgress: () -> Float, extraTop: androidx.compose.ui.unit.Dp = 0.dp,
     historyAlpha: () -> Float = { 1f }, gestures: Modifier = Modifier,
-    keyboardLift: () -> Float = { 0f }, optionProgress: () -> Float = { 0f },
+    optionProgress: () -> Float = { 0f },
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val appearance = LocalAppearance.current
@@ -1199,14 +1198,16 @@ internal fun ConversationTimeline(
     })
         Box(Modifier.fillMaxSize().designCanvas(colors.canvas).then(gestures)) {
         val effects = remember { BackdropEffectCache() }
-        val maxBlur = if (!useLightweightEffects() && backdropBlurAvailable()) with(density) { glassBlurRadius().toPx() } else 0f
+        // A slow frame can lower the blur budget, but must never expose sharp messages behind the menu.
+        val radius = glassBlurRadius()
+        val blur = if (useLightweightEffects()) minOf(radius, 8.dp) else radius
+        val maxBlur = if (backdropBlurAvailable()) with(density) { blur.toPx() } else 0f
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer {
             val reveal = flightPhase(entranceProgress(), .04f, .86f)
             alpha = historyAlpha() * reveal
-            val lift = keyboardLift()
             val shade = optionProgress()
             renderEffect = effects.at(maxBlur * shade, maxBlur)
-            translationY = (13f * (1f - reveal) - lift * 64f).dp.toPx() * entranceStrength
+            translationY = 13.dp.toPx() * (1f - reveal) * entranceStrength
         }.conversationMessageDissolve().testTag("message_list"),
             contentPadding = chatPadding, content = content)
         }
