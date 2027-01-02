@@ -55,6 +55,7 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
     }
     val canExport = item.exportAllowed && (loadActions == null || actions?.canExport == true)
     val gallery = item.media.kind in listOf(MediaKind.Photo, MediaKind.Video)
+    val galleryItems = remember(items) { items.filter { it.media.kind == MediaKind.Photo || it.media.kind == MediaKind.Video } }
     val readyToView = file?.let { it.complete && it.path != null } == true ||
         item.media.kind == MediaKind.Photo && item.media.thumbnail?.id?.let { state.files[it]?.path } != null
     LaunchedEffect(currentId, state.session, readyToView) {
@@ -73,23 +74,27 @@ fun MediaViewer(items: List<MediaItem>, initialId: Long, viewModel: MediaViewMod
         // Opening is an explicit request. Large animations never auto-download inline.
         viewModel.download(item)
         // Prefetch adjacent small previews only; full-resolution files remain explicit requests.
-        if (item.media.kind == MediaKind.Photo) listOfNotNull(adjacentMedia(items, currentId, -1), adjacentMedia(items, currentId, 1)).forEach { adjacent ->
+        if (gallery) listOfNotNull(adjacentMedia(galleryItems, currentId, -1), adjacentMedia(galleryItems, currentId, 1)).forEach { adjacent ->
             adjacent.media.thumbnail?.let { thumbnail -> viewModel.preview(adjacent.copy(media = adjacent.media.copy(file = thumbnail, thumbnail = null))) }
         }
     }
     MediaViewerWindow(onClose, com.vector.messenger.feature.capturePolicy(!canExport)) {
+            if (gallery) {
+                GalleryViewer(galleryItems, item, viewModel, actions, canExport, failed,
+                    select = { currentId = it }, onClose = onClose)
+                return@MediaViewerWindow
+            }
             key(state.session, item.messageId, item.media.file.id) {
                 Box(Modifier.fillMaxSize().graphicsLayer {alpha=pageAlpha.value}) {
                 when (item.media.kind) {
                     MediaKind.Sticker, MediaKind.AnimatedEmoji -> Box(Modifier.fillMaxSize().padding(48.dp), contentAlignment = Alignment.Center) {
                         ExpressionMedia(item, viewModel, Modifier.fillMaxWidth().aspectRatio(1f), explicit = true)
                     }
-                    MediaKind.Photo -> ZoomPhoto(item, file, item.media.thumbnail?.let { state.files[it.id] }, state.session,
-                        onTap = { controls = !controls }, onClose = onClose, onNavigate = ::navigate, showControls = controls)
+                    MediaKind.Photo, MediaKind.Video -> Unit // Handled by GalleryViewer above.
                     MediaKind.VideoNote -> Box(Modifier.align(Alignment.Center).padding(24.dp)) {
                         com.vector.messenger.feature.video.VideoNoteMessage(item, viewModel, true, false, null, false, {}, {}, {}, {})
                     }
-                    MediaKind.Video, MediaKind.Animation -> {
+                    MediaKind.Animation -> {
                         val path = file?.path
                         if (path != null && file.complete) {
                             if (item.media.mime == "image/gif") GifMedia(path)
@@ -191,12 +196,21 @@ private fun MediaPlaceholder(item: MediaItem, thumbnail: MediaFile?, session: Lo
 private data class ImageRegion(val image: androidx.compose.ui.graphics.ImageBitmap, val rect: Rect)
 
 @Composable
-private fun ZoomPhoto(item: MediaItem, file: MediaFile?, thumbnail: MediaFile?, session: Long,
-    onTap: () -> Unit, onClose: () -> Unit, onNavigate: (Int) -> Unit, showControls: Boolean = true) {
-    val path = file?.path ?: thumbnail?.path
-    val decoded by produceState<DecodedMediaImage?>(null, path, session) { value = path?.let { MediaImages.load(it, 2048, session) } }
-    ZoomableImage(decoded, item.media.width, item.media.height, file?.path, item.media.file.id, item.media.name,
-        if (path == null) "Loading photo…" else "Preview unavailable. Download again or open externally.", onTap, onClose, onNavigate, showControls)
+internal fun ZoomPhoto(item: MediaItem, file: MediaFile?, thumbnail: MediaFile?, session: Long,
+    onTap: () -> Unit, onClose: () -> Unit, onNavigate: (Int) -> Unit, showControls: Boolean = true, preview: DecodedMediaImage? = null) {
+    val path = file?.takeIf { it.complete }?.path ?: thumbnail?.path
+    var broken by remember(path) { mutableStateOf(false) }
+    val decoded by produceState<DecodedMediaImage?>(null, path, session) {
+        if (path != null) {
+            val result = MediaImages.load(path, 2048, session)
+            if (result != null) value = result else broken = file?.complete == true
+        }
+    }
+    if (broken) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Text("Photo unavailable", color = Color.White)
+    }
+    ZoomableImage(decoded ?: preview, item.media.width, item.media.height, file?.takeIf { it.complete }?.path, item.media.file.id, item.media.name,
+        "", onTap, onClose, onNavigate, showControls)
 }
 
 /** Shared pointer owner for local selection previews and authenticated Telegram photos. */

@@ -30,12 +30,33 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
     modifier: Modifier = Modifier, draftWidth: Int? = null, messageEditorVisible: Boolean = true,
     handPull: Float? = null, keyboardFold: Float = 0f, onGeometry: ((Map<ComposerPart, Rect>) -> Unit)? = null,
     frameFill: Color? = null, frameRadius: Dp? = null, mirrored: Boolean = false,
-    attachmentProgress: Float = 0f, fifth: (@Composable () -> Unit)? = null,
+    swipe: KeyboardSwipe? = null, attachmentProgress: Float = 0f, fifth: (@Composable () -> Unit)? = null,
     roll: (@Composable (ComposerPart, ComposerPart, () -> Float) -> Unit)? = null,
     content: @Composable () -> Unit) {
     val a = LocalAppearance.current
-    val c = a.composer
+    val c = remember(a.composer) { a.composer.normalized() }
     val strength = VectorMotionSpec.strength(a)
+    val released = swipe?.released
+    LaunchedEffect(swipe, released) {
+        if (swipe != null && released != null) {
+            kotlinx.coroutines.delay(VectorMotionSpec.duration(64, a).toLong())
+            if (swipe.released == released) swipe.released = null
+        }
+    }
+    val activeKey = swipe?.pulling ?: released
+    // One animation per physical action, independent of saved order or hidden slots.
+    val liftSpec = if (activeKey == null) VectorMotionSpec.settle(a)
+        else androidx.compose.animation.core.tween<Float>(VectorMotionSpec.duration(58, a))
+    val lift = when {
+        activeKey == null || strength <= 0f -> 0f
+        released != null -> 1f
+        else -> composerLift(swipe?.amount ?: 0f)
+    }
+    val other = if (activeKey == null || strength <= 0f) 0f else -.18f
+    val addLift = animateFloatAsState(if (activeKey == ComposerPart.Attachment) lift else other, liftSpec, label = "Add lift")
+    val keyLift = animateFloatAsState(if (activeKey == ComposerPart.Keyboard) lift else other, liftSpec, label = "Keyboard lift")
+    val emojiLift = animateFloatAsState(if (activeKey == ComposerPart.Emoji) lift else other, liftSpec, label = "Emoji lift")
+    val actionLift = animateFloatAsState(if (activeKey == ComposerPart.Action) lift else other, liftSpec, label = "Action lift")
     val endpoint = if (mirrored) 1f else 0f
     val hand = animateFloatAsState(
         if (strength > 0f) handPull ?: endpoint else endpoint,
@@ -77,9 +98,24 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
         val action = 48.dp.roundToPx()
         // Keep real gesture targets at their committed endpoints. Decorative reels
         // have no input handlers and never share the centre of the row.
-        fun Placeable.PlacementScope.moveButton(button: Placeable, x: Int, y: Int): Int {
+        fun Placeable.PlacementScope.moveButton(button: Placeable, x: Int, y: Int, part: ComposerPart? = null): Int {
             val at = if (mirrored) width - button.width - x else x
-            button.placeRelativeWithLayer(at, y) { alpha = if (rolling) 0f else 1f }
+            button.placeRelativeWithLayer(at, y) {
+                val lift = when (part) {
+                    ComposerPart.Attachment -> addLift.value
+                    ComposerPart.Keyboard -> keyLift.value
+                    ComposerPart.Emoji -> emojiLift.value
+                    ComposerPart.Action -> actionLift.value
+                    else -> 0f
+                } * strength.coerceIn(0f, 1f)
+                val visibility = if (c.style == ComposerStyle.Message && part == ComposerPart.Keyboard) 1f - keyboardFold * (1f - attachmentProgress)
+                    else if (part == null) attachmentProgress else 1f
+                val reveal = composerLift(visibility)
+                alpha = if (rolling) 0f else reveal
+                translationY = -4.dp.toPx() * lift
+                scaleX = (1f + .024f * lift) * (.88f + .12f * reveal)
+                scaleY = (1f + .075f * lift) * (.78f + .22f * reveal)
+            }
             return at
         }
         fun reels(slots: Map<ComposerPart, ComposerSlot>): List<Placeable> {
@@ -115,7 +151,7 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
             val editorX = width - inset - bubbleWidth
             return@Layout layout(width, height) {
                 val locations = parts.mapIndexed { i, part ->
-                    moveButton(buttons[i], slots.getValue(part).x, rowY)
+                    moveButton(buttons[i], slots.getValue(part).x, rowY, part)
                 }
                 if (contact != null && extra != null && extra.width > 0) moveButton(contact, extra.x, rowY)
                 wave.forEachIndexed { i, item -> item.placeRelative(slots.getValue(rollOrder[i]).x, rowY, 1f) }
@@ -177,7 +213,7 @@ internal fun Density.composerEditorWidth(width: Int, buttonSize: Int) =
             }
             parts.forEachIndexed { index, part ->
                 val base = blend(compactPositions.getValue(part), expandedPositions.getValue(part))
-                val x = moveButton(buttons[index], base, y)
+                val x = moveButton(buttons[index], base, y, part)
                 geometry?.set(part, Rect(x.toFloat(), y.toFloat(), (x + buttons[index].width).toFloat(), (y + action).toFloat()))
             }
             wave.forEachIndexed { i, item ->

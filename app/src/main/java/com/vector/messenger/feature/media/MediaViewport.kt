@@ -27,6 +27,7 @@ internal data class MediaViewport(val state: MediaViewportState,val gestures: Mo
     }
 }
 @Composable internal fun rememberMediaViewport(key: Any,width: Int,height: Int,onTap:()->Unit,onClose:()->Unit,onNavigate:(Int)->Unit): MediaViewport {
+    val page = LocalGalleryDrag.current
     val state=remember(key){MediaViewportState()};val scope=rememberCoroutineScope();val a=LocalAppearance.current
     val tap by rememberUpdatedState(onTap);val close by rememberUpdatedState(onClose);val navigate by rememberUpdatedState(onNavigate)
     val dimensions by rememberUpdatedState((width.coerceAtLeast(1)).toFloat() to (height.coerceAtLeast(1)).toFloat())
@@ -74,6 +75,7 @@ internal data class MediaViewport(val state: MediaViewportState,val gestures: Mo
                     }
                     if(c==null && !multi){cancelled=true;break}
                     if(multi || state.zoom>1.001f){
+                        page?.move(0f)
                         tapJob?.cancel();firstTap=0
                         val v=state.viewport;val fit=minOf(v.width/dimensions.first,v.height/dimensions.second).coerceAtLeast(.001f)
                         if(c!=null)delta=c.position-down.position
@@ -84,12 +86,13 @@ internal data class MediaViewport(val state: MediaViewportState,val gestures: Mo
                         state.pan=if(next<=1.001f)Offset.Zero else bounded((state.pan-(centroid-center))*(next/state.zoom)+(centroid-center)+event.calculatePan(),next)
                         state.zoom=if(next<=1.001f)1f else next;moved=true;event.changes.forEach {it.consume()}
                     }else if(c!=null){
-                        delta=c.position-down.position
+                        delta += c.position - c.previousPosition
                         if(delta.getDistance()>config.touchSlop){moved=true;tapJob?.cancel();firstTap=0;c.consume()}
-                        // Paging tracks distance only. The fitted image remains exactly centered.
+                        if (moved && kotlin.math.abs(delta.x) > kotlin.math.abs(delta.y)) page?.move(delta.x)
+                        else page?.move(0f)
                     }
                 }
-            }finally{if(state.zoom<=1.001f){state.zoom=1f;state.pan=Offset.Zero}}
+            }finally{page?.release();if(state.zoom<=1.001f){state.zoom=1f;state.pan=Offset.Zero}}
         }
     }
     return MediaViewport(state,gestures)

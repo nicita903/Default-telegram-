@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.platform.LocalView
@@ -325,7 +327,7 @@ internal class KeyboardPull(private val travel: Float) {
         stage = when {
             progress >= .50f -> 3
             progress >= .32f -> 2
-            progress >= .15f -> 1
+            upDp >= 16f -> 1
             else -> 0
         }
         if (stage <= highest) return false
@@ -333,7 +335,7 @@ internal class KeyboardPull(private val travel: Float) {
         return true
     }
 
-    fun shouldOpen(released: Boolean) = released && !cancelled && stage == 3
+    fun shouldOpen(released: Boolean) = released && !cancelled && stage >= 1
 }
 
 // Only count rows actually scrolled by a user. IME resizing, incoming messages
@@ -390,7 +392,7 @@ internal fun Modifier.hideKeyboardInHistory(list: LazyListState, chat: Long, hid
 }
 
 @Composable
-internal fun Modifier.pullForKeyboard(list: LazyListState, swipe: KeyboardSwipe, enabled: Boolean, bottom: () -> Int): Modifier {
+internal fun Modifier.pullForComposer(list: LazyListState, swipe: KeyboardSwipe, enabled: Boolean, bottom: () -> Int): Modifier {
     val settings = LocalAppearance.current
     val view = LocalView.current
     val feedback = LocalHapticFeedback.current
@@ -400,15 +402,29 @@ internal fun Modifier.pullForKeyboard(list: LazyListState, swipe: KeyboardSwipe,
     val duration = VectorMotionSpec.duration(165, settings)
     val fallback = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * .38f).coerceIn(190f, 320f)
     val edge = remember(list) { EndScroll() }
-    return nestedScroll(edge).pointerInput(list, swipe, enabled, animate, fallback, duration) {
+    return onGloballyPositioned { if (it.isAttached) swipe.sceneY = it.positionInWindow().y }.nestedScroll(edge).pointerInput(list, swipe, enabled, animate, fallback, duration) {
         if (!enabled) return@pointerInput
         awaitEachGesture {
             val start = awaitFirstDown(false, PointerEventPass.Initial)
-            if (start.position.y >= size.height - inset() || start.position.y <= 56.dp.toPx()) return@awaitEachGesture
-            var origin: Offset? = if (list.canScrollBackward) null else start.position
+            val bottomY = size.height - inset()
+            if (start.position.y <= 56.dp.toPx()) return@awaitEachGesture
+            val onControls = start.position.y >= bottomY
+            // Leave the editor, reply strip, bottom system inset and held mic alone.
+            if (onControls) {
+                val rowY = start.position.y + swipe.sceneY - swipe.frameY - swipe.controlsY
+                if (swipe.order.isEmpty() || rowY !in 0f..48.dp.toPx()) return@awaitEachGesture
+            }
+            val part = if (start.position.y < bottomY - 112.dp.toPx()) ComposerPart.Keyboard
+                else swipeKey(swipe.order, start.position.x / size.width, swipe.reversed)
+            if (part == ComposerPart.Action && !swipe.canRecord ||
+                part == ComposerPart.Attachment && !swipe.canAttach) return@awaitEachGesture
+            val keyboard = part == ComposerPart.Keyboard
+            val threshold = swipeDistance(part)
+            var origin: Offset? = if (!onControls && list.canScrollBackward) null else start.position
             edge.extra = 0f
             val travel = if (swipe.heightPx > 0) swipe.heightPx / density else fallback
             val gesture = KeyboardPull(travel)
+            var ticked = false
             var commit = false
             var claimed = false
             try {
@@ -425,17 +441,23 @@ internal fun Modifier.pullForKeyboard(list: LazyListState, swipe: KeyboardSwipe,
                         if (list.canScrollBackward) continue
                         origin = p.position + Offset(0f, edge.extra)
                     }
-                    if (list.canScrollBackward) break
+                    if (!onControls && !claimed && list.canScrollBackward) break
                     val delta = origin - p.position
                     if (!claimed) {
                         val slop = viewConfiguration.touchSlop
                         if ((!p.pressed && delta.y <= slop) || delta.y < -slop || abs(delta.x) > maxOf(slop, delta.y)) break
                         if (delta.y <= slop) continue
+                        if (p.uptimeMillis - start.uptimeMillis >= (if (onControls) 175L else viewConfiguration.longPressTimeoutMillis) &&
+                            origin == start.position) break
                         claimed = true
-                        swipe.begin(view, animate)
+                        if (keyboard) swipe.begin(view, animate)
+                        swipe.released = null
+                        swipe.pulling = part
                     }
                     val up = delta.y / density
-                    val crossed = gesture.move(up, delta.x / density)
+                    val step = gesture.move(up, delta.x / density)
+                    val crossed = if (keyboard) step else !ticked && !gesture.cancelled && up >= threshold
+                    if (crossed) ticked = true
                     if (crossed && tickEnabled && (p.pressed || p.changedToUp())) {
                         feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     }
@@ -443,14 +465,21 @@ internal fun Modifier.pullForKeyboard(list: LazyListState, swipe: KeyboardSwipe,
                     if (!p.pressed) {
                         val release = p.changedToUp() && event.type == PointerEventType.Release
                         p.consume()
-                        commit = gesture.shouldOpen(release)
+                        commit = if (keyboard) gesture.shouldOpen(release) else release && up >= threshold
                         break
                     }
                     p.consume()
-                    swipe.move(up / travel)
+                    swipe.amount = (up / threshold).coerceIn(0f, 1f)
+                    if (keyboard) swipe.move(up / travel)
                 }
             } finally {
-                if (claimed) swipe.end(commit, duration)
+                if (claimed) {
+                    swipe.released = if (commit) part else null
+                    swipe.pulling = null
+                    swipe.amount = 0f
+                    if (keyboard) swipe.end(commit, duration)
+                    else if (commit && swipe.available) swipe.openPanel?.invoke(part)
+                }
             }
         }
     }

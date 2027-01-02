@@ -127,12 +127,19 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 update.optLong("chat_id") == chatId) pinnedPost = channelClient?.channelPinned(channelOwner, chatId)
         }
     }
-    var draft by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
-    LaunchedEffect(chatId, status.session) {
-        val session = status.session
-        if (draft.text.isNotBlank()) viewModel.updateDraftPreview(chatId, session, draft.text)
-        snapshotFlow { draft.text }.drop(1).collect { viewModel.updateDraftPreview(chatId, session, it) }
+    val restoredDraft = rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
+    val draftSession = status.session
+    val editor = remember(viewModel, chatId, draftSession) { viewModel.draftEditor(chatId, draftSession, restoredDraft) }
+    var draft by editor
+    fun changeDraft(next: TextFieldValue) {
+        draft = next
+        viewModel.updateDraftPreview(chatId, draftSession, next.text)
     }
+    DisposableEffect(viewModel, chatId, draftSession, editor) {
+        viewModel.attachEditor(chatId, draftSession, editor)
+        onDispose { viewModel.releaseEditor(chatId, draftSession, editor) }
+    }
+    SideEffect { if (editor !== restoredDraft && restoredDraft.value != draft) restoredDraft.value = draft }
     var editId by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }
     var editDraft by rememberSaveable(chatId, status.session, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue()) }
     var replyTo by rememberSaveable(chatId, status.session) { mutableStateOf<Long?>(null) }
@@ -396,7 +403,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 if (result.accepted > 0) {
                     photoCaption = ""
                     photoRichCaption = TextFieldValue()
-                    if (draft.text == photoDraftSource) draft = TextFieldValue()
+                    if (draft.text == photoDraftSource) changeDraft(TextFieldValue())
                     if (replyTo == reply) replyTo = null
                     onAccepted()
                     if (selectedPhotos.isEmpty()) galleryOpen = false
@@ -410,7 +417,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     }
     fun sendSelectedPhotos(previewUri: String? = null, onAccepted: () -> Unit = {}) {
         if (!galleryOpen || busy || choosingFiles || photoUncertain) return
-        val outgoing = previewUri?.let { listOf(it) } ?: selectedPhotos.toList()
+        val outgoing = outgoingAttachments(selectedPhotos, previewUri)
         if (outgoing.isEmpty()) return
         photoAccessError = null
         if (outgoing.any { formats[it] == PhotoQuality.FILE } && androidx.core.content.ContextCompat.checkSelfPermission(context,
@@ -446,13 +453,12 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
     }
     val swipeKeyboard = remember(chatId, status.session) { KeyboardSwipe() }
     val optionProgress = viewModel.optionProgress
-    Box(Modifier.fillMaxSize().pullForKeyboard(listState, swipeKeyboard,
+    Box(Modifier.fillMaxSize().pullForComposer(listState, swipeKeyboard,
                 enabled = swipeKeyboard.available && canCompose && !galleryOpen && !busy && !recording && !selection.active &&
                     actionsFor == null && mediaSelection == null && liftedMessage == null && !autoScroll.restoring && !history.initializing && history.atLatest && !history.hasNewer,
                 bottom = { composerHeight })) {
         ConversationTimeline(listState, wallpaperKey, { composerHeight }, { composerChromeHeight }, ::entranceProgress,
             extraTop = if (pinnedPost != null) 42.dp else 0.dp, historyAlpha = { historyAlpha.value },
-            optionProgress = { optionProgress.floatValue },
             gestures = Modifier.hideKeyboardInHistory(listState, chatId) { attachmentKeyboard?.hide() }.pointerInput(chatId) {
                 awaitEachGesture {
                     awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
@@ -721,7 +727,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                 else {
                     if (!isChannel && draft.text != value.text && !recording && chat?.canSend != false)
                         viewModel.composing(chatId, value.text, enteredText = value.text.length >= draft.text.length)
-                    draft = value
+                    changeDraft(value)
                 }
             },
             live = status.live, enabled = ready && canCompose,
@@ -770,7 +776,7 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
                     val submittedReply = replyTo
                     val sent = {
                         // Preserve any draft/context entered while TDLib accepts the submission.
-                        if (draft.text == submittedDraft) draft = TextFieldValue()
+                        if (draft.text == submittedDraft) changeDraft(TextFieldValue())
                         if (replyTo == submittedReply) replyTo = null
                     }
                     if (documents.isNotEmpty()) viewModel.sendDocuments(chatId, submittedDraft, submittedReply,
@@ -843,10 +849,9 @@ private fun ConversationContent(chatId: Long, viewModel: ChatsViewModel, scrollS
             com.vector.messenger.feature.video.FloatingVideoNoteViewer(mediaItems, id, mediaViewModel,
                 history.hasMore, history.loading, history.error, { viewModel.older(chatId) }, { mediaSelection = null })
         else {
-            val albumAnchor = albumAnchors[id]
             val viewerItems = when {
-                albumAnchor != null -> mediaItems.filter { albumAnchors[it.messageId] == albumAnchor }
-                mediaByMessage[id]?.media?.kind == MediaKind.Photo -> mediaItems.filter { it.media.kind == MediaKind.Photo }
+                mediaByMessage[id]?.media?.kind in setOf(MediaKind.Photo, MediaKind.Video) ->
+                    mediaItems.filter { it.media.kind == MediaKind.Photo || it.media.kind == MediaKind.Video }
                 else -> mediaItems.filter { it.media.kind !in setOf(MediaKind.VideoNote, MediaKind.Document) }
             }
             MediaViewer(viewerItems, id, mediaViewModel,
@@ -1165,7 +1170,6 @@ internal fun ConversationTimeline(
     wallpaperKey: String?, composerHeight: () -> Int, chromeHeight: () -> Int,
     entranceProgress: () -> Float, extraTop: androidx.compose.ui.unit.Dp = 0.dp,
     historyAlpha: () -> Float = { 1f }, gestures: Modifier = Modifier,
-    optionProgress: () -> Float = { 0f },
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
 ) {
     val appearance = LocalAppearance.current
@@ -1197,16 +1201,9 @@ internal fun ConversationTimeline(
         layout(constraints.maxWidth, constraints.maxHeight) { wallpaper.place(0, 0) }
     })
         Box(Modifier.fillMaxSize().designCanvas(colors.canvas).then(gestures)) {
-        val effects = remember { BackdropEffectCache() }
-        // A slow frame can lower the blur budget, but must never expose sharp messages behind the menu.
-        val radius = glassBlurRadius()
-        val blur = if (useLightweightEffects()) minOf(radius, 8.dp) else radius
-        val maxBlur = if (backdropBlurAvailable()) with(density) { blur.toPx() } else 0f
         LazyColumn(state = listState, reverseLayout = true, modifier = Modifier.fillMaxSize().graphicsLayer {
             val reveal = flightPhase(entranceProgress(), .04f, .86f)
             alpha = historyAlpha() * reveal
-            val shade = optionProgress()
-            renderEffect = effects.at(maxBlur * shade, maxBlur)
             translationY = 13.dp.toPx() * (1f - reveal) * entranceStrength
         }.conversationMessageDissolve().testTag("message_list"),
             contentPadding = chatPadding, content = content)
@@ -1263,3 +1260,8 @@ internal fun BoxScope.ConversationLatestButton(visible: Boolean, pending: Int, h
             }
         }
 }
+
+
+// Preview navigation never changes the explicitly selected batch.
+internal fun outgoingAttachments(selected: List<String>, preview: String?): List<String> =
+    if (selected.isNotEmpty()) selected.toList() else listOfNotNull(preview)

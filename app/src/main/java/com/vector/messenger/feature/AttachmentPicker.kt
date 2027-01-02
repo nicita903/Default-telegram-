@@ -364,7 +364,7 @@ internal fun AttachmentPicker(
                     val index = page.indexOfFirst { it.uri == item.uri }
                     Box(Modifier.widthIn(max = 440.dp)) {
                         PreviewCard(item, model, formats[item.uri] ?: PhotoQuality.HD, selection.indexOf(item.uri) + 1,
-                            enabled = editable, canMove = index >= 0 && page.size > 1,
+                            selectedCount = selection.size, enabled = editable, canMove = index >= 0 && page.size > 1,
                             busy = busy, error = error, caption = caption.text, back = ::back,
                             toggle = { toggle(item.uri) },
                             send = {
@@ -514,7 +514,7 @@ private fun DraftCard(selection: List<String>, documents: List<DocumentDraft>, p
 }
 
 @Composable
-private fun PreviewCard(photo: LocalPhoto, model: ChatsViewModel, format: PhotoQuality, number: Int,
+private fun PreviewCard(photo: LocalPhoto, model: ChatsViewModel, format: PhotoQuality, number: Int, selectedCount: Int,
     enabled: Boolean, canMove: Boolean, busy: Boolean, error: String?, caption: String, back: () -> Unit,
     toggle: () -> Unit, send: () -> Unit, change: (PhotoQuality) -> Unit, move: (Int) -> Unit) {
     val context = LocalContext.current
@@ -597,7 +597,7 @@ private fun PreviewCard(photo: LocalPhoto, model: ChatsViewModel, format: PhotoQ
                 if (busy) CircularProgressIndicator(Modifier.size(22.dp), color = Ice, strokeWidth = 2.dp)
                 else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                     DesignIcon(ComposerPlane, null, Modifier.size(21.dp), tint = Ice)
-                    Text("Send", color = if (enabled) Ice else Subtle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    Text(if (selectedCount == 0) "Send" else "Send selected ($selectedCount)", color = if (enabled) Ice else Subtle, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(Modifier.height(18.dp))

@@ -22,6 +22,17 @@ class KeyboardSwipe internal constructor() {
         private set
     internal var open: (() -> Unit)? = null
     internal var cancelFocus: (() -> Unit)? = null
+    internal var frameY = Float.NaN
+    internal var controlsY = Float.NaN
+    internal var sceneY = 0f
+    internal var order = emptyList<ComposerPart>()
+    internal var reversed = false
+    internal var canAttach = false
+    internal var canRecord = false
+    internal var openPanel: ((ComposerPart) -> Unit)? = null
+    internal var pulling by mutableStateOf<ComposerPart?>(null)
+    internal var released by mutableStateOf<ComposerPart?>(null)
+    internal var amount by mutableFloatStateOf(0f)
     internal var heightPx = 0
     private var distance = 0f
     private var live: WindowInsetsAnimationControllerCompat? = null
@@ -122,6 +133,10 @@ class KeyboardSwipe internal constructor() {
         request?.cancel()
         request = null
         live = null
+        openPanel = null
+        released = null
+        pulling = null
+        amount = 0f
         open = null
         cancelFocus = null
         available = false

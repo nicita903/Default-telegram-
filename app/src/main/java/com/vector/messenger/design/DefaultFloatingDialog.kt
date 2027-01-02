@@ -134,7 +134,9 @@ fun DefaultFloatingOverlay(onDismiss: () -> Unit, transitionProgress: Float? = n
 @Composable
 private fun OptionBackdrop(progress: State<Float>, messages: MutableFloatState?) {
     val value = progress.value.coerceIn(0f, 1f)
-    RegisterFloatingBackdrop(if (messages == null) value else 0f)
+    // Blur the entire rendered scene, including overlays and newly decoded media.
+    // The options dialog lives in a separate window and stays sharp.
+    RegisterFloatingBackdrop(value)
     if (messages != null) {
         DisposableEffect(messages) { onDispose { messages.floatValue = 0f } }
         SideEffect { messages.floatValue = value }

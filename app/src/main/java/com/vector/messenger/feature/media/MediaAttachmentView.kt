@@ -46,15 +46,29 @@ fun MediaAttachmentView(item: MediaItem, viewModel: MediaViewModel, onOpen: () -
     val thumbnail = state.thumbnail?.takeIf { it.complete && it.path != null }
     val original = file?.takeIf { item.media.kind == MediaKind.Photo && it.complete && it.path != null }
     val preview = if (stripPreview) thumbnail ?: original else original ?: thumbnail
-    LaunchedEffect(state.session, item.media.file.id, thumb?.id, item.media.file.complete) {
+    LaunchedEffect(state.session, item.media.file.id, thumb?.id, item.media.file.complete, stripPreview, albumTile != null, delivery) {
         if (thumb != null) viewModel.preview(item.copy(media = item.media.copy(file = thumb, thumbnail = null)))
         // Completed originals are validated/reused without triggering full-size auto-downloads.
         if (item.media.file.complete) viewModel.preview(item)
-        else if (!stripPreview && (albumTile == null || thumb == null && item.media.kind == MediaKind.Photo) &&
+        else if (!stripPreview && (albumTile == null || item.media.kind == MediaKind.Photo) &&
             delivery !in listOf(Delivery.Sending, Delivery.Failed)) viewModel.automatic(item)
     }
-    val image by produceState<DecodedMediaImage?>(null, preview?.path, state.session) {
-        value = preview?.path?.let { MediaImages.load(it, if (stripPreview) 144 else if (albumTile == null) 512 else 640, state.session) }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    val screen = LocalConfiguration.current
+    val target = if (stripPreview) 144 else if (original == null) 640 else {
+        val width = minOf(screen.screenWidthDp.toFloat(), MessageBubbleMetrics.mediaMaxWidth.value)
+        val height = minOf(screen.screenHeightDp * .55f, 400f)
+        val pixels = maxOf(width, height) * density
+        val cap = if (useLightweightEffects()) 1080 else 1600
+        (kotlin.math.ceil(pixels / 128f).toInt() * 128).coerceIn(640, cap)
+    }
+    val image by key(state.session, item.media.file.id) {
+        produceState<DecodedMediaImage?>(null, preview?.path, target) {
+            // Keep the thumbnail visible while the original decodes.
+            val path = preview?.path
+            if (path == null) value = null
+            else MediaImages.load(path, target, state.session)?.let { value = it }
+        }
     }
     if (stripPreview) {
         image?.bitmap?.let { Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
@@ -140,7 +154,7 @@ internal fun ConversationMediaTile(width: Int, height: Int, bitmap: android.grap
                 onClickLabel = if (video) "Play video" else "View photo", onClick = onOpen)),
             contentAlignment = Alignment.Center) {
             if (albumTile == null) {
-                bitmap?.let { Image(it.asImageBitmap(), name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
+                bitmap?.let { Image(it.asImageBitmap(), name, Modifier.fillMaxSize(), contentScale = ContentScale.Fit, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium) }
             } else {
                 val appearance = LocalAppearance.current
                 val strength = VectorMotionSpec.strength(appearance)
@@ -150,7 +164,7 @@ internal fun ConversationMediaTile(width: Int, height: Int, bitmap: android.grap
                     alpha = reveal.value
                     scaleX = 1f + .035f * strength * (1f - reveal.value)
                     scaleY = scaleX
-                }, contentScale = ContentScale.Crop)
+                }, contentScale = ContentScale.Crop, filterQuality = androidx.compose.ui.graphics.FilterQuality.Medium)
             }
             if (video) {
                 DesignIcon(VectorIcons.Play, "Play video", Modifier.size(40.dp).background(Color.Black.copy(alpha = .4f), androidx.compose.foundation.shape.CircleShape).padding(10.dp), tint = Color.White)

@@ -73,6 +73,25 @@ class MediaViewModel internal constructor(private val repository: MediaRepositor
     }
     fun pause(id: Int) = repository.pause(id)
     fun remove(id: Int) = repository.remove(id)
+    private val savingMessages = mutableSetOf<Triple<Long, Long, Long>>()
+    internal fun saveToSelf(context: Context, item: MediaItem) {
+        val app = context.applicationContext
+        val service = sharing ?: return
+        val account = service.session()
+        val key = Triple(state.value.session, item.chatId, item.messageId)
+        if (!savingMessages.add(key)) return
+        errorState.value = null
+        viewModelScope.launch {
+            try {
+                check(service.canForward(account, item))
+                service.forward(account, item, service.saved(account))
+                if (state.value.session == key.first) android.widget.Toast.makeText(app, "Sent to Saved Messages", android.widget.Toast.LENGTH_SHORT).show()
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                if (state.value.session == key.first) errorState.value = "Save unconfirmed. Check Saved Messages before retrying."
+            } finally { savingMessages.remove(key) }
+        }
+    }
     fun saveGallery(context: Context, item: MediaItem) {
         val id = item.media.file.id
         if (id in savingState.value || id in savedState.value || item.media.kind !in listOf(MediaKind.Photo, MediaKind.Video)) return

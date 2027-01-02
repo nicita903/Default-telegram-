@@ -705,7 +705,7 @@ private fun PinnedChatCard(item: DirectoryRow, modifier: Modifier, order: Int, o
     val signal = (item as? DirectoryRow.Signal)?.entry
     val title = chat?.title ?: signal!!.title
     val unread = chat?.unread ?: signal!!.unread
-    val preview = chat?.preview ?: signal!!.preview
+    val preview = chat?.draft?.let { "Draft: " + it.replace('\n', ' ') } ?: chat?.preview ?: signal!!.preview
     val anchor = remember { AvatarAnchor() }
     val motion = LocalAvatarMotion.current
     val appearance = LocalAppearance.current

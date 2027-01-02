@@ -23,6 +23,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
@@ -146,7 +148,9 @@ fun AdaptiveMessageInput(
     var addWasVisible by rememberSaveable(chatId, session) { mutableStateOf(false) }
     val addProgress by animateFloatAsState(if (adding) 1f else 0f,
         tween(VectorMotionSpec.duration(265, settings), easing = FastOutSlowInEasing), label = "Attachment slots")
-    val order = settings.composer.messageOrder
+    val order = remember(settings.composer.messageOrder) {
+        validComposerOrder(settings.composer.messageOrder, ComposerStyle.Message)
+    }
     fun attachmentKey(part: ComposerPart): AttachmentKey? = attachmentDock?.let {
         val position = order.indexOf(part)
         AttachmentKey(it, if (position == 3) 4 else position)
@@ -222,11 +226,55 @@ fun AdaptiveMessageInput(
             }
         }
     }
+    val hand = rememberComposerHand(chatId)
+    val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val voice = com.vector.messenger.feature.audio.LocalVoiceViewModel.current
+    val recordContext = androidx.compose.ui.platform.LocalContext.current
+    var pendingVideoMode by remember(chatId, session) { mutableStateOf<Boolean?>(null) }
+    val canRecord = live && showMic && (if (videoMode) video != null else voice != null)
+    val canAdd = allowFiles && attachmentsEnabled && !editing
+    fun openAttachments() {
+        afterAdd = panelBeforeAdd(emojiOpen, imeVisible, keyboardHandoff)
+        dismissAll()
+        focusManager.clearFocus(force = true)
+        onAttach()
+    }
+    val readyToRecord = active && enabled && canRecord && !busy && !recording && !adding &&
+        !emojiOpen && !libraryOpen && !imeVisible && !keyboardHandoff
+    fun startLockedCapture() {
+        if (!readyToRecord) return
+        if (videoMode) video?.start(chatId, replyTo, locked = true)
+        else voice?.start(chatId, replyTo, locked = true)
+    }
+    val permissions = if (videoMode) arrayOf(android.Manifest.permission.CAMERA, android.Manifest.permission.RECORD_AUDIO)
+        else arrayOf(android.Manifest.permission.RECORD_AUDIO)
+    fun captureAllowed() = permissions.all {
+        androidx.core.content.ContextCompat.checkSelfPermission(recordContext, it) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    // Register for the permission result only after an explicit recording gesture.
+    if (pendingVideoMode != null) {
+        val requestCapture = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+        ) { grants ->
+            val requested = pendingVideoMode
+            pendingVideoMode = null
+            if (requested == videoMode && permissions.all { grants[it] == true } && captureAllowed()) startLockedCapture()
+        }
+        LaunchedEffect(readyToRecord, videoMode, pendingVideoMode) {
+            if (readyToRecord && pendingVideoMode == videoMode) requestCapture.launch(permissions)
+            else pendingVideoMode = null
+        }
+    }
+    fun recordHandsFree() {
+        if (!readyToRecord || pendingVideoMode != null) return
+        if (captureAllowed()) startLockedCapture() else pendingVideoMode = videoMode
+    }
     val controllingIme = swipeKeyboard?.tracking == true && swipeKeyboard.interactive
     if (swipeKeyboard != null) {
         val view = androidx.compose.ui.platform.LocalView.current
         val tracking = swipeKeyboard.tracking
-        val available = active && enabled && !busy && !recording && !adding && addProgress == 0f &&
+        val available = active && enabled && !busy && !recording && pendingVideoMode == null && !adding && addProgress == 0f &&
             (!imeVisible || tracking) && !keyboardHandoff && !libraryOpen && !emojiOpen
         val latestOpen by rememberUpdatedState<() -> Unit> { openKeyboard() }
         DisposableEffect(swipeKeyboard) {
@@ -238,7 +286,23 @@ fun AdaptiveMessageInput(
             }
             onDispose { swipeKeyboard.dispose() }
         }
-        SideEffect { swipeKeyboard.available = available }
+        SideEffect {
+            swipeKeyboard.available = available
+            swipeKeyboard.order = if (settings.composer.style == ComposerStyle.Message && !textOnly)
+                order else emptyList()
+            swipeKeyboard.reversed = hand.mirrored != (direction == androidx.compose.ui.unit.LayoutDirection.Rtl)
+            swipeKeyboard.canAttach = canAdd
+            swipeKeyboard.canRecord = canRecord
+            swipeKeyboard.openPanel = { part ->
+                if (available) when (part) {
+                    ComposerPart.Attachment -> if (canAdd) openAttachments()
+                    ComposerPart.Emoji -> openEmoji()
+                    ComposerPart.Action -> recordHandsFree()
+                    else -> Unit
+                }
+                Unit
+            }
+        }
         LaunchedEffect(swipeKeyboard, controllingIme) {
             if (controllingIme) {
                 editingRequested = true
@@ -286,12 +350,10 @@ fun AdaptiveMessageInput(
     }, ::closeLibrary, onInsert = { emoji, id ->
         if (enabled && !recording && !busy) updateValue(insertEmoji(latestValue, emoji, id))
     }, onSend = onSendExpression, canSend = live && enabled && !busy && !recording && !editing, onEmoji = ::openEmoji, originBounds = libraryOrigin)
-    val hand = rememberComposerHand(chatId)
     TickOnChange(hand.mirrored, hand)
-    val direction = androidx.compose.ui.platform.LocalLayoutDirection.current
     val recordingNow = rememberUpdatedState(recording || adding || addProgress > 0f)
     val returnProgress = animateFloatAsState(if (recording) 0f else 1f,
-        if (recording) androidx.compose.animation.core.snap() else VectorMotionSpec.settle(settings),
+        if (recording) tween(VectorMotionSpec.duration(125, settings), easing = FastOutSlowInEasing) else VectorMotionSpec.settle(settings),
         label = "Composer return")
     val returnStrength = VectorMotionSpec.strength(settings)
     val panelVisible = imeVisible || emojiOpen || keyboardHandoff || (libraryOpen && returnToEmoji)
@@ -362,6 +424,7 @@ fun AdaptiveMessageInput(
                 VectorMotionSpec.feedback(settings), label = "Draft reveal")
             val frameMidpoint = with(density) { maxWidth.toPx() } / 2f
             ComposerFrame(
+                swipe = swipeKeyboard,
                 compactHeight = maxOf(with(density) { 52.dp.roundToPx() }, compactText.getLineBottom(minOf(compactText.lineCount, 2) - 1).roundToInt() + with(density) { 24.dp.roundToPx() }),
                 expandedTextHeight = expandedText.size.height, progress = { morph.value },
                 draftWidth = if (value.text.isEmpty()) with(density) { 48.dp.roundToPx() } else expandedText.size.width + with(density) { (MessageBubbleMetrics.horizontalPadding * 2).roundToPx() },
@@ -385,24 +448,26 @@ fun AdaptiveMessageInput(
                 },
                 mirrored = hand.mirrored, onGeometry = { rects ->
                     hand.bounds = rects
+                    swipeKeyboard?.controlsY = rects[ComposerPart.Action]?.top ?: Float.NaN
                     rects[ComposerPart.Action]?.let { rect ->
                         hand.actionOnLeft = (rect.center.x < frameMidpoint) !=
                             (direction == androidx.compose.ui.unit.LayoutDirection.Rtl)
                     }
                 },
                 modifier = Modifier.fillMaxWidth().onSizeChanged { onCoreHeight(it.height) }
+                    .onGloballyPositioned { if (it.isAttached) swipeKeyboard?.frameY = it.positionInWindow().y }
                     .handSwipe(hand, recordingNow, direction)
                     .then(if (recording) Modifier.clearAndSetSemantics {} else Modifier)
                     .graphicsLayer {
                         val remaining = 1f - returnProgress.value
                         alpha = returnProgress.value
-                        translationY = 12.dp.toPx() * remaining * returnStrength
+                        translationY = -4.dp.toPx() * remaining * returnStrength
                         scaleX = 1f - .075f * remaining * returnStrength
                         scaleY = scaleX
                     }
                     .clipToBounds().layout { child, constraints ->
                         val editor = child.measure(constraints)
-                        val height = if (recording) 0 else editor.height
+                        val height = (editor.height * returnProgress.value.coerceIn(0f, 1f)).roundToInt()
                         layout(editor.width, height) { editor.place(0, height - editor.height) }
                     }, content = {
                 // The editor and actions retain their composition identities throughout the morph.
@@ -431,12 +496,7 @@ fun AdaptiveMessageInput(
                             CustomEmojiEditorOverlays(value, editorLayout, emojiMedia)
                         }
                     })
-                if (!allowFiles) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", {
-                    afterAdd = panelBeforeAdd(emojiOpen, imeVisible, keyboardHandoff)
-                    dismissAll()
-                    focusManager.clearFocus(force = true)
-                    onAttach()
-                },
+                if (!allowFiles) Spacer(Modifier.size(0.dp)) else ComposerControl(VectorIcons.Plus, "Attach file", ::openAttachments,
                     attachmentKey = attachmentKey(ComposerPart.Attachment), animateIcon = true,
                     composerButton = true, enabled = attachmentsEnabled && !editing && !busy && !recording, customColor = settings.composer.attachmentColor ?: settings.composer.buttons, inset = { ComposerInset * (1f - morph.value) })
                 if (textOnly) Spacer(Modifier.size(0.dp)) else ComposerControl(if (emojiOpen) VectorIcons.Keyboard else VectorIcons.Emoji,

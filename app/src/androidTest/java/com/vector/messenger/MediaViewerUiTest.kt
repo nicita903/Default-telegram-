@@ -112,6 +112,40 @@ class MediaViewerUiTest {
         compose.onNodeWithTag("media_viewer").assertIsDisplayed()
         compose.onNodeWithText("First fixture").assertIsDisplayed()
     }
+    @Test fun optionsOpenWithoutHeadingAndGridSelectsPhoto() {
+        open()
+        compose.onNodeWithContentDescription("More").performClick()
+        compose.onNodeWithText("Media options").assertDoesNotExist()
+        compose.onNodeWithText("Close").assertDoesNotExist()
+        compose.onNodeWithText("All media").performClick()
+        compose.waitUntil(5000) { compose.onAllNodesWithContentDescription("Second fixture").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Second fixture").performClick()
+        compose.onNodeWithText("Second fixture").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Share media").assertDoesNotExist()
+    }
+
+    @Test fun videoViewerStartsWithoutTapAndAllowsPauseSpeedAndRepeat() {
+        val video = File(fixture.parentFile, "viewer-${UUID.randomUUID()}.mp4").also { extraFixtures += it }
+        writeSyntheticVideo(video)
+        val movie = GalleryMovie().apply { repeat = true }
+        compose.setContent {
+            DefaultTheme {
+                CompositionLocalProvider(LocalGalleryMovie provides movie) {
+                    VideoMedia(video.path, 4, false)
+                }
+            }
+        }
+        compose.waitUntil(10000) { movie.rendered && movie.duration > 0 }
+        compose.runOnIdle { movie.wanted = false; movie.speed = 1.5f; movie.muted = true }
+        compose.runOnIdle {
+            val player = requireNotNull(movie.player)
+            Assert.assertFalse(player.playWhenReady)
+            Assert.assertEquals(1.5f, player.playbackParameters.speed, .01f)
+            Assert.assertEquals(0f, player.volume, .01f)
+            Assert.assertEquals(androidx.media3.common.Player.REPEAT_MODE_ONE, player.repeatMode)
+        }
+    }
+
     @Test fun actualDeviceVideoDecoderSupportsPlayPauseMuteAndSeekControls() {
         val video = File(fixture.parentFile, "media-ui-${UUID.randomUUID()}.mp4").also { extraFixtures += it }
         writeSyntheticVideo(video)

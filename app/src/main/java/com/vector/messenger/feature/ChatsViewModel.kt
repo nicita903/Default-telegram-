@@ -3,6 +3,8 @@ package com.vector.messenger.feature
 import com.vector.core.ghost.GhostActivity
 import com.vector.core.messaging.ConversationBookmark
 
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.runtime.MutableState
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.vector.core.*
@@ -131,6 +133,25 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
             }
         }
     }
+    // One editor per session and chat. Send callbacks and reopened screens share the same state.
+    private val editors = mutableMapOf<Pair<Long, Long>, MutableState<TextFieldValue>>()
+    internal fun draftEditor(chat: Long, session: Long, restored: MutableState<TextFieldValue>) =
+        editors[session to chat] ?: restored
+
+    // Never publish a new snapshot state from a speculative composition.
+    internal fun attachEditor(chat: Long, session: Long, editor: MutableState<TextFieldValue>) {
+        if (status.value.session != session) return
+        editors[session to chat] = editor
+        if (editor.value.text.isNotEmpty()) updateDraftPreview(chat, session, editor.value.text)
+    }
+
+    internal fun releaseEditor(chat: Long, session: Long, editor: MutableState<TextFieldValue>) {
+        if (editors[session to chat] !== editor) return
+        updateDraftPreview(chat, session, editor.value.text)
+        if (editor.value.text.isEmpty()) editors.remove(session to chat)
+        else editor.value = editor.value.copy(composition = null)
+    }
+
     private val draftPreviews = MutableStateFlow<Map<Long, String>>(emptyMap())
     internal fun updateDraftPreview(chatId: Long, session: Long, text: String) {
         if (status.value.session != session) return
@@ -151,7 +172,11 @@ class ChatsViewModel @Inject constructor(private val repository: ChatRepository,
                 selectionHeaderState.value=null
                 typingIdle?.cancel(); typingIdle = null; typingChat = null; lastTyping = 0
                 scrollBookmarks.clear()
-                draftPreviews.value = emptyMap()
+                val current = it
+                editors.keys.removeAll { key -> key.first != current }
+                draftPreviews.value = editors.filterKeys { key -> key.first == current }
+                    .mapKeys { entry -> entry.key.second }.mapValues { entry -> entry.value.value.text }
+                    .filterValues { text -> text.isNotBlank() }
             }
         }
     }
